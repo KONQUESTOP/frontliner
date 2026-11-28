@@ -8,8 +8,6 @@
 
 Frontliner is a fork of [OpenFront.io](https://openfront.io/) ([source](https://github.com/openfrontio/OpenFrontIO)). Huge credit to the OpenFront team and contributors: the game engine and most of the code are theirs. (OpenFront itself started as a fork/rewrite of [WarFront.io](https://github.com/WarFrontIO).)
 
-**What Frontliner adds:** a battle pass with crates and skins, a tournaments hub (KON_QUEST Duos 2026), player-created clans, a skill-based clan leaderboard, ranked progression, and a reworked front page. Several of these are still in test mode while the Frontliner backend is being built.
-
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Assets: CC BY-SA 4.0](https://img.shields.io/badge/Assets-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
 
