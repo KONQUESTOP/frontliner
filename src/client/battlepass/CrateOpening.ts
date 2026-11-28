@@ -148,6 +148,13 @@ export class CrateOpening extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     document.addEventListener("keydown", this.onKey);
+    // Don't leave the button that opened us focused underneath: Enter/Space
+    // would click it again.
+    let active = document.activeElement;
+    while (active?.shadowRoot?.activeElement) {
+      active = active.shadowRoot.activeElement;
+    }
+    if (active instanceof HTMLElement) active.blur();
     if (this.started) {
       // Re-attached after being removed mid-opening: its timers and sound
       // are gone, so show the result silently rather than replay anything.
@@ -178,6 +185,12 @@ export class CrateOpening extends LitElement {
     this.audio?.dispose();
     this.audio = null;
     logCrateVisual("disconnected", { phase: this.phase });
+  }
+
+  protected firstUpdated() {
+    this.renderRoot
+      .querySelector<HTMLElement>(".stage")
+      ?.focus({ preventScroll: true });
   }
 
   protected updated(changed: PropertyValues) {
@@ -219,7 +232,13 @@ export class CrateOpening extends LitElement {
         break;
       case "crate-in": {
         // The thump is the crate settling: when its drop-in reaches 95%.
-        const settle = (CRATE_IN_MS * bezierTimeFor(CRATE_EASE, 0.95)) / 1000;
+        // Reduced motion collapses the animation to ~0s, so thump at once.
+        const reduced = window.matchMedia?.(
+          "(prefers-reduced-motion: reduce)",
+        ).matches;
+        const settle = reduced
+          ? 0
+          : (CRATE_IN_MS * bezierTimeFor(CRATE_EASE, 0.95)) / 1000;
         logCrateVisual("crate-in", { thumpIn: settle });
         audio?.thump(settle);
         break;
@@ -525,6 +544,11 @@ export class CrateOpening extends LitElement {
 
   private onKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape" && e.key !== "Enter" && e.key !== " ") return;
+    // Consume the key: otherwise its default action clicks whatever button
+    // is focused under the overlay (e.g. "Open crate"), starting a new
+    // opening the moment this one is collected.
+    e.preventDefault();
+    e.stopPropagation();
     if (this.phase === "reveal" || this.phase === "empty") this.collect();
     else this.skip();
   };
@@ -682,6 +706,7 @@ export class CrateOpening extends LitElement {
       @click=${() => this.skip()}
       @animationstart=${(e: AnimationEvent) => this.onAnimationStart(e)}
       role="dialog"
+      tabindex="-1"
       aria-modal="true"
       aria-label=${t("opening")}
     >
@@ -716,6 +741,7 @@ export class CrateOpening extends LitElement {
       display: grid;
       place-items: center;
       overflow: hidden;
+      outline: none;
     }
     .stage > * {
       grid-area: 1 / 1;
