@@ -4,26 +4,20 @@
   </picture>
 </p>
 
-[OpenFront.io](https://openfront.io/) is an online real-time strategy game focused on territorial control and alliance building. Players compete to expand their territory, build structures, and form strategic alliances in various maps based on real-world geography.
+**Frontliner.io** is an online real-time strategy game focused on territorial control and alliance building. Players compete to expand their territory, build structures, and form strategic alliances on maps based on real-world geography.
 
-This is a fork/rewrite of WarFront.io. Credit to https://github.com/WarFrontIO.
+Frontliner is a fork of [OpenFront.io](https://openfront.io/) ([source](https://github.com/openfrontio/OpenFrontIO)). Huge credit to the OpenFront team and contributors: the game engine and most of the code are theirs. (OpenFront itself started as a fork/rewrite of [WarFront.io](https://github.com/WarFrontIO).)
 
-![CI](https://github.com/openfrontio/OpenFrontIO/actions/workflows/ci.yml/badge.svg)
-[![Crowdin](https://badges.crowdin.net/openfront-mls/localized.svg)](https://crowdin.com/project/openfront-mls)
-[![CLA assistant](https://cla-assistant.io/readme/badge/openfrontio/OpenFrontIO)](https://cla-assistant.io/openfrontio/OpenFrontIO)
+**What Frontliner adds:** a battle pass with crates and skins, a tournaments hub (KON_QUEST Duos 2026), player-created clans, a skill-based clan leaderboard, ranked progression, and a reworked front page. Several of these are still in test mode while the Frontliner backend is being built.
+
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Assets: CC BY-SA 4.0](https://img.shields.io/badge/Assets-CC%20BY--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/)
 
 ## License
 
-OpenFront source code is licensed under the **GNU Affero General Public License v3.0**
+Frontliner, like OpenFront, is licensed under the **GNU Affero General Public License v3.0**. If you run a modified version for others to play, you must offer them its source code.
 
-Current copyright notices appear in:
-
-- Footer: "© OpenFront and Contributors"
-- Loading screen: "© OpenFront and Contributors"
-
-Modified versions must preserve these notices in reasonably visible locations.
+The original copyright notice "© OpenFront and Contributors" is kept visible in the game (under the logo in the menu and on the loading screen), as the license requires. Modified versions must preserve these notices in reasonably visible locations.
 
 See the [LICENSE](LICENSE) for complete requirements.
 
@@ -55,8 +49,8 @@ npm install --global --ignore-scripts npm@12.1.0
 1. **Clone the repository**
 
    ```bash
-   git clone https://github.com/openfrontio/OpenFrontIO.git
-   cd OpenFrontIO
+   git clone https://github.com/KONQUESTOP/frontliner.git
+   cd frontliner
    ```
 
 2. **Install dependencies**
@@ -81,7 +75,7 @@ npm run dev
 
 This will:
 
-- Start the webpack dev server for the client
+- Start the Vite dev server for the client
 - Launch the game server with development settings
 - Open the game in your default browser (to disable this behavior, set `SKIP_BROWSER_OPEN=true` in your environment)
 
@@ -99,25 +93,6 @@ To run just the server with development settings:
 
 ```bash
 npm run start:server-dev
-```
-
-### Connecting to staging or production backends
-
-Sometimes it's useful to connect to production servers when replaying a game, testing user profiles, purchases, or login flow.
-
-> To replay a production game, make sure you're on the same commit that the game you want to replay was executed on, you can find the `gitCommit` value via `https://api.openfront.io/game/[gameId]`.
-> Unfinished games cannot be replayed on localhost.
-
-To connect to staging api servers:
-
-```bash
-npm run dev:staging
-```
-
-To connect to production api servers:
-
-```bash
-npm run dev:prod
 ```
 
 ## 🛠️ Development Tools
@@ -158,4 +133,4 @@ npm run dev:prod
 
 ## 🤝 Contributing
 
-Contributions and translations are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow, the approved-issue process, project governance, and translation info.
+Issues and pull requests are welcome on [KONQUESTOP/frontliner](https://github.com/KONQUESTOP/frontliner). Changes to the core game engine are best contributed upstream to [OpenFront](https://github.com/openfrontio/OpenFrontIO) as well.
