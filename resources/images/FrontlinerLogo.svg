@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1364 259">
+  <!-- Placeholder Frontliner wordmark; swap for the final logo. -->
+  <text
+    x="682"
+    y="200"
+    text-anchor="middle"
+    textLength="1320"
+    lengthAdjust="spacingAndGlyphs"
+    font-family="Arial Black, Arial, Helvetica, sans-serif"
+    font-weight="900"
+    font-size="230"
+    fill="#0068a4"
+    stroke="#7fd0ff"
+    stroke-width="6"
+    paint-order="stroke"
+  >FRONTLINER</text>
+</svg>

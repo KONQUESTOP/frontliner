@@ -1,0 +1,23 @@
+[
+  {
+    "id": "firefox-performance-issues-2026",
+    "title": "Firefox Performance Issues",
+    "descriptionTranslationKey": "news_box.firefox_warning",
+    "url": null,
+    "type": "warning"
+  },
+  {
+    "id": "kon-quest-duos-2026",
+    "title": "KON_QUEST Duos Championship — Live",
+    "description": "€100 prize · 33 duos · Finals Dec 4–6, Grand Final Dec 11–13",
+    "url": "https://kon-quest.lovable.app/tournament",
+    "type": "tournament"
+  },
+  {
+    "id": "tutorial-2026",
+    "title": "New Player Tutorial",
+    "description": "Learn the basics in this video guide",
+    "url": "https://www.youtube.com/watch?v=EN2oOog3pSs",
+    "type": "tutorial"
+  }
+]

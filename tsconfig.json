@@ -1,0 +1,32 @@
+// https://www.typescriptlang.org/tsconfig/
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "resources/*": ["./resources/*"],
+      "src/*": ["./src/*"]
+    }
+  },
+  "include": [
+    "src/**/*",
+    "packages/**/*",
+    "resources/**/*",
+    "proprietary/**/*",
+    "generated/**/*",
+    "tests/**/*",
+    "src/scripts",
+    "scripts/replay",
+    "scripts/split-packages",
+    "scripts/gen-maps",
+    "vite.config.ts",
+    "vite.cosmetic-preview.config.ts",
+    "scripts/buildCosmeticPreview.ts",
+    "scripts/cosmeticPreviewTypes.ts",
+    "scripts/cosmeticPreviewVersion.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    // Only the engine packages' own projects read it, without the DOM lib.
+    "packages/engine-api/globals.d.ts"
+  ]
+}

@@ -1,0 +1,90 @@
+import { html, nothing, TemplateResult } from "lit";
+import { translateText } from "../../Translate";
+import { splitAccountUsername, usernameText } from "../ui/UsernameText";
+
+// Who a player is, as the profile card shows it: the clan tag, the name and
+// the "LEVEL 47" line. Shared by <profile-card> and the player card strip so
+// the two read the same.
+
+interface LevelLineProgress {
+  level: number;
+}
+
+// "LEVEL 47". Prestige and Legend are gone from the game, so a progress that
+// still carries them reads as its plain level.
+export function levelLineTemplate(
+  progress: LevelLineProgress,
+  compact: boolean,
+): TemplateResult {
+  const size = compact
+    ? "text-sm tracking-wider"
+    : "text-lg tracking-widest sm:text-xl";
+  return html`<div
+    data-profile-level-line
+    class="font-black uppercase text-white ${size}"
+  >
+    ${translateText("progression.level", { level: progress.level })}
+  </div>`;
+}
+
+// Segments the XP bar is drawn in, as on the end-of-game screen.
+const BAR_SEGMENTS = 10;
+
+// The segmented XP bar. `fill` is 0–1.
+export function xpBarTemplate(fill: number, compact: boolean): TemplateResult {
+  return html`<div
+    data-xp-bar
+    class="relative w-full overflow-hidden rounded-sm bg-white/15 ${
+      compact ? "h-2" : "h-3"
+    }"
+    role="progressbar"
+    aria-valuemin="0"
+    aria-valuemax="100"
+    aria-valuenow=${Math.round(fill * 100)}
+  >
+    <div
+      data-xp-bar-fill
+      class="h-full bg-yellow-400 shadow-[0_0_10px_rgba(250,204,21,0.6)]"
+      style="width: ${fill * 100}%"
+    ></div>
+    ${Array.from(
+      { length: BAR_SEGMENTS - 1 },
+      (_, i) =>
+        html`<span
+          aria-hidden="true"
+          class="absolute top-0 h-full w-[2px] -translate-x-1/2 bg-[#0b1424]"
+          style="left: ${((i + 1) * 100) / BAR_SEGMENTS}%"
+        ></span>`,
+    )}
+  </div>`;
+}
+
+export function clanTemplate(
+  clanTag: string | null,
+  compact: boolean,
+): TemplateResult | typeof nothing {
+  if (clanTag === null) return nothing;
+  return html`<span
+    data-profile-clan
+    class="font-black tracking-wider text-aquarius ${
+      compact ? "shrink-0 text-sm" : "block text-sm"
+    }"
+    >[${clanTag}]</span
+  >`;
+}
+
+// `sizeClass` sets the type size: the compact profile card and the card
+// strip use different ones.
+export function nameTemplate(
+  username: string,
+  sizeClass: string,
+): TemplateResult {
+  const { base, discriminator } = splitAccountUsername(username);
+  const plainName = discriminator === null ? base : `${base}#${discriminator}`;
+  return html`<span
+    data-profile-name
+    class="truncate font-black leading-tight ${sizeClass}"
+    title=${plainName}
+    >${usernameText(username, "")}</span
+  >`;
+}
