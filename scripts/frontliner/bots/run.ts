@@ -10,7 +10,7 @@
 //   --per-lobby <n>      most bots in one lobby (default 3 = the per-IP seat
 //                        cap public games enforce; keep <= 3)
 //   --min-break-s / --max-break-s   pause between games (default 60 / 300)
-//   --types ffa,team     public lobby types to play (default ffa,team)
+//   --types ffa,team,special  public lobby types to play (default: all three)
 //
 // Logs: scripts/frontliner/bots/.state/logs/bots-<date>.log (JSON lines, all
 // bots) and the same lines on stdout. Ctrl-C stops gracefully: each bot leaves
@@ -41,7 +41,16 @@ const keys =
   argValue(argv, "--keys")?.split(",") ?? ROSTER.slice(0, n).map((r) => r.key);
 const durationArg = argValue(argv, "--duration");
 const durationMs = durationArg ? parseDuration(durationArg) : Infinity;
-const perLobby = Math.min(3, Number(argValue(argv, "--per-lobby") ?? 3));
+// --together: all bots pile into ONE public lobby at a time (bot accounts
+// are exempt from the per-IP seat cap on the server).
+const together = argv.includes("--together");
+const perLobby = together
+  ? 99
+  : Math.min(3, Number(argValue(argv, "--per-lobby") ?? 3));
+// --together: the lobby the group is gathering in, and when it was picked.
+let groupGame: string | null = null;
+let groupSince = 0;
+const GROUP_WINDOW_MS = 4 * 60_000;
 const passThrough = ["--min-break-s", "--max-break-s", "--types"].flatMap(
   (f) => {
     const v = argValue(argv, f);
@@ -125,9 +134,22 @@ function spawnBot(key: string): void {
       // Spread out: a second bot joins a lobby 60 % of the time, a third
       // 30 %, so games usually have 1-2 of them and sometimes 3.
       const joinOdds = [1, 0.6, 0.3][s.size] ?? 0;
-      const ok =
-        !stopping &&
-        (s.has(msg.bot) || (s.size < perLobby && Math.random() < joinOdds));
+      let ok: boolean;
+      if (together) {
+        // Join the group's lobby; start a new group only when there is none
+        // gathering (none picked in the last few minutes).
+        const fresh =
+          groupGame !== null && Date.now() - groupSince < GROUP_WINDOW_MS;
+        if (!fresh) {
+          groupGame = msg.gameID;
+          groupSince = Date.now();
+        }
+        ok = !stopping && (s.has(msg.bot) || msg.gameID === groupGame);
+      } else {
+        ok =
+          !stopping &&
+          (s.has(msg.bot) || (s.size < perLobby && Math.random() < joinOdds));
+      }
       if (ok) {
         s.add(msg.bot);
         seats.set(msg.gameID, s);

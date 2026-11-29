@@ -32,7 +32,7 @@ const key = argValue(argv, "--key");
 const targetUrl = argValue(argv, "--target") ?? "http://localhost:9000";
 const minBreak = Number(argValue(argv, "--min-break-s") ?? 60) * 1000;
 const maxBreak = Number(argValue(argv, "--max-break-s") ?? 300) * 1000;
-const types = (argValue(argv, "--types") ?? "ffa,team").split(",");
+const types = (argValue(argv, "--types") ?? "ffa,team,special").split(",");
 if (!key) {
   process.stderr.write("usage: bot.ts --key <botKey> [--target <origin>]\n");
   process.exit(2);

@@ -106,12 +106,12 @@ export function fetchLobbies(target: TargetInfo): Promise<LobbyChoice[]> {
  */
 export function joinable(
   lobbies: LobbyChoice[],
-  types: readonly string[] = ["ffa", "team"],
+  types: readonly string[] = ["ffa", "team", "special"],
 ): LobbyChoice[] {
+  // Trusted-only lobbies are fine: the bot accounts are Verified (trusted).
   return lobbies.filter(
     (l) =>
       types.includes(l.type) &&
-      !l.trusted &&
       l.startsInMs !== undefined &&
       // The Node dev server counts down from 5 s; prod from 2 min.
       l.startsInMs > 1_200 &&
