@@ -15,6 +15,7 @@ import { UNJOINED_MS } from "../src/game/GameRoom";
 import {
   type LobbyDirectory,
   MAX_MATERIALIZE_PER_IP,
+  QUEUED_LOBBIES_PER_TYPE,
 } from "../src/lobby/LobbyDirectory";
 import {
   canEverMatch,
@@ -58,6 +59,30 @@ function directoryState() {
 }
 
 describe("LobbyDirectory", () => {
+  it("keeps four lobbies per public mode: one counting down and three queued", async () => {
+    expect(QUEUED_LOBBIES_PER_TYPE).toBe(4);
+    const feed = await LobbySocket.open("/lobbies");
+    closers.push(feed);
+    const full = await waitUntil(
+      () => {
+        const f = feed.lastFull();
+        return f &&
+          (["ffa", "team", "special"] as const).every(
+            (t) => (f.games[t]?.length ?? 0) === QUEUED_LOBBIES_PER_TYPE,
+          )
+          ? f
+          : undefined;
+      },
+      10_000,
+      "four lobbies per mode",
+    );
+    for (const type of ["ffa", "team", "special"] as const) {
+      const list = full.games[type] ?? [];
+      // Exactly one is at the front with a countdown; the rest wait.
+      expect(list.filter((l) => l.startsAt !== undefined)).toHaveLength(1);
+    }
+  });
+
   it("lists virtual lobbies, makes no room before a join, and the countdown starts the game", async () => {
     const before = await roomIds();
     const feed = await LobbySocket.open("/lobbies");

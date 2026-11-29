@@ -35,7 +35,7 @@ export interface MasterLobbyServiceOptions {
  * plus the queue behind it. The whole queue is advertised, so the Detailed
  * View can show what's coming, not just the lobby about to start.
  */
-const QUEUED_LOBBIES_PER_TYPE = 3;
+const QUEUED_LOBBIES_PER_TYPE = 4;
 
 export class MasterLobbyService {
   private readonly workers = new Map<number, Worker>();

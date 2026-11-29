@@ -54,8 +54,8 @@ import {
 import type { Env } from "../env";
 import { edgeLog, edgePlaylist, newGameId } from "../game/runtime";
 
-/** Lobbies advertised per scheduled type: the one counting down + the next two (owner: max 3 per mode). */
-export const QUEUED_LOBBIES_PER_TYPE = 3;
+/** Lobbies advertised per scheduled type: the one counting down + the next three (owner: 4 per mode, the homepage mode view shows all four). */
+export const QUEUED_LOBBIES_PER_TYPE = 4;
 /** Countdown a lobby gets when it reaches the front (ServerEnv.gameCreationRate). */
 export function lobbyCountdownMs(env: Pick<Env, "GAME_ENV">): number {
   return env.GAME_ENV === "dev" ? 5_000 : 2 * 60 * 1000;

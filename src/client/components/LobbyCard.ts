@@ -173,6 +173,13 @@ export interface LobbyCardOptions {
   viewerTrusted?: boolean;
   /** Card height; defaults to the homepage's fill-the-grid-cell sizing. */
   heightClass?: string;
+  /**
+   * A short card (the homepage mode view's queued lobbies): the modifiers
+   * fold into one pill in the top row (the shortest, plus "+N", all listed
+   * in its tooltip) instead of a line of their own, which a short card has no
+   * room for under the countdown.
+   */
+  compact?: boolean;
 }
 
 /**
@@ -338,6 +345,26 @@ function modifierLine(modifiers: string[]): TemplateResult | typeof nothing {
 }
 
 /**
+ * A compact card's modifiers, in its top row: the shortest pill (truncated
+ * if it must be) and a "+N" for the rest; both tooltips list every modifier.
+ */
+function compactModifierPills(
+  modifiers: string[],
+): TemplateResult | typeof nothing {
+  if (modifiers.length === 0) return nothing;
+  // `modifiers` is sorted longest first.
+  const all = modifiers.join(" · ");
+  const rest = modifiers.length - 1;
+  return html`<span class="${PILL} min-w-0 truncate" title=${all}
+      >${modifiers[modifiers.length - 1]}</span
+    >${
+      rest > 0
+        ? html`<span class="${PILL} shrink-0" title=${all}>+${rest}</span>`
+        : nothing
+    }`;
+}
+
+/**
  * The map-image lobby card used on the homepage and in the More Games lobby
  * browser: map art behind modifier pills, a countdown pill, the player count
  * and a bottom bar naming the map and mode.
@@ -353,6 +380,7 @@ export function lobbyCard({
   blocked = false,
   viewerTrusted = false,
   heightClass = "h-44 sm:h-full",
+  compact = false,
 }: LobbyCardOptions): TemplateResult {
   const mapType = lobby.gameConfig!.gameMap as GameMapType;
   const mapName = getMapName(lobby.gameConfig?.gameMap);
@@ -404,7 +432,7 @@ export function lobbyCard({
 
       <div class="absolute inset-x-2 top-2 flex flex-col items-start gap-1">
         <div class="flex w-full items-start justify-between gap-2">
-          <div class="flex min-w-0 gap-1">
+          <div class="flex min-w-0 gap-1 ${compact ? "overflow-hidden" : ""}">
             ${
               custom
                 ? html`<span class=${CUSTOM_PILL}
@@ -421,6 +449,7 @@ export function lobbyCard({
                   >`
                 : nothing
             }
+            ${compact ? compactModifierPills(modifiers) : nothing}
           </div>
           <span
             class="${PILL} ml-auto flex shrink-0 items-center gap-1.5 tabular-nums ${
@@ -444,7 +473,7 @@ export function lobbyCard({
             }${timeDisplay}
           </span>
         </div>
-        ${modifierLine(modifiers)}
+        ${compact ? nothing : modifierLine(modifiers)}
       </div>
 
       <div

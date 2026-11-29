@@ -82,25 +82,37 @@ export class PlayPage extends LitElement {
           class="lg:hidden shrink-0 h-[calc(env(safe-area-inset-top)+56px)] -mb-1"
         ></div>
 
-        <!-- Identity strip. It sits second (order-2), between the Upcoming
-             lobbies and the action buttons that <game-mode-selector> renders
-             around it. -->
+        <!-- Identity strip: [clan tag] [name] [dice], the one thing to fill in
+             before picking a mode (diep.io-style centre). It sits second
+             (order-2), above the four mode tiles and the quiet row of other
+             actions that <game-mode-selector> renders under it. -->
         <div
-          class="order-2 group/strip w-full flex flex-col gap-3 sm:compact:gap-2 lg:grid lg:grid-cols-1 lg:items-stretch"
+          class="order-2 group/strip w-full flex flex-col gap-3 sm:compact:gap-2 lg:mx-auto lg:max-w-2xl lg:grid lg:grid-cols-1 lg:items-stretch"
         >
           <!-- Identity row. (The news banner was removed at the owner's
                request.) -->
           <div class="flex flex-col gap-2 min-w-0">
             <!-- Identity row: username over the currently selected cosmetic background. -->
             <div
-              class="relative bg-surface border-y border-white/10 overflow-visible flex items-center sm:min-h-[60px] sm:compact:min-h-[45px] sm:flex-1 sm:z-20 sm:border-y-0 sm:rounded-xl"
+              class="hud hud-name relative bg-surface border-y border-white/10 overflow-visible flex items-center sm:min-h-[60px] sm:compact:min-h-[45px] sm:flex-1 sm:z-20 sm:border-y-0 sm:bg-transparent"
             >
-              <!-- Selected skin/pattern fills the bubble like the player's territory in game. -->
+              <!-- Selected skin/pattern fills the bubble like the player's
+                   territory in game. On sm+ it and the glass over it are cut
+                   to the HUD chamfer (styles/home/hud.css); the bar itself
+                   stays unclipped so the clan-tag menu can drop out of it. -->
               <cosmetic-background
-                class="absolute inset-0 z-0 overflow-hidden sm:rounded-xl pointer-events-none"
+                class="hud-name-clip absolute inset-0 z-0 overflow-hidden pointer-events-none"
               ></cosmetic-background>
+              <span
+                class="hud-fill hud-name-clip inset-0 z-0 hidden sm:block"
+                aria-hidden="true"
+              ></span>
+              <span
+                class="hud-ring inset-0 z-10 hidden sm:block"
+                aria-hidden="true"
+              ></span>
               <div
-                class="relative z-10 flex h-full w-full min-w-0 items-center bg-surface/80 p-1 sm:rounded-xl"
+                class="relative z-10 flex h-full w-full min-w-0 items-center bg-surface/80 sm:bg-transparent p-1"
               >
                 <username-input
                   class="flex-1 min-w-0 h-10 sm:h-[50px] sm:compact:h-[38px]"
@@ -111,10 +123,8 @@ export class PlayPage extends LitElement {
         </div>
 
         <!-- display: contents — its blocks are items of this column, ordered
-             around the identity strip: Upcoming lobbies (1), actions (3), Solo (4).
-             Known limitation: only Chromium honours reading-flow on #page-play,
-             so in Safari and Firefox Tab still follows DOM order (strip first,
-             then the lobbies shown above it). -->
+             under the identity strip: the mode tiles or one mode's lobbies (3),
+             then Create / Join / Solo / Tutorial (4). -->
         <game-mode-selector class="contents"></game-mode-selector>
       </div>
     `;

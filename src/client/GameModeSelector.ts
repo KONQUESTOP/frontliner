@@ -1,12 +1,4 @@
-import {
-  Duos,
-  GameMapType,
-  GameMode,
-  GameType,
-  HumansVsNations,
-  Quads,
-  Trios,
-} from "@openfront/engine-api/game/GameTypes";
+import { GameMapType, GameType } from "@openfront/engine-api/game/GameTypes";
 import { UserMeResponse } from "@openfront/shared/ApiSchemas";
 import { PublicGameInfo, PublicGames } from "@openfront/shared/WireSchemas";
 import { html, LitElement, nothing, type TemplateResult } from "lit";
@@ -17,7 +9,6 @@ import type { DetailedGameViewModal } from "./components/DetailedGameViewModal";
 import {
   canJoinTrustedLobby,
   lobbyCard,
-  lobbyRow,
   mapAspectRatios,
   trustLockIcon,
   trustRequiredDialog,
@@ -34,6 +25,13 @@ import {
   type DesktopUpdateState,
 } from "./DesktopShell";
 import { gamePortal } from "./GamePortal";
+import {
+  HOME_MODE_VIEW_LOBBIES,
+  HOME_MODES,
+  homeModeInfo,
+  type HomeLobbyMode,
+  type HomeModeInfo,
+} from "./home/HomeModes";
 import type { HostLobbyModal } from "./HostLobbyModal";
 import { showInGameAlert } from "./InGameModal";
 import type { JoinLobbyModal } from "./JoinLobbyModal";
@@ -64,73 +62,19 @@ import {
 } from "./Utils";
 import { isReplayShellHost } from "./VersionedReplay";
 
-const PRIMARY_ACTION =
-  "bg-malibu-blue hover:bg-aquarius active:bg-malibu-blue/80 hover:scale-y-105 hover:scale-x-[1.01]";
-const SECONDARY_ACTION =
-  "bg-surface hover:brightness-[1.08] active:brightness-[0.95] hover:scale-105 hover:shadow-[var(--shadow-action-card-hover)]";
 const DISABLED = "opacity-50 cursor-not-allowed pointer-events-none";
-/** Tutorial card: the panel's gold, dark text for contrast. */
-const TUTORIAL_ACTION =
-  "bg-cyber-yellow hover:bg-yellow-300 active:bg-cyber-yellow/80 !text-gray-900 hover:scale-y-105 hover:scale-x-[1.01]";
 
-/** The Tutorial card shows beside Solo until the player has played this many games. */
+/** The Tutorial link shows in the quiet row until the player has played this many games. */
 const TUTORIAL_CARD_MAX_GAMES = 5;
 
-/** The homepage's Upcoming sections: the same buckets as the See all browser. */
-const FRONT_PAGE_SECTIONS = ["ffa", "team", "special"] as const;
-type FrontPageSection = (typeof FRONT_PAGE_SECTIONS)[number];
-/** Height of each Upcoming section's lead card: it grows with the viewport. */
-const FRONT_PAGE_SECTION_HEIGHT =
-  "h-[8.5rem] sm:h-[9.5rem] lg:h-[clamp(9rem,28vh,19rem)] sm:compact:h-[clamp(7rem,25vh,12rem)]";
-/** Lobbies shown per Upcoming section on wider screens: the next as a card, the rest as rows. */
-const FRONT_PAGE_SECTION_LOBBIES = 3;
-/**
- * The mode as a compact lobby row words it: getGameModeLabel without the
- * parts the row's player count already says ("Humans vs Nations" rather than
- * "40 Humans vs 40 Nations", "13 teams of 4" rather than "Quads (13 teams of
- * 4)"), so it fits beside that count. The row's tooltip keeps the full label.
- */
-function compactModeLabel(config: PublicGameInfo["gameConfig"] & {}): string {
-  const { gameMode, playerTeams, maxPlayers } = config;
-  if (gameMode === GameMode.Team) {
-    if (playerTeams === HumansVsNations) {
-      return translateText("public_lobby.teams_hvn");
-    }
-    const presetSize =
-      playerTeams === Duos
-        ? 2
-        : playerTeams === Trios
-          ? 3
-          : playerTeams === Quads
-            ? 4
-            : undefined;
-    const teamCount =
-      presetSize !== undefined
-        ? Math.floor((maxPlayers ?? 0) / presetSize)
-        : typeof playerTeams === "number"
-          ? playerTeams
-          : 0;
-    const playersPerTeam =
-      presetSize ?? (teamCount > 0 ? (maxPlayers ?? 0) / teamCount : 0);
-    if (
-      teamCount > 0 &&
-      Number.isInteger(playersPerTeam) &&
-      playersPerTeam > 0
-    ) {
-      return translateText("mode_selector.teams_of", {
-        teamCount,
-        playersPerTeam,
-      });
-    }
-  }
-  return getGameModeLabel(config);
-}
-/** Height of a section's compact lobby row. */
-const FRONT_PAGE_ROW_HEIGHT =
-  "h-12 lg:h-[clamp(3rem,6.5vh,4.25rem)] sm:compact:h-[clamp(2.75rem,6.5vh,3.25rem)]";
-/** The action buttons below the name row, scaled with the lobby block. */
-const ACTION_ROW_HEIGHT =
-  "h-14 lg:h-[clamp(3.5rem,6.5vh,4.5rem)] sm:compact:h-12";
+/** A mode view's lead lobby card (the one counting down): grows with the viewport. */
+const LEAD_CARD_HEIGHT =
+  "h-48 sm:h-60 lg:h-[clamp(13rem,38vh,21rem)] sm:compact:h-[clamp(11rem,40vh,17.5rem)]";
+/** A queued lobby card. On desktop the three share the lead column's height. */
+const QUEUED_CARD_HEIGHT = "h-28 sm:h-36 lg:h-auto lg:min-h-0";
+/** The mode view's body height while it waits for (or cannot reach) the feed. */
+const MODE_VIEW_PLACEHOLDER_HEIGHT =
+  "h-64 lg:h-[clamp(17rem,46vh,25rem)] sm:compact:h-[clamp(13rem,42vh,18rem)]";
 
 /** Sort key for a lobby's start: soonest first, unscheduled last. */
 function startsAtOrder(lobby: PublicGameInfo): number {
@@ -372,6 +316,8 @@ export class GameModeSelector extends LitElement {
   @state() private viewerTrusted: boolean = false;
   @state() private viewerSignedIn: boolean = false;
   @state() private showTrustRequired: boolean = false;
+  /** The mode whose lobbies are open in place of the four tiles, if any. */
+  @state() private activeMode: HomeLobbyMode | null = null;
   @state() private desktopSessionState: DesktopSessionState | null = null;
   // The DEBOUNCED outage signal, not the raw per-attempt one: see
   // multiplayerAllowedForBackend for why one missed heartbeat must not dim
@@ -761,175 +707,45 @@ export class GameModeSelector extends LitElement {
     this.requestUpdate();
   }
 
-  /** The scheduled lobbies of one section, soonest first. */
-  private sectionLobbies(type: FrontPageSection): PublicGameInfo[] {
+  /** The scheduled lobbies of one mode, soonest first. */
+  private sectionLobbies(type: HomeLobbyMode): PublicGameInfo[] {
     return (this.lobbies?.games?.[type] ?? [])
       .filter((g) => g.gameConfig !== undefined)
       .sort((a, b) => startsAtOrder(a) - startsAtOrder(b));
   }
 
-  /**
-   * One Upcoming section: its name and open-game count, the next lobby of
-   * that kind as a card, and (from `sm` up) the following ones as compact
-   * rows under it. Phones show the card alone, with a "+N more" link into the
-   * See all browser on that section's tab; wider screens show that link only
-   * for lobbies beyond the rows.
-   */
-  private renderLobbySection(type: FrontPageSection) {
-    const lobbies = this.sectionLobbies(type);
-    const [next, ...rest] = lobbies;
-    const rows = rest.slice(0, FRONT_PAGE_SECTION_LOBBIES - 1);
-    const disabled = !this.inputValid || this.inLobby;
-    const moreLink = (count: number, visibility: string) =>
-      count > 0
-        ? html`<button
-            class="${visibility} shrink-0 rounded bg-malibu-blue/25 px-1.5 py-0.5 text-[11px] font-bold uppercase leading-none tracking-wider text-white/90 transition-colors hover:bg-malibu-blue hover:text-white ${
-              disabled ? DISABLED : ""
-            }"
-            ?disabled=${disabled}
-            @click=${() => this.openDetailedView(type)}
-          >
-            ${translateText("public_lobby.section_more", { count })}
-          </button>`
-        : nothing;
-    return html`
-      <section class="flex flex-col gap-1.5 min-w-0">
-        <div class="flex items-center justify-between gap-2 px-1">
-          <h3
-            class="truncate text-xs font-bold uppercase tracking-widest text-white/80"
-          >
-            ${translateText(`public_lobby.section_${type}`)}
-            <span class="text-white/40">${lobbies.length}</span>
-          </h3>
-          ${moreLink(lobbies.length - 1, "sm:hidden")}
-          ${moreLink(lobbies.length - 1 - rows.length, "hidden sm:block")}
-        </div>
-        <div class="${FRONT_PAGE_SECTION_HEIGHT} min-w-0">
-          ${
-            next
-              ? this.renderLobbyCard(next, getGameModeLabel(next.gameConfig!))
-              : html`<div
-                  class="flex h-full items-center justify-center rounded-2xl border border-dashed border-white/10 bg-surface/40 text-xs text-white/40"
-                >
-                  ${translateText("public_lobby.section_empty")}
-                </div>`
-          }
-        </div>
-        ${rows.map(
-          (lobby, i) =>
-            html`<div class="hidden sm:block ${FRONT_PAGE_ROW_HEIGHT} min-w-0">
-              ${this.renderLobbyRow(lobby, i + 2)}
-            </div>`,
-        )}
-      </section>
-    `;
+  /** Players waiting across a mode's lobbies, shown on its tile. */
+  private modeWaiting(type: HomeLobbyMode): number {
+    return this.sectionLobbies(type).reduce(
+      (n, lobby) => n + (lobby.numClients ?? 0),
+      0,
+    );
   }
+
+  private openMode(mode: HomeLobbyMode) {
+    this.activeMode = mode;
+  }
+
+  private closeMode = () => {
+    this.activeMode = null;
+  };
 
   render() {
     // Rendered as `display: contents`, so each block below is a flex item of
-    // play-page's column and its `order` places it around the identity row
-    // there (order-2): lobbies on top, then the identity row, the multiplayer
-    // actions, and Solo/Tutorial at the bottom.
+    // play-page's column, placed by `order` under the identity row there
+    // (order-2): the four modes (or one mode's lobbies), then the quiet row of
+    // Create / Join / Solo / Tutorial.
     return html`
       <div class="contents">
-        <!-- Upcoming: the heading (and link to the lobby browser) over three
-             sections, FFA / Team / Special, the same buckets as the See all
-             browser. Each shows the next game of its kind. -->
-        <section
-          class="order-1 flex flex-col gap-3 sm:compact:gap-2 min-w-0 w-full px-4 sm:px-0"
-        >
-          ${this.renderUpcomingHeading()}
+        <section class="order-3 w-full min-w-0 px-4 sm:px-0">
           ${
-            this.lobbies === null || this.offlineForLobbies()
-              ? html`<div class="${FRONT_PAGE_SECTION_HEIGHT}">
-                  ${
-                    this.offlineForLobbies()
-                      ? this.renderLobbiesUnavailable()
-                      : html`<div
-                          class="flex items-center justify-center h-full"
-                          role="status"
-                          aria-label=${translateText("common.loading")}
-                        >
-                          <span
-                            class="size-12 rounded-full border-[5px] border-blue-500/30 border-t-blue-500 animate-spin"
-                          ></span>
-                        </div>`
-                  }
-                </div>`
-              : html`<div
-                  class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:compact:gap-2"
-                >
-                  ${FRONT_PAGE_SECTIONS.map((type) =>
-                    this.renderLobbySection(type),
-                  )}
-                </div>`
+            this.activeMode === null
+              ? this.renderModeTiles()
+              : this.renderModeView(this.activeMode)
           }
         </section>
 
-        <div
-          class="order-3 grid grid-cols-3 gap-3 sm:compact:gap-2 ${ACTION_ROW_HEIGHT} w-full px-4 sm:px-0"
-        >
-          ${this.renderSmallActionCard(
-            translateText("main.create"),
-            this.openHostLobby,
-            SECONDARY_ACTION,
-            undefined,
-            true,
-          )}
-          ${this.renderSmallActionCard(
-            translateText("mode_selector.ranked_title"),
-            this.openRankedMenu,
-            SECONDARY_ACTION,
-            undefined,
-            true,
-            // Ranked admits trusted accounts only. A trusted viewer gets the
-            // green open lock; anyone else meets the red locks and the trust
-            // popup inside the ranked modal. Small, so it clears the label on
-            // narrow (mobile) buttons.
-            this.viewerTrusted
-              ? trustLockIcon(true, {
-                  tooltipTitle: translateText(
-                    "mode_selector.ranked_trust_tooltip_title",
-                  ),
-                  position: "top-1 right-1",
-                  small: true,
-                })
-              : nothing,
-          )}
-          ${this.renderSmallActionCard(
-            translateText("main.join"),
-            this.openJoinLobby,
-            SECONDARY_ACTION,
-            this.hostedLobbyCount(),
-            true,
-          )}
-        </div>
-
-        <!-- Solo sits at the bottom, full width (Tutorial beside it for new
-             players). -->
-        <div
-          class="order-4 flex gap-3 sm:compact:gap-2 ${ACTION_ROW_HEIGHT} w-full px-4 pb-4 sm:px-0 sm:pb-0"
-        >
-          <div class="flex-[3]">
-            ${this.renderSmallActionCard(
-              translateText("main.solo"),
-              this.openSinglePlayerModal,
-              PRIMARY_ACTION,
-            )}
-          </div>
-          ${
-            getGamesPlayed() < TUTORIAL_CARD_MAX_GAMES
-              ? html`<div class="flex-1">
-                  ${this.renderSmallActionCard(
-                    translateText("main.tutorial"),
-                    this.startTutorial,
-                    TUTORIAL_ACTION,
-                  )}
-                </div>`
-              : nothing
-          }
-        </div>
-
+        ${this.activeMode === null ? this.renderQuietActions() : nothing}
         ${
           this.showTrustRequired
             ? trustRequiredDialog(
@@ -938,6 +754,415 @@ export class GameModeSelector extends LitElement {
               )
             : nothing
         }
+      </div>
+    `;
+  }
+
+  /** RANKED · FFA · TEAMS · SPECIAL: one row on desktop, 2x2 on phones. */
+  private renderModeTiles() {
+    return html`
+      <div
+        class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:compact:gap-2"
+        role="group"
+        aria-label=${translateText("home.modes_label")}
+      >
+        ${HOME_MODES.map((mode) => this.renderModeTile(mode))}
+      </div>
+    `;
+  }
+
+  private renderModeTile(mode: HomeModeInfo) {
+    const ranked = mode.id === "ranked";
+    // Ranked keeps the old Ranked button's gating: API-dependent, so it dims
+    // on a confirmed outage and refuses with the wiggle/toast. The other three
+    // only open a view of lobbies; joining from there is gated per card.
+    const blocked =
+      ranked &&
+      shouldBlockMultiplayerAction(
+        this.desktopUpdateState,
+        this.desktopSessionState,
+        this.backendOutage,
+      );
+    const disabled = ranked && (!this.inputValid || this.inLobby);
+    const waiting =
+      ranked || this.lobbies === null
+        ? 0
+        : this.modeWaiting(mode.id as HomeLobbyMode);
+    return html`
+      <button
+        data-home-mode=${mode.id}
+        @click=${() =>
+          ranked
+            ? this.openRankedMenu()
+            : this.openMode(mode.id as HomeLobbyMode)}
+        ?disabled=${disabled}
+        aria-disabled=${blocked || disabled}
+        style="--hud: ${mode.hud}"
+        class="hud hud-tile group relative flex min-w-0 flex-col items-center justify-center gap-1.5 lg:gap-2 border border-transparent bg-transparent px-3 py-4 lg:py-6 sm:compact:py-3 text-center text-white transition-transform duration-200 hover:-translate-y-0.5 ${
+          disabled ? DISABLED : blocked ? "opacity-50 cursor-not-allowed" : ""
+        }"
+      >
+        <!-- The HUD panel behind the content (styles/home/hud.css): glow,
+             glass, edge and corner marks. Paint only; the tile's size is the
+             padding and content's. -->
+        <span class="hud-halo -inset-px" aria-hidden="true"><span></span></span>
+        <span class="hud-fill -inset-px" aria-hidden="true"
+          ><span class="hud-sweep"></span
+        ></span>
+        <span class="hud-ring -inset-px" aria-hidden="true"></span>
+        <span class="hud-brackets" aria-hidden="true"></span>
+        <span
+          class="hud-hex flex size-11 lg:size-14 sm:compact:size-10 items-center justify-center ${mode.accent}"
+        >
+          <svg viewBox="0 0 24 24" class="size-6 lg:size-8" aria-hidden="true">
+            ${mode.icon}
+          </svg>
+        </span>
+        <span
+          class="hud-tile-title relative text-base lg:text-xl font-bold uppercase tracking-widest leading-tight"
+          >${translateText(mode.titleKey)}</span
+        >
+        <span
+          class="hud-mono relative min-h-[30px] text-[10.5px] leading-[15px] text-white/60"
+          >${translateText(mode.subKey)}</span
+        >
+        ${
+          waiting > 0
+            ? html`<span
+                class="hud-mono absolute top-2 right-2 border border-white/10 bg-black/50 px-1.5 py-0.5 text-[10px] font-bold tabular-nums tracking-wider text-white/75"
+                >${translateText("home.players_waiting", { count: waiting })}</span
+              >`
+            : nothing
+        }
+        ${
+          // Ranked admits trusted accounts only. A trusted viewer gets the
+          // green open lock; anyone else meets the red locks and the trust
+          // popup inside the ranked page.
+          ranked && this.viewerTrusted
+            ? trustLockIcon(true, {
+                tooltipTitle: translateText(
+                  "mode_selector.ranked_trust_tooltip_title",
+                ),
+                position: "top-1 right-1",
+                small: true,
+              })
+            : nothing
+        }
+      </button>
+    `;
+  }
+
+  /**
+   * One mode's lobbies, in place of the tiles: the lobby counting down as a
+   * big card with its live countdown and a Join button, and the three queued
+   * behind it (each on its own random map) as smaller cards. Every card joins
+   * like the old homepage cards did.
+   */
+  private renderModeView(type: HomeLobbyMode) {
+    const info = homeModeInfo(type);
+    const browseDisabled = !this.inputValid || this.inLobby;
+    return html`
+      <div
+        class="hud flex flex-col gap-3 sm:compact:gap-2"
+        style="--hud: ${info.hud}"
+        data-home-view=${type}
+      >
+        <div class="flex items-center gap-2 min-w-0">
+          <button
+            @click=${this.closeMode}
+            aria-label=${translateText("home.back")}
+            style="--hud: ${info.hud}"
+            class="hud hud-btn relative flex shrink-0 items-center gap-1 border border-transparent py-1.5 pl-1.5 pr-1.5 sm:pr-3 text-sm font-bold uppercase tracking-wider text-white/80 transition-colors hover:text-white"
+            data-home-back
+          >
+            <span class="hud-ring -inset-px" aria-hidden="true"></span>
+            <svg
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              class="size-5"
+              aria-hidden="true"
+            >
+              <path
+                fill-rule="evenodd"
+                d="M11.78 5.22a.75.75 0 0 1 0 1.06L8.06 10l3.72 3.72a.75.75 0 1 1-1.06 1.06l-4.25-4.25a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z"
+                clip-rule="evenodd"
+              />
+            </svg>
+            <span class="hidden sm:inline">${translateText("home.back")}</span>
+          </button>
+          <span
+            style="--hud: ${info.hud}"
+            class="hud hud-hex hidden sm:flex size-8 shrink-0 items-center justify-center ${info.accent}"
+          >
+            <svg viewBox="0 0 24 24" class="size-5" aria-hidden="true">
+              ${info.icon}
+            </svg>
+          </span>
+          <div class="flex min-w-0 flex-col leading-tight">
+            <h2
+              class="truncate text-lg lg:text-xl font-bold uppercase tracking-widest text-white"
+            >
+              ${translateText(info.titleKey)}
+            </h2>
+            <span
+              class="hud-mono hidden sm:block truncate text-[10.5px] leading-4 text-white/50"
+              >${translateText(info.subKey)}</span
+            >
+          </div>
+          <button
+            @click=${() => this.openDetailedView(type)}
+            ?disabled=${browseDisabled}
+            style="--hud: ${info.hud}"
+            class="hud hud-btn relative ml-auto flex shrink-0 items-center gap-0.5 border border-transparent py-1.5 pl-2.5 pr-1.5 text-xs font-bold uppercase tracking-wider text-white/70 transition-colors hover:text-white ${
+              browseDisabled ? DISABLED : ""
+            }"
+          >
+            <span class="hud-ring -inset-px" aria-hidden="true"></span>
+            ${translateText("home.see_all")}
+            <svg
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              class="size-4"
+              aria-hidden="true"
+            >
+              <path
+                fill-rule="evenodd"
+                d="M8.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 0 1 0-1.06Z"
+                clip-rule="evenodd"
+              />
+            </svg>
+          </button>
+        </div>
+        ${this.renderModeViewBody(type)}
+      </div>
+    `;
+  }
+
+  private renderModeViewBody(type: HomeLobbyMode) {
+    if (this.lobbies === null || this.offlineForLobbies()) {
+      return html`<div class="${MODE_VIEW_PLACEHOLDER_HEIGHT}">
+        ${
+          this.offlineForLobbies()
+            ? this.renderLobbiesUnavailable()
+            : html`<div
+                class="flex items-center justify-center h-full"
+                role="status"
+                aria-label=${translateText("common.loading")}
+              >
+                <span
+                  class="size-12 rounded-full border-[5px] border-blue-500/30 border-t-blue-500 animate-spin"
+                ></span>
+              </div>`
+        }
+      </div>`;
+    }
+    const [lead, ...queued] = this.sectionLobbies(type).slice(
+      0,
+      HOME_MODE_VIEW_LOBBIES,
+    );
+    if (lead === undefined) {
+      return html`<div
+        class="hud-clip hud-mono ${MODE_VIEW_PLACEHOLDER_HEIGHT} flex items-center justify-center border border-dashed border-white/10 bg-surface/40 text-xs text-white/40"
+      >
+        ${translateText("public_lobby.section_empty")}
+      </div>`;
+    }
+    const slots = Array.from(
+      { length: HOME_MODE_VIEW_LOBBIES - 1 },
+      (_, i) => queued[i],
+    );
+    return html`
+      <div
+        class="grid grid-cols-1 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] gap-3 sm:compact:gap-2"
+      >
+        <div class="flex min-w-0 flex-col gap-2" data-home-lead>
+          <div class="hud-frame ${LEAD_CARD_HEIGHT} min-w-0">
+            ${this.renderLobbyCard(lead, getGameModeLabel(lead.gameConfig!))}
+            <span class="hud-ring" aria-hidden="true"></span>
+          </div>
+          ${this.renderLeadBar(lead)}
+        </div>
+        <div
+          class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 lg:grid-rows-3 gap-3 sm:compact:gap-2 min-w-0"
+        >
+          ${slots.map((lobby, i) =>
+            lobby === undefined
+              ? html`<div
+                  class="hud-clip hud-mono ${QUEUED_CARD_HEIGHT} flex items-center justify-center border border-dashed border-white/10 bg-surface/40 text-[10.5px] text-white/40"
+                >
+                  ${translateText("home.queue_filling")}
+                </div>`
+              : html`<div
+                  class="hud-frame ${QUEUED_CARD_HEIGHT} min-w-0"
+                  style="--hud-c: 12px"
+                  data-home-queued
+                >
+                  ${this.renderLobbyCard(
+                    lobby,
+                    getGameModeLabel(lobby.gameConfig!),
+                    // Its place in the queue: the lead is 1, so this is
+                    // "Next", then "#3", "#4". A queued lobby has no start
+                    // time of its own, and the default lobby time would read
+                    // as if it started with the lead.
+                    i === 0
+                      ? translateText("home.next")
+                      : translateText("home.queue_position", {
+                          position: i + 2,
+                        }),
+                  )}
+                  <span class="hud-ring" aria-hidden="true"></span>
+                </div>`,
+          )}
+        </div>
+      </div>
+    `;
+  }
+
+  /** Under the lead card: the big live countdown, players and a Join button. */
+  private renderLeadBar(lobby: PublicGameInfo) {
+    const joining = this.isJoining(lobby);
+    const time = this.getLobbyTimeDisplay(lobby, joining);
+    const capacity = lobby.gameConfig?.maxPlayers;
+    const disabled = !this.inputValid || this.inLobby;
+    // Socket-sourced, like the card: see renderLobbyCard.
+    const blocked = shouldBlockSocketSourcedAction(
+      this.desktopUpdateState,
+      this.desktopSessionState,
+    );
+    return html`
+      <div
+        class="relative flex items-center gap-4 border border-transparent px-3 py-2"
+        style="--hud-c: 10px"
+      >
+        <span class="hud-fill -inset-px" aria-hidden="true"></span>
+        <span class="hud-ring -inset-px" aria-hidden="true"></span>
+        <div class="relative flex min-w-0 flex-col leading-tight">
+          <span
+            class="text-[10px] font-bold uppercase tracking-widest text-white/50"
+            >${translateText(
+              time.starting ? "public_lobby.starting_game" : "home.starts_in",
+            )}</span
+          >
+          <span
+            class="text-2xl font-bold tabular-nums text-white ${
+              time.uppercase ? "uppercase text-base" : ""
+            }"
+            data-home-countdown
+            >${time.text}</span
+          >
+        </div>
+        <div class="relative flex min-w-0 flex-col leading-tight">
+          <span
+            class="text-[10px] font-bold uppercase tracking-widest text-white/50"
+            >${translateText("home.players")}</span
+          >
+          <span class="text-lg font-bold tabular-nums text-white"
+            >${lobby.numClients}${
+              capacity !== undefined ? `/${capacity}` : ""
+            }</span
+          >
+        </div>
+        <button
+          @click=${() => this.validateAndJoin(lobby)}
+          ?disabled=${disabled}
+          aria-disabled=${blocked}
+          class="hud-cut relative ml-auto h-11 shrink-0 bg-malibu-blue px-6 lg:px-8 text-sm lg:text-base font-bold uppercase tracking-widest text-white transition-colors hover:bg-aquarius active:bg-malibu-blue/80 ${
+            disabled ? DISABLED : blocked ? "opacity-50 cursor-not-allowed" : ""
+          }"
+          data-home-join
+        >
+          ${translateText(joining ? "public_lobby.connecting" : "home.join")}
+        </button>
+      </div>
+    `;
+  }
+
+  /**
+   * Create Lobby · Join Lobby · Solo · Tutorial, kept (private lobbies, the
+   * tournament and solo practice depend on them) but low-key: a single row of
+   * small text buttons under the modes, so a new player sees four choices.
+   */
+  private renderQuietActions() {
+    const actions: {
+      label: string;
+      onClick: () => void;
+      gated: boolean;
+      badge?: number;
+      tone?: string;
+    }[] = [
+      {
+        label: translateText("main.create"),
+        onClick: this.openHostLobby,
+        gated: true,
+      },
+      {
+        label: translateText("main.join"),
+        onClick: this.openJoinLobby,
+        gated: true,
+        badge: this.hostedLobbyCount(),
+      },
+      {
+        label: translateText("main.solo"),
+        onClick: this.openSinglePlayerModal,
+        gated: false,
+      },
+      ...(getGamesPlayed() < TUTORIAL_CARD_MAX_GAMES
+        ? [
+            {
+              label: translateText("main.tutorial"),
+              onClick: this.startTutorial,
+              gated: false,
+              tone: "text-cyber-yellow/80 hover:text-cyber-yellow",
+            },
+          ]
+        : []),
+    ];
+    const disabled = !this.inputValid || this.inLobby;
+    const apiBlocked = shouldBlockMultiplayerAction(
+      this.desktopUpdateState,
+      this.desktopSessionState,
+      this.backendOutage,
+    );
+    return html`
+      <div
+        class="hud order-4 flex flex-wrap items-center justify-center gap-x-0.5 sm:gap-x-1 gap-y-1 w-full px-4 pb-4 sm:px-0 sm:pb-0"
+        data-home-quiet
+      >
+        ${actions.map(
+          (a, i) => html`
+            ${
+              i > 0
+                ? html`<span class="text-sky-400/40" aria-hidden="true"
+                    >·</span
+                  >`
+                : nothing
+            }
+            <button
+              @click=${a.onClick}
+              ?disabled=${disabled}
+              aria-disabled=${(a.gated && apiBlocked) || this.inLobby}
+              class="hud-link flex items-center gap-1.5 px-1.5 sm:px-2.5 py-1.5 text-xs lg:text-sm font-medium uppercase tracking-wider transition-colors hover:bg-sky-400/[0.06] focus-visible:outline-none ${
+                a.tone ?? "text-white/55 hover:text-white"
+              } ${
+                disabled
+                  ? DISABLED
+                  : a.gated && apiBlocked
+                    ? "opacity-50 cursor-not-allowed"
+                    : ""
+              }"
+            >
+              ${a.label}
+              ${
+                a.badge
+                  ? html`<span
+                      class="min-w-[1.125rem] rounded-full bg-red-500 px-1 text-center text-[10px] font-bold leading-[1.125rem] tracking-normal text-white"
+                      >${a.badge}</span
+                    >`
+                  : nothing
+              }
+            </button>
+          `,
+        )}
       </div>
     `;
   }
@@ -996,7 +1221,7 @@ export class GameModeSelector extends LitElement {
     window.showPage?.("page-ranked");
   };
 
-  private openDetailedView = (section?: FrontPageSection) => {
+  private openDetailedView = (section?: HomeLobbyMode) => {
     if (this.inLobby) return;
     if (!this.validateUsername()) return;
     window.showPage?.("page-detailed-view");
@@ -1046,109 +1271,9 @@ export class GameModeSelector extends LitElement {
     });
   };
 
-  /**
-   * The heading over the upcoming column, and the way to the lobby browser now
-   * that the Detailed View button is gone. Heading and link are one control:
-   * side by side they were two runs of small uppercase text, and neither read
-   * as clickable. A heading may hold a button, so the h2 survives.
-   *
-   * Dims and stops responding on an invalid username, as the button it
-   * replaces did: openDetailedView's own check is a silent backstop that
-   * assumes its control already looks disabled.
-   */
-  private renderUpcomingHeading() {
-    const count = this.advertisedLobbyCount();
-    const disabled = !this.inputValid || this.inLobby;
-    return html`
-      <h2 class="min-w-0">
-        <button
-          @click=${() => this.openDetailedView()}
-          ?disabled=${disabled}
-          class="group/upcoming flex w-full items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.04] py-1.5 pl-2.5 pr-1.5 transition-colors hover:border-malibu-blue/50 hover:bg-malibu-blue/15 ${
-            disabled ? DISABLED : ""
-          }"
-        >
-          <span
-            class="truncate text-sm font-bold uppercase tracking-widest text-white/70 group-hover/upcoming:text-white"
-            >${translateText("public_lobby.upcoming")}</span
-          >
-          <span
-            class="flex shrink-0 items-center gap-0.5 rounded bg-malibu-blue py-0.5 pl-2 pr-1 text-xs font-bold uppercase tracking-wider text-white group-hover/upcoming:bg-aquarius"
-          >
-            ${
-              count > 0
-                ? translateText("public_lobby.see_all", { count })
-                : nothing
-            }
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 20 20"
-              fill="currentColor"
-              class="size-4"
-              aria-hidden="true"
-            >
-              <path
-                fill-rule="evenodd"
-                d="M8.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 0 1 0-1.06Z"
-                clip-rule="evenodd"
-              />
-            </svg>
-          </span>
-        </button>
-      </h2>
-    `;
-  }
-
-  /** Every lobby the browser lists, hosted included. */
-  private advertisedLobbyCount(): number {
-    return Object.values(this.lobbies?.games ?? {}).flat().length;
-  }
-
   /** Open hosted lobbies waiting in the browser; shown as a chip on the Join button. */
   private hostedLobbyCount(): number {
     return this.lobbies?.games?.hosted?.length ?? 0;
-  }
-
-  private renderSmallActionCard(
-    title: string,
-    onClick: () => void,
-    bgClass: string = SECONDARY_ACTION,
-    badge?: number,
-    // Only the three multiplayer action cards (create/ranked/join) pass this;
-    // the solo card is never gated (see openSinglePlayerModal) and must never
-    // show as disabled here.
-    gated: boolean = false,
-    adornment: TemplateResult | typeof nothing = nothing,
-  ) {
-    const blocked =
-      gated &&
-      shouldBlockMultiplayerAction(
-        this.desktopUpdateState,
-        this.desktopSessionState,
-        this.backendOutage,
-      );
-    const disabled = !this.inputValid || this.inLobby;
-    return html`
-      <button
-        @click=${onClick}
-        ?disabled=${disabled}
-        aria-disabled=${blocked || this.inLobby}
-        class="relative flex items-center justify-center w-full h-full rounded-lg ${bgClass} transition-all duration-200 text-sm lg:text-base font-medium text-white uppercase tracking-wider text-center ${
-          disabled ? DISABLED : blocked ? "opacity-50 cursor-not-allowed" : ""
-        }"
-      >
-        ${title}
-        ${
-          badge
-            ? html`<span
-                class="absolute -top-2 -right-2 min-w-[1.375rem] h-[1.375rem] px-1.5 flex items-center justify-center rounded-full bg-red-500 text-white text-xs font-bold tracking-normal"
-                >${badge}</span
-              >`
-            : nothing
-        }
-        ${adornment}
-      </button>
-    `;
   }
 
   private isJoining(lobby: PublicGameInfo): boolean {
@@ -1187,9 +1312,14 @@ export class GameModeSelector extends LitElement {
   private renderLobbyCard(
     lobby: PublicGameInfo,
     titleContent: string | TemplateResult,
+    /** Shown in place of the countdown while the lobby has no start time. */
+    queueLabel?: string,
   ) {
     const isJoiningThis = this.isJoining(lobby);
-    const time = this.getLobbyTimeDisplay(lobby, isJoiningThis);
+    const time =
+      queueLabel !== undefined && lobby.startsAt === undefined && !isJoiningThis
+        ? { text: queueLabel, uppercase: true, starting: false }
+        : this.getLobbyTimeDisplay(lobby, isJoiningThis);
 
     // Gated, not disabled: `disabled` (which the option below sets, together
     // with pointer-events-none) swallows the click, and the click is what
@@ -1212,6 +1342,7 @@ export class GameModeSelector extends LitElement {
       ),
       viewerTrusted: this.viewerTrusted,
       heightClass: "h-full",
+      compact: queueLabel !== undefined,
       onClick: () => this.validateAndJoin(lobby),
     });
 
@@ -1233,36 +1364,6 @@ export class GameModeSelector extends LitElement {
         </div>
       </div>
     `;
-  }
-
-  /**
-   * A later lobby of a section, as a compact row; joins like the card.
-   * `position` is its place in the section's queue (the card is 1). A lobby
-   * still waiting behind others has no start time of its own, and the
-   * default lobby time would read as if it started with the next one, so
-   * the row shows its queue place instead.
-   */
-  private renderLobbyRow(lobby: PublicGameInfo, position: number) {
-    const joining = this.isJoining(lobby);
-    const time = this.getLobbyTimeDisplay(lobby, joining);
-    return lobbyRow({
-      lobby,
-      subtitle: compactModeLabel(lobby.gameConfig!),
-      subtitleFull: getGameModeLabel(lobby.gameConfig!),
-      timeDisplay: time.text,
-      timeDisplayUppercase: time.uppercase,
-      starting: time.starting,
-      queuePosition: lobby.startsAt === undefined ? position : undefined,
-      disabled: !this.inputValid || this.inLobby,
-      // Socket-sourced, like the card: see renderLobbyCard.
-      blocked: shouldBlockSocketSourcedAction(
-        this.desktopUpdateState,
-        this.desktopSessionState,
-      ),
-      viewerTrusted: this.viewerTrusted,
-      joining,
-      onClick: () => this.validateAndJoin(lobby),
-    });
   }
 
   private validateAndJoin(lobby: PublicGameInfo) {
