@@ -10,14 +10,12 @@ import { openTournamentsLazy } from "../tournaments/OpenTournaments";
 import { translateText } from "../Translate";
 import { NavNotificationsController } from "./NavNotificationsController";
 
+// Styled as HUD menu entries (styles/home/navhud.css, .navhud-mitem): a neon
+// tick on the left and a glow mark the hovered, focused or open page.
 const MOBILE_ITEM =
-  "nav-menu-item block w-full text-left font-bold uppercase tracking-[0.05em] " +
-  "text-white/70 transition-all duration-200 cursor-pointer " +
-  "hover:text-blue-600 hover:translate-x-2.5 " +
-  "hover:drop-shadow-[0_0_20px_rgba(37,99,235,0.5)] " +
-  "[&.active]:text-blue-600 [&.active]:translate-x-2.5 " +
-  "[&.active]:drop-shadow-[0_0_20px_rgba(37,99,235,0.5)] " +
-  "text-[clamp(18px,2.8vh,32px)] py-[clamp(0.2rem,0.8vh,0.75rem)]";
+  "navhud-mitem nav-menu-item block w-full text-left font-bold uppercase " +
+  "tracking-[0.1em] text-white/75 transition-colors duration-150 cursor-pointer " +
+  "text-[clamp(17px,2.6vh,30px)] py-[clamp(0.2rem,0.8vh,0.75rem)]";
 
 @customElement("mobile-nav-bar")
 export class MobileNavBar extends LitElement {
@@ -91,19 +89,24 @@ export class MobileNavBar extends LitElement {
         <div
           class="flex flex-col text-malibu-blue mb-4 ml-[clamp(0.2rem,0.4vw,0.4vh)]"
         >
-          <div class="flex flex-col items-center gap-1">
+          <div
+            class="hud navhud-drawer-brand flex flex-col items-center gap-1 px-3 py-3"
+          >
+            <span class="hud-fill inset-0" aria-hidden="true"></span>
+            <span class="hud-ring inset-0" aria-hidden="true"></span>
+            <span class="hud-brackets" aria-hidden="true"></span>
             <img
               src=${assetUrl("images/FrontlinerLogo.svg")}
               alt="Frontliner"
-              class="w-auto h-auto max-w-[220px] max-h-[4.5rem]"
+              class="relative w-auto h-auto max-w-[200px] max-h-[3.5rem]"
             />
             <div
               id="game-version"
-              class="l-header__highlightText text-center"
+              class="relative l-header__highlightText navhud-version text-center"
             ></div>
             <!-- Required copyright notice (AGPL §7), kept small. -->
             <div
-              class="text-[10px] leading-tight text-white/40 text-center"
+              class="relative text-[10px] leading-tight text-white/55 text-center"
               data-i18n="main.copyright"
             ></div>
             <!-- AGPL §13 source offer: players can get this game's source. -->
@@ -111,7 +114,7 @@ export class MobileNavBar extends LitElement {
               href="https://github.com/KONQUESTOP/frontliner"
               target="_blank"
               rel="noopener noreferrer"
-              class="text-[10px] leading-tight text-white/40 hover:text-white/70 underline"
+              class="relative navhud-src text-[10px] leading-tight text-white/55 hover:text-white/85 underline"
               data-i18n="main.source_code"
             ></a>
           </div>
@@ -166,7 +169,7 @@ export class MobileNavBar extends LitElement {
         ${
           battlePassLabAvailable()
             ? html`<button
-                class="${MOBILE_ITEM} text-amber-300/90!"
+                class="${MOBILE_ITEM} text-amber-300/90! [--hud:252_211_77]"
                 @click=${() => {
                   closeMobileSidebar();
                   openBattlePassLabLazy();

@@ -23,16 +23,17 @@ export class PlayPage extends LitElement {
         <!-- (lg:my-auto: on desktop the play column sits vertically centred in
              the space under the nav bar rather than hugging its top.) -->
 
-        <!-- Mobile: Fixed top bar -->
+        <!-- Mobile: Fixed top bar, a strip of HUD glass over the map rather than
+             a solid bar (styles/home/navhud.css). -->
         <div
-          class="lg:hidden fixed left-0 right-0 top-[var(--top-ad-height,0px)] z-40 pt-[env(safe-area-inset-top)] bg-surface border-b border-white/10"
+          class="navhud-mbar lg:hidden fixed left-0 right-0 top-[var(--top-ad-height,0px)] z-40 pt-[env(safe-area-inset-top)]"
         >
           <div
             class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center h-14 px-2 gap-2"
           >
             <button
               id="hamburger-btn"
-              class="col-start-1 justify-self-start h-10 shrink-0 aspect-[4/3] flex text-white/90 rounded-md items-center justify-center transition-colors"
+              class="col-start-1 justify-self-start h-10 shrink-0 aspect-[4/3] flex text-white/90 items-center justify-center transition-colors"
               data-i18n-aria-label="main.menu"
               aria-expanded="false"
               aria-controls="sidebar-menu"
@@ -45,7 +46,7 @@ export class PlayPage extends LitElement {
                 viewBox="0 0 24 24"
                 stroke-width="1.5"
                 stroke="currentColor"
-                class="size-8"
+                class="size-7"
               >
                 <path
                   stroke-linecap="round"
@@ -56,12 +57,12 @@ export class PlayPage extends LitElement {
             </button>
 
             <div
-              class="col-start-2 flex items-center justify-center text-malibu-blue min-w-0"
+              class="col-start-2 flex items-center justify-center text-malibu-blue min-w-0 max-[439px]:hidden"
             >
               <img
                 src=${assetUrl("images/FrontlinerLogo.svg")}
                 alt="Frontliner"
-                class="h-full w-auto"
+                class="navhud-mlogo h-6 w-auto max-w-full"
               />
             </div>
 

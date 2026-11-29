@@ -58,112 +58,130 @@ export class DesktopNavBar extends LitElement {
 
     // Scaled to 3/4 on compact screens (styles.css), e.g. Poki's frame. The bar,
     // not the sticky host, so the host's offset below a header ad stays exact.
+    // No bar of its own: three floating HUD panels over the world backdrop
+    // (styles/home/navhud.css) -- the brand plate, the tab strip and the
+    // utility cluster -- over a faint top scrim for readability.
+    const tab = (page: string) =>
+      `navhud-tab nav-menu-item ${currentPage === page ? "active" : ""}`;
     return html`
       <nav
-        class="hidden lg:flex w-full bg-zinc-900/90 backdrop-blur-md items-center justify-center gap-6 2xl:gap-8 py-4 shrink-0 z-50 relative compact:[zoom:0.75]"
+        class="navhud hidden lg:grid w-full items-start gap-2 xl:gap-3 2xl:gap-5 px-3 xl:px-4 2xl:px-6 pt-3 pb-2 shrink-0 z-50 relative max-xl:[zoom:0.8] compact:[zoom:0.75]"
       >
-        <div class="flex flex-col items-center justify-center">
-          <div class="h-8">
-            <img
-              class="block h-full aspect-[1364/259]"
-              src=${assetUrl("images/FrontlinerLogo.svg")}
-              alt="Frontliner"
-            />
+        <span class="navhud-rail" aria-hidden="true"></span>
+        <!-- Brand plate: logo, version and the licence lines. -->
+        <div class="hud navhud-panel navhud-brand justify-self-start">
+          <span class="hud-fill inset-0" aria-hidden="true"></span>
+          <span class="hud-ring inset-0" aria-hidden="true"></span>
+          <span class="hud-brackets" aria-hidden="true"></span>
+          <div
+            class="relative flex flex-col items-center justify-center px-4 py-1.5"
+          >
+            <div class="h-7">
+              <img
+                class="block h-full aspect-[1364/259]"
+                src=${assetUrl("images/FrontlinerLogo.svg")}
+                alt="Frontliner"
+              />
+            </div>
+            <div
+              id="game-version"
+              class="l-header__highlightText navhud-version text-center"
+            ></div>
+            <!-- Required copyright notice (AGPL §7), kept small. -->
+            <div
+              class="text-[10px] leading-tight text-white/55 whitespace-nowrap"
+              data-i18n="main.copyright"
+            ></div>
+            <!-- AGPL §13 source offer: players can get this game's source. -->
+            <a
+              href="https://github.com/KONQUESTOP/frontliner"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="navhud-src text-[10px] leading-tight text-white/55 hover:text-white/85 underline"
+              data-i18n="main.source_code"
+            ></a>
           </div>
-          <div
-            id="game-version"
-            class="l-header__highlightText text-center"
-          ></div>
-          <!-- Required copyright notice (AGPL §7), kept small. -->
-          <div
-            class="text-[10px] leading-tight text-white/40 whitespace-nowrap"
-            data-i18n="main.copyright"
-          ></div>
-          <!-- AGPL §13 source offer: players can get this game's source. -->
-          <a
-            href="https://github.com/KONQUESTOP/frontliner"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-[10px] leading-tight text-white/40 hover:text-white/70 underline"
-            data-i18n="main.source_code"
-          ></a>
         </div>
-        <button
-          class="nav-menu-item ${
-            currentPage === "page-play" ? "active" : ""
-          } text-white/70 hover:text-malibu-blue  font-medium tracking-wider uppercase cursor-pointer transition-colors [&.active]:text-malibu-blue "
-          data-page="page-play"
-          data-i18n="main.play"
-        ></button>
-        <!-- Desktop Navigation Menu Items -->
-        <div class="relative no-game-portal">
-          <button
-            class="nav-menu-item ${
-              currentPage === "page-item-store" ? "active" : ""
-            } text-white/70 hover:text-malibu-blue  font-medium tracking-wider uppercase cursor-pointer transition-colors [&.active]:text-malibu-blue "
-            data-page="page-item-store"
-            data-i18n="main.store"
-            @click=${this._notifications.onStoreClick}
-          ></button>
-          ${
-            this._notifications.showStoreDot()
-              ? html`
-                  <span
-                    class="absolute -top-1 -right-1 w-2 h-2 bg-red-500 rounded-full animate-ping"
-                  ></span>
-                  <span
-                    class="absolute -top-1 -right-1 w-2 h-2 bg-red-500 rounded-full"
-                  ></span>
-                `
-              : ""
-          }
+        <!-- Tab strip: the page links. -->
+        <div class="hud navhud-panel navhud-strip justify-self-center">
+          <span class="hud-fill inset-0" aria-hidden="true"></span>
+          <span class="hud-ring inset-0" aria-hidden="true"></span>
+          <div class="relative flex items-stretch px-2">
+            <button
+              class=${tab("page-play")}
+              data-page="page-play"
+              data-i18n="main.play"
+            ></button>
+            <div class="relative flex no-game-portal">
+              <button
+                class=${tab("page-item-store")}
+                data-page="page-item-store"
+                data-i18n="main.store"
+                @click=${this._notifications.onStoreClick}
+              ></button>
+              ${
+                this._notifications.showStoreDot()
+                  ? html`
+                      <span
+                        class="navhud-dot absolute top-2 right-1 w-2 h-2 bg-red-500 rounded-full animate-ping"
+                      ></span>
+                      <span
+                        class="navhud-dot absolute top-2 right-1 w-2 h-2 bg-red-500 rounded-full"
+                      ></span>
+                    `
+                  : ""
+              }
+            </div>
+            <button
+              class=${tab("page-inventory")}
+              data-page="page-inventory"
+              data-i18n="main.inventory"
+            ></button>
+            <button
+              class=${tab("page-leaderboard")}
+              data-page="page-leaderboard"
+              data-i18n="main.leaderboard"
+            ></button>
+            <button
+              class="no-game-portal ${tab("page-clan")}"
+              data-page="page-clan"
+              data-i18n="main.clans"
+            ></button>
+            <button
+              class="navhud-tab relative"
+              @click=${() => openTournamentsLazy()}
+            >
+              ${translateText("tournaments.nav")}
+              <span
+                class="navhud-dot absolute top-2 right-1 w-2 h-2 bg-red-500 rounded-full animate-ping"
+              ></span>
+              <span
+                class="navhud-dot absolute top-2 right-1 w-2 h-2 bg-red-500 rounded-full"
+              ></span>
+            </button>
+            ${
+              battlePassLabAvailable()
+                ? html`<button
+                    class="navhud-tab navhud-tab-gold"
+                    @click=${openBattlePassLabLazy}
+                  >
+                    ${translateText("battle_pass_lab.nav")}
+                  </button>`
+                : ""
+            }
+          </div>
         </div>
-        <button
-          class="nav-menu-item ${
-            currentPage === "page-inventory" ? "active" : ""
-          } text-white/70 hover:text-malibu-blue font-medium tracking-wider uppercase cursor-pointer transition-colors [&.active]:text-malibu-blue"
-          data-page="page-inventory"
-          data-i18n="main.inventory"
-        ></button>
-        <button
-          class="nav-menu-item text-white/70 hover:text-malibu-blue  font-medium tracking-wider uppercase cursor-pointer transition-colors [&.active]:text-malibu-blue "
-          data-page="page-leaderboard"
-          data-i18n="main.leaderboard"
-        ></button>
-        <button
-          class="no-game-portal nav-menu-item text-white/70 hover:text-blue-500 font-medium tracking-wider uppercase cursor-pointer transition-colors [&.active]:text-blue-500"
-          data-page="page-clan"
-          data-i18n="main.clans"
-        ></button>
-        <button
-          class="relative text-white/70 hover:text-malibu-blue font-medium tracking-wider uppercase cursor-pointer transition-colors whitespace-nowrap"
-          @click=${() => openTournamentsLazy()}
-        >
-          ${translateText("tournaments.nav")}
-          <span
-            class="absolute -top-1 -right-2 w-2 h-2 bg-red-500 rounded-full animate-ping"
-          ></span>
-          <span
-            class="absolute -top-1 -right-2 w-2 h-2 bg-red-500 rounded-full"
-          ></span>
-        </button>
-        ${
-          battlePassLabAvailable()
-            ? html`<button
-                class="text-amber-300/90 hover:text-amber-200 font-medium tracking-wider uppercase cursor-pointer transition-colors whitespace-nowrap"
-                @click=${openBattlePassLabLazy}
-              >
-                ${translateText("battle_pass_lab.nav")}
-              </button>`
-            : ""
-        }
         <!-- Utility cluster: bell, help, settings and the profile control are
              account/notification/utility affordances rather than page links,
-             so they sit tight together behind a divider instead of in the nav
-             item list. -->
-        <div class="flex items-center gap-1 pl-5 ml-1 border-l border-white/10">
-          <nav-utility-icons size="desktop"></nav-utility-icons>
-          <nav-account-menu variant="desktop"></nav-account-menu>
+             so they sit together in their own HUD panel. -->
+        <div class="hud navhud-panel navhud-cluster justify-self-end">
+          <span class="hud-fill inset-0" aria-hidden="true"></span>
+          <span class="hud-ring inset-0" aria-hidden="true"></span>
+          <div class="relative flex items-center gap-1.5 px-2.5 py-1.5">
+            <nav-utility-icons size="desktop"></nav-utility-icons>
+            <span class="navhud-sep" aria-hidden="true"></span>
+            <nav-account-menu variant="desktop"></nav-account-menu>
+          </div>
         </div>
       </nav>
     `;
