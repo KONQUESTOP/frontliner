@@ -1,5 +1,5 @@
 import { UserSettings } from "../UserSettings";
-import { battlePassLabAvailable } from "./OpenLab";
+import { crateDevHooksEnabled } from "./OpenLab";
 import type { SkinRarity } from "./Skins";
 
 /**
@@ -69,7 +69,7 @@ let sessions = 0;
  * how the crate audio is checked against the animation.
  */
 function timeline(): CrateTimelineEntry[] | null {
-  if (!battlePassLabAvailable()) return null;
+  if (!crateDevHooksEnabled()) return null;
   const g = globalThis as { __crateTimeline?: CrateTimelineEntry[] };
   g.__crateTimeline ??= [];
   return g.__crateTimeline;

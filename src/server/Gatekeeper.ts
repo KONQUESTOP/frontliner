@@ -1,57 +1,26 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { Logger } from "winston";
-import { Client } from "./Client";
+import type { Logger } from "winston";
+import {
+  noopGatekeeper,
+  noopMatchGatekeeper,
+  type Gatekeeper,
+  type MatchGatekeeper,
+} from "./GatekeeperTypes";
 
-// Hooks for an optional security module (see src/server/README.md). The
-// module lives in the src/server/gatekeeper submodule; without it, every hook
-// is a no-op and the game behaves exactly as it would with no module at all.
+// Loads the optional security module (see src/server/README.md). The module
+// lives in the src/server/gatekeeper submodule; without it, every hook is a
+// no-op and the game behaves exactly as it would with no module at all. The
+// hook types and the no-ops are in GatekeeperTypes.ts (no Node imports).
 
-export interface IntentObservation {
-  client: Client;
-  // The intent as received, stamped with the sender's clientID when it got
-  // far enough to be stamped.
-  intent: unknown;
-  intentType: string | null;
-  outcome: "accepted" | "rejected";
-  // The turn the intent arrived during.
-  turn: number;
-  reasonCode?: string;
-}
-
-// One match's hooks. Calls arrive in game order.
-export interface MatchGatekeeper {
-  clientJoined(client: Client): void;
-  intentObserved(observation: IntentObservation): void;
-  // intents is the committed turn's list, in the order the archived record
-  // stores it. Entries that came through intentObserved are the same objects
-  // it received; the rest (the server's mark_disconnected, admin-bot intents)
-  // were never observed.
-  turnCommitted(
-    turnNumber: number,
-    intentCount: number,
-    intents: readonly unknown[],
-  ): void;
-  // Called when the match ends, whether or not it started. GameServer.end()
-  // can run more than once; guardGatekeeper passes on only the first call.
-  matchEnded(totalTurns: number): void;
-}
-
-export interface Gatekeeper {
-  matchOpened(match: { gameID: string }): MatchGatekeeper;
-}
-
-export const noopMatchGatekeeper: MatchGatekeeper = {
-  clientJoined: () => undefined,
-  intentObserved: () => undefined,
-  turnCommitted: () => undefined,
-  matchEnded: () => undefined,
-};
-
-export const noopGatekeeper: Gatekeeper = {
-  matchOpened: () => noopMatchGatekeeper,
-};
+export {
+  noopGatekeeper,
+  noopMatchGatekeeper,
+  type Gatekeeper,
+  type IntentObservation,
+  type MatchGatekeeper,
+} from "./GatekeeperTypes";
 
 // The module must never break a game: a hook that throws is logged and
 // treated as a no-op, and matchEnded is delivered at most once.

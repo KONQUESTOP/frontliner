@@ -19,11 +19,18 @@ import { SAM_CONSTRUCTION_TICKS } from "@openfront/engine-lib/configuration/Conf
 import { PseudoRandom } from "@openfront/engine-lib/PseudoRandom";
 import { mapPlayerCounts } from "@openfront/shared/MapPlayerCounts";
 import { ScheduledPublicGameType } from "@openfront/shared/WireSchemas";
-import { logger } from "./Logger";
-import { getMapLandTiles } from "./MapLandTiles";
-import { MapWeights } from "./MapWeights";
+import type { LoggerLike } from "./LoggerLike";
+import type { MapWeights } from "./MapWeights";
 
-const log = logger.child({});
+/**
+ * What a MapPlaylist reads from outside: each map's land-tile count (the Node
+ * server reads the map manifests from disk, the Cloudflare edge a generated
+ * table) and where it logs. MapPlaylistNode.ts builds the Node one.
+ */
+export interface MapPlaylistDeps {
+  getMapLandTiles: (map: GameMapType) => Promise<number>;
+  log: LoggerLike;
+}
 
 // Lobby size the Crowded modifier forces on small maps (compact / normal).
 const CROWDED_COMPACT_PLAYER_COUNT = 60;
@@ -143,6 +150,14 @@ const WEIGHT_KEYS = {
 } as const satisfies Record<ScheduledPublicGameType, string>;
 
 export class MapPlaylist {
+  private readonly log: LoggerLike;
+  private readonly getMapLandTiles: (map: GameMapType) => Promise<number>;
+
+  constructor(deps: MapPlaylistDeps) {
+    this.log = deps.log;
+    this.getMapLandTiles = deps.getMapLandTiles;
+  }
+
   private playlists: Record<PlaylistKey, GameMapType[]> = {
     ffa: [],
     team: [],
@@ -644,7 +659,7 @@ export class MapPlaylist {
     }
     if (playlist.length === 0) {
       // The weights zeroed every map in this queue; fall back to the default.
-      log.warn(`Map weights empty the ${key} playlist, ignoring them`);
+      this.log.warn(`Map weights empty the ${key} playlist, ignoring them`);
       playlist.push(...this.generateNewPlaylist(type, {}));
     }
     return playlist.shift()!;
@@ -683,12 +698,12 @@ export class MapPlaylist {
       }
 
       if (success) {
-        log.info(`Generated map playlist in ${attempt} attempts`);
+        this.log.info(`Generated map playlist in ${attempt} attempts`);
         return playlist;
       }
     }
 
-    log.warn(
+    this.log.warn(
       `Failed to generate non-consecutive playlist after ${numAttempts} attempts, falling back to shuffle`,
     );
     return rand.shuffleArray([...maps]);
@@ -814,7 +829,7 @@ export class MapPlaylist {
     map: GameMapType,
     playerTeams: TeamCountConfig,
   ): Promise<boolean> {
-    const landTiles = await getMapLandTiles(map);
+    const landTiles = await this.getMapLandTiles(map);
     const [l, , s] = mapPlayerCounts(landTiles);
     // Worst case: smallest tier with team mode 1.5x multiplier, capped at l
     let p = Math.min(Math.ceil(s * 1.5), l);
@@ -894,7 +909,7 @@ export class MapPlaylist {
     map: GameMapType,
     isCompact: boolean,
   ): Promise<number | undefined> {
-    const landTiles = await getMapLandTiles(map);
+    const landTiles = await this.getMapLandTiles(map);
     const [firstPlayerCount] = mapPlayerCounts(landTiles);
     if (firstPlayerCount <= 60) {
       return isCompact ? CROWDED_COMPACT_PLAYER_COUNT : CROWDED_PLAYER_COUNT;
@@ -907,7 +922,7 @@ export class MapPlaylist {
     mode: GameMode,
     isCompactMap?: boolean,
   ): Promise<number> {
-    const landTiles = await getMapLandTiles(map);
+    const landTiles = await this.getMapLandTiles(map);
     const [l, m, s] = mapPlayerCounts(landTiles);
     const r = Math.random();
     const base = r < 0.3 ? l : r < 0.6 ? m : s;

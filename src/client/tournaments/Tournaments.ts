@@ -8,12 +8,13 @@ export type MatchDay = "friday" | "saturday" | "sunday";
 
 export interface TournamentRegion {
   id: RegionId;
-  /** Key of the short name ("EMEA"), the full name under `${nameKey}_full`. */
+  /** Key of the region's name ("EMEA"). */
   nameKey: string;
   matchDay: MatchDay;
   /**
-   * Match start time as posted on the Discord #schedule (24h clock). Discord
-   * shows each viewer the time in their own time zone.
+   * Match start time as posted on the Discord #schedule (24h clock), in the
+   * zone of `Tournament.matchTimeUtcOffset`. The page converts it to each
+   * viewer's own time zone.
    */
   matchTime: string;
   /** Regional map pool, as keys under "map" in en.json (e.g. "unitedstates"). */
@@ -22,10 +23,10 @@ export interface TournamentRegion {
 
 export interface TournamentLinks {
   /**
-   * Tournament Discord invite. null hides the "Join the Discord" button and
-   * shows a disabled "Discord link coming soon" state instead.
+   * Tournament Discord invite. null hides the "Join the Discord" button.
    */
   discord: string | null;
+  /** Kept as a record; the page does not show it. */
   registrationEmail: string;
 }
 
@@ -43,7 +44,9 @@ export interface Tournament {
   id: string;
   /** Prefix of this tournament's own strings, e.g. "tournaments.kon_duos". */
   keyPrefix: string;
+  /** Kept as a record; the page does not read it. */
   organiser: string;
+  /** Kept as a record; the page does not show it. */
   mode: "duos";
   status: TournamentStatus;
   /** First day of play, ISO date (YYYY-MM-DD). */
@@ -51,6 +54,8 @@ export interface Tournament {
   /** Dated stages from the organiser's official schedule, in order. */
   stages: readonly TournamentStage[];
   regions: readonly TournamentRegion[];
+  /** UTC offset, in hours, of the regions' `matchTime` (CET = 1). */
+  matchTimeUtcOffset: number;
   prizePool: string;
   /** Each winning player's equal share of the pool. */
   prizeShare: string;
@@ -63,7 +68,10 @@ export interface Tournament {
   registrationClosedOn: string;
   /** Teams registered across all regions. */
   teamCount: number;
-  /** Matches played and scheduled so far, as on the organiser's website. */
+  /**
+   * Matches played and scheduled so far, as on the organiser's website.
+   * Kept as a record; the page does not show them.
+   */
   matchesPlayed: number;
   matchesTotal: number;
   links: TournamentLinks;
@@ -119,11 +127,6 @@ export interface BracketMatch {
   /** Teams announced for this match (tags). */
   entrants?: readonly string[];
   /**
-   * Where `entrants` come from when it is not the organiser's website, as a
-   * key under the tournament's keyPrefix (e.g. "br_src_announcement").
-   */
-  entrantsSource?: string;
-  /**
    * Teams whose place in this match the sources disagree on. They get no
    * status badge (neither entrant nor eliminated) until it is settled.
    */
@@ -145,11 +148,16 @@ export interface Bracket {
   grandFinalStage: string;
   /** Champion's tag once the Grand Final is played. */
   champion: string | null;
+  /**
+   * Teams still in the tournament whose next stage the organiser has not
+   * confirmed yet (shown as "Next stage TBC").
+   */
+  nextTbc?: readonly string[];
 }
 
 /*
- * BRACKET: the one place to update results. The Bracket tab and the Grand
- * Final preview on the Overview tab are drawn from this object.
+ * BRACKET: the one place to update results. The Bracket, Results and Teams
+ * tabs are drawn from this object.
  *
  *  - A match has been played:      set its `done: true`.
  *  - A team wins a place:           set `slots.<ID>.team` to its tag
@@ -160,6 +168,8 @@ export interface Bracket {
  *                                   (shown as "TBC").
  *  - Entrants of a match are announced: list their tags in `entrants`.
  *  - The Grand Final is won:        set `champion` to the winning tag.
+ *  - A team is still in but its next stage is not confirmed yet:
+ *                                   list its tag in `nextTbc`.
  *
  * Team tags are shown exactly as written (they are names, not translated
  * text). Match dates come from the stage named by `stage`.
@@ -191,8 +201,8 @@ export const BRACKET: Bracket = {
       done: false,
       // Not on the organiser's website yet: entrants from the organiser's
       // Discord announcement of 28 November. GER sits out round 1 (penalty).
-      entrants: ["ROYS", "YOR", "Bears", "ATR", "LBU", "CYN", "NIMP", "GER"],
-      entrantsSource: "br_src_announcement",
+      // Bears is left out: it went directly to the Grand Final (owner).
+      entrants: ["ROYS", "YOR", "ATR", "LBU", "CYN", "NIMP", "GER"],
       // The website shows Exl and PL as Contender Qualifier winners and Duck
       // as an Elite Bracket non-winner, but the announcement leaves them out.
       disputed: ["Exl", "PL", "Duck"],
@@ -230,8 +240,10 @@ export const BRACKET: Bracket = {
     },
   },
   slots: {
-    // Elite Bracket winner, per the organiser's website.
-    EMEA1: { region: "emea", team: "NKVD", from: "emea_elite" },
+    // The owner (the organiser) confirmed Bears as the only team qualified
+    // directly for the Grand Final. His word overrides the website, which
+    // showed NKVD here.
+    EMEA1: { region: "emea", team: "Bears", from: "emea_elite" },
     EMEA2: { region: "emea", team: null, from: "emea_cf" },
     EMEA3: { region: "emea", team: null, from: "emea_cf" },
     NA1: { region: "na", team: "MH", from: "na_regional" },
@@ -243,6 +255,8 @@ export const BRACKET: Bracket = {
   grandFinal: ["EMEA1", "EMEA2", "APAC1", "IR"],
   grandFinalStage: "stage_grand_final",
   champion: null,
+  // Still in; the organiser has not confirmed NKVD's next stage yet.
+  nextTbc: ["NKVD"],
 };
 
 // --- Results ----------------------------------------------------------------
@@ -271,7 +285,10 @@ export interface MatchResult {
   done: boolean;
   /** Teams in the match with their game wins (ignored while not done). */
   teams: readonly (readonly [tag: string, wins: number])[];
-  /** Places still to be decided that enter this match (e.g. EMEA3). */
+  /**
+   * Places still to be decided that enter this match (e.g. EMEA3). Kept as
+   * a record; the page reads them from the bracket's `inputs`.
+   */
   awaiting?: readonly SlotId[];
   /** Tags that qualified from this match. */
   qualified?: readonly string[];
@@ -473,7 +490,7 @@ export const RESULTS: readonly MatchResult[] = [
       ["Duck", 1],
       ["NKVD", 2],
     ],
-    qualified: ["NKVD"],
+    note: "res_note_elite",
   },
   {
     // The website also lists ORZ (an APAC team) here; left out as a glitch.
@@ -723,12 +740,13 @@ export const TEAMS: readonly RegisteredTeam[] = [
 export type TeamStanding =
   | { kind: "slot"; slot: SlotId; grandFinal: boolean }
   | { kind: "match"; match: BracketMatchId }
+  | { kind: "tbc" }
   | { kind: "out" }
   | null;
 
 /**
  * A team's standing: a place it has won, the next match it is announced for,
- * "out" when its region's next stage is set without it after it played, or
+ * "tbc" when it is still in but its next stage is not confirmed, "out" when its region's next stage is set without it after it played, or
  * null when the sources do not say.
  */
 export function teamStanding(
@@ -747,6 +765,7 @@ export function teamStanding(
       return { kind: "match", match: id };
     }
   }
+  if (b.nextTbc?.includes(team.tag)) return { kind: "tbc" };
   if (matches.some(([, m]) => m.disputed?.includes(team.tag))) return null;
   const played = results.some(
     (r) => r.done && r.teams.some(([tag]) => tag === team.tag),
@@ -871,6 +890,9 @@ export const TOURNAMENTS: readonly Tournament[] = [
         ],
       },
     ],
+    // The #schedule times are Discord timestamps; read on a Discord set to
+    // CET (UTC+1, no daylight saving in Nov–Dec), they show the times above.
+    matchTimeUtcOffset: 1,
     // €100 as announced in the Discord's #what-is-the-prize and confirmed by
     // the owner.
     prizePool: "€100",
@@ -887,8 +909,7 @@ export const TOURNAMENTS: readonly Tournament[] = [
     matchesTotal: 20,
     links: {
       // DISCORD INVITE: put the tournament's invite URL here, e.g.
-      // "https://discord.gg/xxxxxxx". While null the page shows
-      // "Discord link coming soon".
+      // "https://discord.gg/xxxxxxx". While null the button is hidden.
       discord: null,
       registrationEmail: "duos.tournament.registration@gmail.com",
     },
@@ -899,27 +920,9 @@ export const TOURNAMENTS: readonly Tournament[] = [
   },
 ];
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 function parseIsoDate(iso: string): Date {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(y, m - 1, d);
-}
-
-/** Most recent Friday on or before `d` (local midnight). */
-function weekendStart(d: Date): number {
-  const back = (d.getDay() + 2) % 7; // Fri 0, Sat 1, Sun 2, Mon 3 … Thu 6
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - back).getTime();
-}
-
-/**
- * Week of play (1-based) on `now`. Matches are played on Fri/Sat/Sun, so a
- * week runs Friday to Thursday and a whole match weekend shares one number.
- */
-export function tournamentWeek(t: Tournament, now = new Date()): number {
-  const start = weekendStart(parseIsoDate(t.startDate));
-  const days = Math.round((weekendStart(now) - start) / DAY_MS);
-  return Math.max(1, Math.floor(days / 7) + 1);
 }
 
 /** Whether the stage's last day is before `now` (local date). */
@@ -928,41 +931,12 @@ export function stageFinished(s: TournamentStage, now = new Date()): boolean {
   return parseIsoDate(s.to).getTime() < today.getTime();
 }
 
-/** Whether `now` (local date) falls within the stage's days. */
-export function stageToday(s: TournamentStage, now = new Date()): boolean {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const t = today.getTime();
-  return (
-    parseIsoDate(s.from).getTime() <= t && t <= parseIsoDate(s.to).getTime()
-  );
-}
-
 export function stageDates(s: TournamentStage): [Date, Date] {
   return [parseIsoDate(s.from), parseIsoDate(s.to)];
 }
 
 export function isoDate(iso: string): Date {
   return parseIsoDate(iso);
-}
-
-export function tournamentStartDate(t: Tournament): Date {
-  return parseIsoDate(t.startDate);
-}
-
-// Indexed by Date.getDay(): Sunday is 0.
-const WEEKDAYS: readonly (MatchDay | null)[] = [
-  "sunday",
-  null,
-  null,
-  null,
-  null,
-  "friday",
-  "saturday",
-];
-
-/** The match day that falls on `now` (local time), if any. */
-export function matchDayToday(now = new Date()): MatchDay | null {
-  return WEEKDAYS[now.getDay()];
 }
 
 export interface TournamentGroups {

@@ -1,0 +1,101 @@
+# Frontliner on Cloudflare Workers Free (docs/Frontliner-Cloudflare.md §9).
+#
+# The [vars] below are the PRODUCTION values. Locally, edge/.dev.vars (written
+# by `npx tsx scripts/frontliner/genDevVars.ts`, gitignored) overrides them
+# with dev values and holds the secrets. Secrets in production are set with
+# `wrangler secret put <NAME>`: JWT_PRIVATE_JWK, DISCORD_CLIENT_SECRET,
+# GOOGLE_CLIENT_SECRET, COOKIE_SECRET, TURNSTILE_SECRET, IP_HASH_SALT,
+# VERIFIER_KEY, ADMIN_API_KEY. Nothing secret goes in this file.
+
+name = "frontliner"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+# ACCEPTED RISK (security audit 1 #12): production runs on this workers.dev
+# host, where no WAF rate-limit rule can sit in front of the Worker. Static
+# assets never invoke it, but every run_worker_first request below counts
+# against the Workers Free daily request quota (100k/day), so one script at
+# ~70 req/s can still use that quota up and take the API and games down until
+# the UTC reset. EDGE_RATE_LIMIT (below) answers a flood with a cheap 429
+# before any D1 query or Durable Object call (protecting the D1 and DO quotas
+# and CPU), but a rejected request is still a counted invocation. The real fix
+# is a custom domain with the free WAF rate-limit rule on /papi/*, /api/*,
+# /w0* and /lobbies, then workers_dev = false.
+
+# Node-only imports of the reused src/server code, swapped for Worker shims
+# at bundle time (§7.2). The shim files belong to WP5 (edge/src/shim/*).
+[alias]
+"ws" = "./src/shim/ws.ts"
+"winston" = "./src/shim/winston.ts"
+
+[assets]
+# Built by scripts/frontliner/prepareAssets.ts (WP7). `npm run edge:dev`
+# creates it empty when missing so wrangler dev starts without a build.
+directory = "../static-edge"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/papi/*", "/api/*", "/w0", "/w0/*", "/lobbies"]
+
+# Per-IP request limit checked first in src/index.ts fetch() for every path
+# that runs the Worker (audit #12). Key: the IPv4 address or the IPv6 /56.
+# namespace_id is any account-unique integer string; period is 10 or 60.
+[[ratelimits]]
+name = "EDGE_RATE_LIMIT"
+namespace_id = "1201"
+simple = { limit = 300, period = 60 }
+
+[[d1_databases]]
+binding = "DB"
+database_name = "frontliner"
+# Replace with the id `npx wrangler d1 create frontliner` prints (§10.1).
+# Any id works for local dev and tests.
+database_id = "ae764892-f0b8-4951-8f62-814363080188"
+migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "GAME_ROOM"
+class_name = "GameRoom"
+
+[[durable_objects.bindings]]
+name = "LOBBY_DIRECTORY"
+class_name = "LobbyDirectory"
+
+[[durable_objects.bindings]]
+name = "MATCHMAKING"
+class_name = "Matchmaking"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GameRoom", "LobbyDirectory", "Matchmaking"]
+
+# Audit #6: /papi/auth/* per hashed IP and refresh per session, 20 a minute,
+# counted across isolates (edge/src/http.ts limitAuth). Free on every plan.
+[[ratelimits]]
+name = "AUTH_RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }
+
+# Audit #6: /papi mutations per account, 30 a minute, counted across isolates
+# before any D1 write (edge/src/http.ts takeMutation). The D1 bucket and the
+# per-user daily caps (users.mut_*) still apply behind it.
+[[ratelimits]]
+name = "MUTATION_RATE_LIMITER"
+namespace_id = "1301"
+simple = { limit = 30, period = 60 }
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+GAME_ENV = "prod"
+# The bare host, e.g. frontliner.<acct>.workers.dev (the JWT audience).
+DOMAIN = "frontliner.konquest.workers.dev"
+PUBLIC_ORIGIN = "https://frontliner.konquest.workers.dev"
+GIT_COMMIT = "DEV"
+TURNSTILE_SITE_KEY = "0x4AAAAAAGYC7tM_9C_MFArm"
+DISCORD_CLIENT_ID = "1576365061205663962"
+GOOGLE_CLIENT_ID = ""
+# Public Ed25519 JWK (JSON). scripts/frontliner/genJwtKey.ts prints it.
+JWT_PUBLIC_JWK = '{"kty":"OKP","crv":"Ed25519","x":"8BVOES3aHhTRrsk-nZ9ivWIQ8sNMc8Ye-hvfjL3R6Jc","kid":"fl-2026-11-29-36073a","alg":"EdDSA","use":"sig"}'
+JWT_PREVIOUS_PUBLIC_JWK = ""

@@ -1,0 +1,71 @@
+# The offline replay verifier (docs/Frontliner-Cloudflare.md §1 F2, §9).
+#
+# Ranked games whose winner the players' votes didn't settle wait as
+# "pending verification" with no credit. Every 30 minutes this job asks the
+# site for them, replays each one with the engine of the commit it was played
+# on (scripts/frontliner/verifyReplays.ts), and posts the result: verified
+# (credit paid) or rejected (no credit, strikes for false votes).
+#
+# Repo secret: VERIFIER_KEY (the same value as the Worker secret).
+# Repo variable (optional): FRONTLINER_ORIGIN; defaults to PUBLIC_ORIGIN in
+# edge/wrangler.toml.
+name: Verify replays
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: verify
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERIFIER_KEY: ${{ secrets.VERIFIER_KEY }}
+      FRONTLINER_ORIGIN: ${{ vars.FRONTLINER_ORIGIN }}
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Pending games name the commit they were played on; the verifier
+          # checks each one out in a worktree.
+          fetch-depth: 0
+
+      # Cheap check first, so an empty queue costs seconds, not an npm ci.
+      - name: Anything pending?
+        id: pending
+        run: |
+          set -euo pipefail
+          if [ -z "$VERIFIER_KEY" ]; then
+            echo "VERIFIER_KEY secret not set; nothing to do."
+            echo "count=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          origin="${FRONTLINER_ORIGIN:-$(sed -nE 's/^PUBLIC_ORIGIN *= *"([^"]+)".*/\1/p' edge/wrangler.toml)}"
+          origin="${origin%/}"
+          echo "FRONTLINER_ORIGIN=$origin" >> "$GITHUB_ENV"
+          count=$(curl -fsS --max-time 30 -H "x-verifier-key: $VERIFIER_KEY" \
+            "$origin/papi/verifier/pending" | jq 'length')
+          echo "Pending games: $count"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        if: steps.pending.outputs.count != '0'
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install
+        if: steps.pending.outputs.count != '0'
+        run: npm run inst
+
+      - name: Replay and post verdicts
+        if: steps.pending.outputs.count != '0'
+        run: npx tsx scripts/frontliner/verifyReplays.ts ci

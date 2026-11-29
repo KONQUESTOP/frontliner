@@ -9,7 +9,7 @@ import http from "http";
 import { lookup as lookupMime } from "mrmime";
 import path from "path";
 import { fileURLToPath } from "url";
-import { defineConfig, loadEnv, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin, type ProxyOptions } from "vite";
 import { createHtmlPlugin } from "vite-plugin-html";
 import { configDefaults } from "vitest/config";
 import {
@@ -26,6 +26,11 @@ import {
 // Vite already handles these, but its good practice to define them explicitly
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+/** A literal path as a picomatch glob (escapes the glob metacharacters). */
+function globEscape(p: string): string {
+  return p.replace(/[*?[\]{}()!+@\\]/g, "\\$&");
+}
 
 const clientForksTests = [
   "tests/client/ApexNavigation.test.ts",
@@ -253,15 +258,28 @@ function randomWorkerCreateProxy(numWorkers: number): Plugin {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const isProduction = mode === "production";
+  // EDGE=1 (dev): the page talks to the Cloudflare edge (`npm run edge:dev`,
+  // wrangler dev on :8787) instead of the Node server: /papi, /api, /w0 and
+  // /lobbies are proxied there, and the client is built with FRONTLINER_API.
+  const edgeDev = !isProduction && env.EDGE === "1";
+  const edgeTarget = env.EDGE_TARGET || "http://localhost:8787";
+  // FRONTLINER_API=1: every account/economy/clan call goes to
+  // location.origin + "/papi" (src/client/FrontlinerFlag.ts). Never under
+  // vitest, so tests keep the upstream behaviour unless they stub it.
+  const frontlinerApi =
+    mode !== "test" && (env.FRONTLINER_API === "1" || edgeDev) ? "1" : "";
   // Dev identity: the same INSTANCE_LETTER / NUM_WORKERS defaults the dev
   // server boots with (ServerEnv), so the dev-served index.html carries the
   // one-entry map production RenderHtml injects. The proxy below needs the
   // worker count to know how many /wN paths to forward.
   const devInstanceLetter = env.INSTANCE_LETTER || "a";
   // Strict decimal first: Number() alone would take "1e3" or " 2".
-  const devNumWorkers = /^[1-9][0-9]*$/.test(env.NUM_WORKERS || "2")
-    ? Number(env.NUM_WORKERS || 2)
-    : NaN;
+  // The edge has a single game route (/w0?gameID=…), so EDGE=1 is one worker.
+  const devNumWorkers = edgeDev
+    ? 1
+    : /^[1-9][0-9]*$/.test(env.NUM_WORKERS || "2")
+      ? Number(env.NUM_WORKERS || 2)
+      : NaN;
   // The same checks ServerEnv applies: the letter leads every game id, and
   // the count feeds a modulo, so a bad value here is a wNaN worker path.
   if (!/^[a-z]$/.test(devInstanceLetter)) {
@@ -420,6 +438,9 @@ export default defineConfig(({ mode }) => {
         ...configDefaults.exclude,
         "**/.worktrees/**",
         "**/.claude/worktrees/**",
+        // The Cloudflare backend's tests run in the Workers runtime under
+        // their own config (`npm run edge:test`), not here.
+        "edge/**",
       ],
       // Starting jsdom costs every file ~0.5s, more than many of them spend
       // running tests, so only the client tests get it. A test elsewhere that
@@ -499,7 +520,8 @@ export default defineConfig(({ mode }) => {
         ? [
             serveRootPublicDir(getPublicDir(resourcesDir)),
             serveProprietaryDir(proprietaryDir, resourcesDir),
-            randomWorkerCreateProxy(devNumWorkers),
+            // EDGE=1: the edge mints game ids itself (vite's /api proxy).
+            ...(edgeDev ? [] : [randomWorkerCreateProxy(devNumWorkers)]),
             steamLinkAliasRedirect(),
           ]
         : []),
@@ -539,6 +561,7 @@ export default defineConfig(({ mode }) => {
       "process.env.API_DOMAIN": JSON.stringify(
         mode === "test" ? "" : (env.API_DOMAIN ?? ""),
       ),
+      "process.env.FRONTLINER_API": JSON.stringify(frontlinerApi),
       // Add other process.env variables if needed, OR migrate code to import.meta.env
     },
 
@@ -572,39 +595,87 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 9000,
       strictPort: true,
+      // Never serve local secrets or local Cloudflare state, even with
+      // `dev:host` on a LAN (security audit #8). Keeps Vite's own defaults.
+      fs: {
+        deny: [
+          ".env",
+          ".env.*",
+          "*.{crt,pem}",
+          "**/.git/**",
+          "**/.dev.vars*",
+          "**/.wrangler/**",
+          // The whole Cloudflare backend dir, any file name. Vite
+          // only prefixes slash-free patterns with **/ and matches absolute
+          // paths, so a bare "edge/**" never matched: anchor it to the repo.
+          `${globEscape(__dirname.split(path.sep).join("/"))}/edge/**`,
+          "**/*.sqlite*",
+          "**/*.key",
+        ],
+      },
       host: process.env.VITE_HOST === "lan",
       // Automatically open the browser when the server starts
       open: process.env.SKIP_BROWSER_OPEN !== "true",
-      proxy: {
-        "/lobbies": {
-          target: "ws://localhost:3000",
-          ws: true,
-          changeOrigin: true,
-        },
-        // Worker proxies
-        "/w0": {
-          target: "ws://localhost:3001",
-          ws: true,
-          secure: false,
-          changeOrigin: true,
-          bypass: (req) => devGameHtmlBypass(req),
-          rewrite: (path) => path.replace(/^\/w0/, ""),
-        },
-        "/w1": {
-          target: "ws://localhost:3002",
-          ws: true,
-          secure: false,
-          changeOrigin: true,
-          bypass: (req) => devGameHtmlBypass(req),
-          rewrite: (path) => path.replace(/^\/w1/, ""),
-        },
-        // API proxies
-        "/api": {
-          target: "http://localhost:3000",
-          changeOrigin: true,
-          secure: false,
-        },
-      },
+      proxy: edgeDev
+        ? edgeDevProxy(edgeTarget, devGameHtmlBypass)
+        : {
+            "/lobbies": {
+              target: "ws://localhost:3000",
+              ws: true,
+              changeOrigin: true,
+            },
+            // Worker proxies
+            "/w0": {
+              target: "ws://localhost:3001",
+              ws: true,
+              secure: false,
+              changeOrigin: true,
+              bypass: (req) => devGameHtmlBypass(req),
+              rewrite: (path) => path.replace(/^\/w0/, ""),
+            },
+            "/w1": {
+              target: "ws://localhost:3002",
+              ws: true,
+              secure: false,
+              changeOrigin: true,
+              bypass: (req) => devGameHtmlBypass(req),
+              rewrite: (path) => path.replace(/^\/w1/, ""),
+            },
+            // API proxies
+            "/api": {
+              target: "http://localhost:3000",
+              changeOrigin: true,
+              secure: false,
+            },
+          },
     },
   };
 });
+
+/**
+ * EDGE=1: everything the Worker answers goes to wrangler dev, unchanged (no
+ * path rewrite: the edge routes /w0?gameID=… itself). Not changeOrigin, so the
+ * edge sees the page's own Origin and Host (localhost:9000), the dev origin
+ * its cookie and redirect checks allow.
+ */
+function edgeDevProxy(
+  target: string,
+  htmlBypass: (req?: {
+    url?: string;
+    method?: string;
+    headers?: { accept?: string | string[] };
+  }) => string | undefined,
+): Record<string, ProxyOptions> {
+  const ws = target.replace(/^http/, "ws");
+  return {
+    "/papi": { target, changeOrigin: false },
+    "/api": { target, changeOrigin: false },
+    "/lobbies": { target: ws, ws: true, changeOrigin: false },
+    "/w0": {
+      target: ws,
+      ws: true,
+      changeOrigin: false,
+      bypass: (req) => htmlBypass(req),
+    },
+  };
+}

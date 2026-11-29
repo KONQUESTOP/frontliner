@@ -15,6 +15,7 @@ import { z } from "zod";
 import { getApiBase } from "./ApiBase";
 import { ClientEnv } from "./ClientEnv";
 import { isDesktopShell } from "./DesktopShell";
+import { isFrontlinerApi } from "./FrontlinerFlag";
 import { pagePin } from "./PagePin";
 import { isReplayShellHost } from "./VersionedReplay";
 
@@ -362,6 +363,12 @@ function recordAttempt(answered: boolean, cause?: unknown): void {
 }
 
 async function fetchServerList(site: string): Promise<ServerList | null> {
+  // Frontliner has one origin and no server list: the edge would answer 404
+  // ("reachable, no list") on every beat, each a billed Worker request.
+  if (isFrontlinerApi()) {
+    recordAttempt(true);
+    return null;
+  }
   let res: Response;
   try {
     res = await fetch(serverListUrl(site), {

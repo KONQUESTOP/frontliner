@@ -6,11 +6,11 @@ import {
 } from "@openfront/shared/WireSchemas";
 import { decodeClientMessageUnvalidated } from "@openfront/shared/ZbinWire";
 import { ZbContext } from "@openfront/zbin";
-import { Logger } from "winston";
+import type { Logger } from "winston";
 import { z } from "zod";
 import { Client } from "./Client";
 import { ClientMsgRateLimiter } from "./ClientMsgRateLimiter";
-import { MatchGatekeeper, noopMatchGatekeeper } from "./Gatekeeper";
+import { MatchGatekeeper, noopMatchGatekeeper } from "./GatekeeperTypes";
 
 export const KICK_REASON_TOO_MUCH_DATA = "kick_reason.too_much_data";
 export const KICK_REASON_INVALID_MESSAGE = "kick_reason.invalid_message";

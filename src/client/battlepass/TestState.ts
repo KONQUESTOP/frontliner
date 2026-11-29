@@ -1,10 +1,18 @@
+import type { Wallet } from "@openfront/shared/FrontlinerApiSchemas";
+import { isFrontlinerApi } from "../FrontlinerFlag";
 import { CrateKind } from "./CrateArt";
 import { LEGENDARY_SKIN_ID, skinPool, TEST_SKINS } from "./Skins";
 
-// The battle pass test sandbox. Everything lives in this object only: nothing
-// is written to localStorage, cookies or any server, so a reload starts over.
-// When Frontliner has a real backend, rollCrateOutcome, XP and the grant
-// methods move server-side and this becomes a thin client cache.
+// The battle pass state, in one of two modes:
+//
+// - Sandbox (dev build without FRONTLINER_API): everything lives in this
+//   object only. Nothing is written to localStorage, cookies or any server,
+//   so a reload starts over, and crates roll locally.
+// - Remote (FRONTLINER_API set): a cache over the edge API
+//   (docs/Frontliner-Cloudflare.md §5.2). refresh() reads the server's state,
+//   claims and crate opens ask the server, and the server alone decides a
+//   crate's outcome. The *Remote methods live in FrontlinerApi-backed code
+//   below, loaded lazily so the sandbox never imports the API helpers.
 
 export const MAX_LEVEL = 50;
 export const XP_PER_LEVEL = 1000;
@@ -23,7 +31,13 @@ export interface OwnedSkin {
 
 export type CrateOutcome =
   | { kind: "nothing" }
-  | { kind: "skin"; skinId: string };
+  | {
+      kind: "skin";
+      skinId: string;
+      /** Remote only: already owned, so the server refunded CAPS instead. */
+      duplicate?: boolean;
+      refundCaps?: number;
+    };
 
 export type Track = "free" | "premium";
 
@@ -82,6 +96,11 @@ export const TEST_STATE_CHANGED = "bp-test-state-changed";
 /** Fired by reset(), before TEST_STATE_CHANGED, so other sandboxes that
  * grant into this collection (the ranked tracks) can drop their claim marks. */
 export const TEST_STATE_RESET = "bp-test-state-reset";
+/** Remote mode: fired when refresh() replaced the state with the server's. */
+export const TEST_STATE_SYNCED = "bp-test-state-synced";
+
+/** Remote mode: why a server call did not go through (a server error code). */
+export type RemoteFailure = { error: string };
 
 export interface ClaimResult {
   caps: number;
@@ -93,6 +112,14 @@ export interface ClaimResult {
 const claimKey = (track: Track, level: number) => `${track}:${level}`;
 
 export class BattlePassTestState extends EventTarget {
+  /** True when this is a cache over the edge API rather than a sandbox. */
+  readonly remote = isFrontlinerApi();
+  /** Remote mode: the last refresh() reached the server with a session. */
+  loaded = false;
+  /** Remote mode: the last refresh() found no signed-in account. */
+  signedOut = false;
+  /** Remote mode: this account's public id (the admin grant target). */
+  publicId: string | null = null;
   level = 1;
   /** XP into the current level, 0..XP_PER_LEVEL-1. */
   xp = 0;
@@ -231,6 +258,114 @@ export class BattlePassTestState extends EventTarget {
     this.changed();
   }
 
+  // --- Remote mode (FRONTLINER_API) -------------------------------------------
+
+  private applyWallet(w: Wallet) {
+    this.caps = w.caps;
+    this.commonTickets = w.commonTickets;
+    this.rareTickets = w.rareTickets;
+  }
+
+  /** Remote: tickets only, so CAPS can be animated in by the caller. */
+  applyTickets(w: Wallet) {
+    this.commonTickets = w.commonTickets;
+    this.rareTickets = w.rareTickets;
+    this.changed();
+  }
+
+  /**
+   * Remote: replaces everything with the server's state (level, XP, pass,
+   * claims, wallet and owned skins). Resolves false when signed out or the
+   * server could not be reached; the previous state is then kept.
+   */
+  async refresh(): Promise<boolean> {
+    if (!this.remote) return true;
+    const api = await import("../FrontlinerApi");
+    const [bp, owned] = await Promise.all([
+      api.fetchBattlePass(),
+      api.fetchOwnedSkins(),
+    ]);
+    if (!bp.ok) {
+      this.signedOut = bp.code === "signed_out" || bp.status === 401;
+      this.changed();
+      return false;
+    }
+    const d = bp.data;
+    this.signedOut = false;
+    this.loaded = true;
+    this.level = Math.min(MAX_LEVEL, d.level);
+    this.xp = d.xp;
+    this.hasPremium = d.premium;
+    this.caps = d.caps;
+    this.commonTickets = d.tickets.common;
+    this.rareTickets = d.tickets.rare;
+    this.claimed.clear();
+    for (const c of d.claimed) this.claimed.add(claimKey(c.track, c.level));
+    if (owned) {
+      this.publicId = owned.publicId;
+      this.owned.clear();
+      for (const id of owned.skins)
+        this.owned.set(id, { count: 1, hostGranted: false });
+    }
+    this.dispatchEvent(new Event(TEST_STATE_SYNCED));
+    this.changed();
+    return true;
+  }
+
+  /**
+   * Remote: claims on the server. Marks the levels claimed and the tickets
+   * granted; CAPS are returned for the caller to animate in (the wallet's
+   * CAPS minus the grant are applied now).
+   */
+  async claimRemote(
+    list: { track: Track; level: number }[],
+  ): Promise<ClaimResult | RemoteFailure> {
+    const items = list.filter((i) => this.canClaim(i.track, i.level));
+    if (items.length === 0) return { caps: 0, common: 0, rare: 0, skins: [] };
+    const api = await import("../FrontlinerApi");
+    const res = await api.claimBattlePass(items);
+    if (!res.ok) return { error: res.code };
+    for (const i of items) this.claimed.add(claimKey(i.track, i.level));
+    const g = res.data.granted;
+    this.applyWallet(res.data.wallet);
+    this.caps = Math.max(0, res.data.wallet.caps - g.caps);
+    this.changed();
+    return {
+      caps: g.caps,
+      common: g.commonTickets,
+      rare: g.rareTickets,
+      skins: [],
+    };
+  }
+
+  /**
+   * Remote: asks the server to open a crate (one ticket). The server rolls;
+   * this only returns its result. The ticket count updates now; the wallet's
+   * CAPS (a duplicate refund) and the skin land when the reveal is collected
+   * (collectRemote). `requestId` makes a retry return the same result.
+   */
+  async openCrateRemote(
+    kind: CrateKind,
+    requestId: string = crypto.randomUUID(),
+  ): Promise<{ outcome: CrateOutcome; wallet: Wallet } | RemoteFailure> {
+    const api = await import("../FrontlinerApi");
+    const res = await api.openCrateRemote(kind, requestId);
+    if (!res.ok) {
+      // Another tab may have spent the ticket: show the server's count.
+      if (res.code === "no_ticket") void this.refresh();
+      return { error: res.code };
+    }
+    this.applyTickets(res.data.wallet);
+    return { outcome: res.data.outcome, wallet: res.data.wallet };
+  }
+
+  /** Remote: the revealed crate result is now shown in the collection. */
+  collectRemote(outcome: CrateOutcome) {
+    if (outcome.kind === "skin" && !this.owned.has(outcome.skinId))
+      this.owned.set(outcome.skinId, { count: 1, hostGranted: false });
+    this.changed();
+  }
+
   reset() {
     this.level = 1;
     this.xp = 0;
@@ -245,5 +380,5 @@ export class BattlePassTestState extends EventTarget {
   }
 }
 
-/** One sandbox per page load. */
+/** One per page load: the sandbox, or the API cache when FRONTLINER_API is set. */
 export const testState = new BattlePassTestState();

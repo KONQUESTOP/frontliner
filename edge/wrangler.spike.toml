@@ -1,0 +1,23 @@
+# WP1 tick spike: a throwaway Worker separate from "frontliner", so the
+# production DO migrations never include the spike class. See
+# edge/src/spike/TickSpike.ts. Delete it from the dashboard after the run.
+
+name = "frontliner-spike"
+main = "src/spike/TickSpike.ts"
+compatibility_date = "2026-10-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[assets]
+# `npx tsx scripts/frontliner/tickSpike.ts prepare` writes the 24 MiB file.
+directory = ".spike-assets"
+binding = "ASSETS"
+run_worker_first = ["/spike/*"]
+
+[[durable_objects.bindings]]
+name = "TICK_SPIKE"
+class_name = "TickSpike"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TickSpike"]

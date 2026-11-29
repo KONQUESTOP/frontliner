@@ -11,7 +11,7 @@ import {
   ClientPlatform,
   PlayerCosmetics,
 } from "@openfront/shared/WireSchemas";
-import WebSocket from "ws";
+import type WebSocket from "ws";
 
 export class Client {
   public lastPing: number = Date.now();

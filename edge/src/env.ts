@@ -1,0 +1,89 @@
+// The Worker's bindings, vars and secrets (edge/wrangler.toml, edge/.dev.vars).
+// Frozen with the contracts: other packages read these names, never add their
+// own bindings without updating wrangler.toml and this file together.
+
+import type { GameRoom } from "./game/GameRoom";
+import type { LobbyDirectory } from "./lobby/LobbyDirectory";
+import type { Matchmaking } from "./lobby/Matchmaking";
+
+/** GAME_ENV values. "staging" maps to the client's GameEnv.Preprod. */
+export type GameEnvName = "dev" | "staging" | "prod";
+
+export interface Env {
+  // --- bindings ---
+  ASSETS: Fetcher;
+  DB: D1Database;
+  /** One room per game: idFromName(gameID). */
+  GAME_ROOM: DurableObjectNamespace<GameRoom>;
+  /** Singleton: idFromName("directory"). */
+  LOBBY_DIRECTORY: DurableObjectNamespace<LobbyDirectory>;
+  /** One per queue: idFromName("1v1" | "2v2" | "clanwars"). */
+  MATCHMAKING: DurableObjectNamespace<Matchmaking>;
+  /**
+   * Workers Rate Limiting binding (wrangler.toml [[ratelimits]], audit #6):
+   * /papi/auth/* 20/min per hashed IP, refresh also 20/min per session.
+   * Shared across isolates, unlike IsolateRateLimiter. Optional so a config
+   * without it still runs (the isolate limiter alone then applies).
+   */
+  AUTH_RATE_LIMITER?: RateLimit;
+  /** Per-IP Workers Rate Limiting binding, checked before routing (audit #12). */
+  EDGE_RATE_LIMIT: RateLimit;
+  /**
+   * Per-account /papi mutation limit (wrangler.toml [[ratelimits]], audit #6),
+   * checked before the D1 bucket. Optional: without it the D1 bucket and the
+   * daily caps still apply.
+   */
+  MUTATION_RATE_LIMITER?: RateLimit;
+
+  // --- vars ---
+  GAME_ENV: GameEnvName;
+  /** The bare host, the JWT audience. */
+  DOMAIN: string;
+  /** e.g. https://frontliner.acct.workers.dev; JWT issuer = PUBLIC_ORIGIN + "/papi". */
+  PUBLIC_ORIGIN: string;
+  GIT_COMMIT: string;
+  TURNSTILE_SITE_KEY: string;
+  DISCORD_CLIENT_ID: string;
+  GOOGLE_CLIENT_ID: string;
+  /** Current public Ed25519 JWK, as JSON. */
+  JWT_PUBLIC_JWK: string;
+  /** The key being rotated out (JSON), or "". */
+  JWT_PREVIOUS_PUBLIC_JWK?: string;
+
+  // --- secrets ---
+  JWT_PRIVATE_JWK: string;
+  DISCORD_CLIENT_SECRET: string;
+  GOOGLE_CLIENT_SECRET: string;
+  COOKIE_SECRET: string;
+  TURNSTILE_SECRET: string;
+  IP_HASH_SALT: string;
+  VERIFIER_KEY: string;
+  /** Long random key the admin routes accept in place of an admin JWT (deploy gate). */
+  ADMIN_API_KEY: string;
+}
+
+/** The dev origin cookie routes and redirects also accept when GAME_ENV=dev. */
+export const DEV_ORIGIN = "http://localhost:9000";
+
+export function isDev(env: Pick<Env, "GAME_ENV">): boolean {
+  return env.GAME_ENV === "dev";
+}
+
+/** JWT `iss`, the client's getApiBase(): PUBLIC_ORIGIN + "/papi". */
+export function jwtIssuer(env: Pick<Env, "PUBLIC_ORIGIN">): string {
+  return env.PUBLIC_ORIGIN.replace(/\/+$/, "") + "/papi";
+}
+
+/** JWT `aud`: the bare host. */
+export function jwtAudience(env: Pick<Env, "DOMAIN">): string {
+  return env.DOMAIN;
+}
+
+/** Origins allowed on cookie routes and as OAuth redirect targets. */
+export function allowedOrigins(
+  env: Pick<Env, "PUBLIC_ORIGIN" | "GAME_ENV">,
+): string[] {
+  const origins = [new URL(env.PUBLIC_ORIGIN).origin];
+  if (isDev(env) && !origins.includes(DEV_ORIGIN)) origins.push(DEV_ORIGIN);
+  return origins;
+}

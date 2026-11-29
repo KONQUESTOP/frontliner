@@ -14,7 +14,10 @@ import {
   promoteMember,
   updateClan,
 } from "../../ClanApi";
-import { isClanTestMode } from "../../clans/test/ClanTestMode";
+import {
+  clanFundsAvailable,
+  isClanTestMode,
+} from "../../clans/test/ClanTestMode";
 import { translateText } from "../../Utils";
 import "../ConfirmDialog";
 import "./ClanFundCard";
@@ -458,8 +461,8 @@ export class ClanManageView extends LitElement {
         </div>
 
         ${
-          // Test clans (dev) have no fund.
-          isClanTestMode()
+          // Test clans (dev) and the Frontliner edge have no fund.
+          !clanFundsAvailable()
             ? ""
             : html`<clan-fund-card
                 .clanTag=${this.clanTag}

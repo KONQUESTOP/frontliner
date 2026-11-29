@@ -2,33 +2,34 @@ import { html, nothing, render, type PropertyValues } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { getUserMe, invalidateUserMe } from "./Api";
 import { type ClanInfo, type ClanMember } from "./ClanApi";
-import { isClanTestMode } from "./clans/test/ClanTestMode";
+import { clanFundsAvailable, isClanTestMode } from "./clans/test/ClanTestMode";
 import { testMyClanState } from "./clans/test/TestClanApi";
 import { testClanStore } from "./clans/test/TestClanStore";
 import { BaseModal } from "./components/BaseModal";
+import type { BrowseState } from "./components/clan/ClanBrowseView";
 import "./components/clan/ClanBansView";
 import "./components/clan/ClanBrowseView";
-import type { BrowseState } from "./components/clan/ClanBrowseView";
+import type { DonationsMode } from "./components/clan/ClanDonationsView";
 import "./components/clan/ClanCard";
 import "./components/clan/ClanCreateView";
 import "./components/clan/ClanDetailView";
-import type { DonationsMode } from "./components/clan/ClanDonationsView";
+import type { ClanGameHistoryCache } from "./components/clan/ClanGameHistoryView";
 import "./components/clan/ClanDonationsView";
 import "./components/clan/ClanFundCard";
 import "./components/clan/ClanSendFundsView";
 import "./components/clan/ClanGameHistoryView";
-import type { ClanGameHistoryCache } from "./components/clan/ClanGameHistoryView";
+import { showToast, type ClanRole } from "./components/clan/ClanShared";
 import "./components/clan/ClanManageView";
 import "./components/clan/ClanMapView";
 import "./components/clan/ClanMyRequestsView";
 import "./components/clan/ClanRequestsView";
-import { showToast, type ClanRole } from "./components/clan/ClanShared";
+import { modalHeader } from "./components/ui/ModalHeader";
 import "./components/clan/ClanTransferView";
 import "./components/ConfirmDialog";
 import "./components/CopyButton";
 import "./components/CurrencyDisplay";
-import { modalHeader } from "./components/ui/ModalHeader";
 import { signedOutNotice } from "./components/ui/SignedOutNotice";
+import { isFrontlinerApi } from "./FrontlinerFlag";
 import "./GameStatsModal";
 import { modalRouter } from "./ModalRouter";
 import "./PlayerProfileModal";
@@ -184,7 +185,8 @@ export class ClanModal extends BaseModal {
                 key: "members",
                 label: translateText("clan_modal.members"),
               },
-              // Test clans have no games or funds to show.
+              // Test clans have no games or funds to show; the Frontliner
+              // edge has games but no funds.
               ...(isClanTestMode()
                 ? []
                 : [
@@ -192,10 +194,14 @@ export class ClanModal extends BaseModal {
                       key: "game-history",
                       label: translateText("clan_modal.tab_game_history"),
                     },
-                    {
-                      key: "donations",
-                      label: translateText("clan_modal.tab_donations"),
-                    },
+                    ...(clanFundsAvailable()
+                      ? [
+                          {
+                            key: "donations",
+                            label: translateText("clan_modal.tab_donations"),
+                          },
+                        ]
+                      : []),
                   ]),
             ]
           : [],
@@ -410,7 +416,9 @@ export class ClanModal extends BaseModal {
           ? html`<div class="flex items-center gap-3">
               ${testModePill()}${this.tagPill(clan.tag)}
             </div>`
-          : this.clanBalances(clan)
+          : clanFundsAvailable()
+            ? this.clanBalances(clan)
+            : this.tagPill(clan.tag)
         : undefined,
     });
   }
@@ -998,9 +1006,10 @@ export class ClanModal extends BaseModal {
     }
     const hasClans = this.myClans.length > 0;
     const hasRequests = this.myPendingRequests.length > 0;
-    // Founding a clan needs a backend that can store it; today only the test
-    // clans have one. One clan per player, so it's offered only outside one.
-    const canCreate = isClanTestMode();
+    // Founding a clan needs a backend that can store it: the test clans or
+    // the Frontliner edge (POST /clans). One clan per player, so it's offered
+    // only outside one.
+    const canCreate = isClanTestMode() || isFrontlinerApi();
 
     if (!hasClans && !hasRequests) {
       return html`

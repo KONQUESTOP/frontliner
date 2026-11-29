@@ -1,16 +1,21 @@
-import { TEST_STATE_RESET, testState } from "../battlepass/TestState";
+import type { RankedProgressResponse } from "@openfront/shared/FrontlinerApiSchemas";
+import {
+  type RemoteFailure,
+  TEST_STATE_RESET,
+  testState,
+} from "../battlepass/TestState";
 
-// Ranked progression test sandbox: one 1-100 track per ranked mode (1v1 and
-// 2v2). Like the battle pass (battlepass/TestState.ts) everything lives in
-// memory only: nothing is saved, and a reload starts over. CAPS and skins go
-// into the battle pass test wallet and collection (testState), so a skin
-// claimed here shows in the battle pass Collection too.
+// Ranked progression: one shared 1-100 track that 1v1 and 2v2 ranked games
+// both feed (ratings stay per mode), in the same two modes as the battle pass
+// (battlepass/TestState.ts):
 //
-// XP only comes from the dev host tools for now: there is no backend that
-// reports ranked results yet, so nothing here is derived from real games.
-
-export type RankedTrack = "1v1" | "2v2";
-export const RANKED_TRACKS: readonly RankedTrack[] = ["1v1", "2v2"];
+// - Sandbox (dev build without FRONTLINER_API): in memory only, a reload
+//   starts over, and XP comes from the dev host tools.
+// - Remote (FRONTLINER_API): a cache over /papi/ranked/*. XP comes only from
+//   ingested ranked games; claims are made on the server.
+//
+// CAPS and skins go into the battle pass wallet and collection (testState),
+// so a skin claimed here shows in the battle pass Collection too.
 
 export const RANKED_MAX_LEVEL = 100;
 export const RANKED_XP_PER_LEVEL = 1000;
@@ -39,8 +44,7 @@ export type RankedReward =
   | { type: "skin"; skinId: string };
 
 /**
- * What each level pays. Both tracks pay the same schedule: CAPS on normal
- * levels (more every 5th), a common skin every 10th and the epic at 100.
+ * What each level pays: CAPS on normal levels (more every 5th), a common skin every 10th and the epic at 100.
  */
 export function rankedReward(level: number): RankedReward {
   if (level === RANKED_MAX_LEVEL)
@@ -115,6 +119,19 @@ export class RankedTrackProgress {
     return got;
   }
 
+  /** Remote: the server's level, XP into it and claimed levels. */
+  apply(level: number, xp: number, claimed: number[]) {
+    this.level = Math.min(RANKED_MAX_LEVEL, Math.max(1, level));
+    this.xp = xp;
+    this.claimed.clear();
+    for (const l of claimed) this.claimed.add(l);
+  }
+
+  /** Remote: marks levels the server confirmed as claimed. */
+  markClaimed(levels: number[]) {
+    for (const l of levels) this.claimed.add(l);
+  }
+
   /** Forgets which levels were claimed, keeping the level reached. */
   clearClaims() {
     this.claimed.clear();
@@ -128,10 +145,8 @@ export class RankedTrackProgress {
 }
 
 export class RankedProgressState extends EventTarget {
-  readonly tracks: Record<RankedTrack, RankedTrackProgress> = {
-    "1v1": new RankedTrackProgress(),
-    "2v2": new RankedTrackProgress(),
-  };
+  /** The one track 1v1 and 2v2 share. */
+  readonly progress = new RankedTrackProgress();
 
   constructor() {
     super();
@@ -139,7 +154,7 @@ export class RankedProgressState extends EventTarget {
     // were claimed into; drop the claim marks with it so the rewards can be
     // claimed again instead of showing as owned but missing.
     testState.addEventListener(TEST_STATE_RESET, () => {
-      for (const mode of RANKED_TRACKS) this.tracks[mode].clearClaims();
+      this.progress.clearClaims();
       this.changed();
     });
   }
@@ -148,18 +163,18 @@ export class RankedProgressState extends EventTarget {
     this.dispatchEvent(new Event(RANKED_STATE_CHANGED));
   }
 
-  track(mode: RankedTrack): RankedTrackProgress {
-    return this.tracks[mode];
+  track(): RankedTrackProgress {
+    return this.progress;
   }
 
-  addXp(mode: RankedTrack, amount: number): number {
-    const gained = this.tracks[mode].addXp(amount);
+  addXp(amount: number): number {
+    const gained = this.progress.addXp(amount);
     this.changed();
     return gained;
   }
 
-  setLevel(mode: RankedTrack, level: number) {
-    this.tracks[mode].setLevel(level);
+  setLevel(level: number) {
+    this.progress.setLevel(level);
     this.changed();
   }
 
@@ -168,18 +183,56 @@ export class RankedProgressState extends EventTarget {
    * into the shared test collection; CAPS are left for the caller to add to
    * the wallet, so it can animate them in.
    */
-  claim(mode: RankedTrack, levels: number[]): RankedClaimResult {
-    const got = this.tracks[mode].take(levels);
+  claim(levels: number[]): RankedClaimResult {
+    const got = this.progress.take(levels);
     for (const id of got.skins) testState.grantSkin(id, "ranked");
     this.changed();
     return got;
   }
 
-  reset(mode: RankedTrack) {
-    this.tracks[mode].reset();
+  reset() {
+    this.progress.reset();
     this.changed();
+  }
+
+  /** Remote: re-reads the track from the server. False when it couldn't. */
+  async refresh(): Promise<boolean> {
+    if (!testState.remote) return true;
+    const api = await import("../FrontlinerApi");
+    const res = await api.fetchRankedProgress();
+    if (!res.ok) return false;
+    this.applyServer(res.data);
+    return true;
+  }
+
+  private applyServer(d: RankedProgressResponse) {
+    this.progress.apply(d.level, d.xp, d.claimed);
+    this.changed();
+  }
+
+  /**
+   * Remote: claims on the server. Skins land in the collection now; the
+   * granted CAPS are returned for the caller to animate in (the wallet minus
+   * the grant is applied now, as for the battle pass).
+   */
+  async claimRemote(
+    levels: number[],
+  ): Promise<RankedClaimResult | RemoteFailure> {
+    const want = levels.filter((l) => this.progress.canClaim(l));
+    if (want.length === 0) return { caps: 0, skins: [] };
+    const api = await import("../FrontlinerApi");
+    const res = await api.claimRankedRemote(want);
+    if (!res.ok) return { error: res.code };
+    this.progress.markClaimed(want);
+    const { granted, wallet } = res.data;
+    testState.applyTickets(wallet);
+    testState.caps = Math.max(0, wallet.caps - granted.caps);
+    for (const id of granted.skins)
+      testState.collectRemote({ kind: "skin", skinId: id });
+    this.changed();
+    return { caps: granted.caps, skins: granted.skins };
   }
 }
 
-/** One sandbox per page load. */
+/** One per page load: the sandbox, or the API cache when FRONTLINER_API is set. */
 export const rankedProgress = new RankedProgressState();

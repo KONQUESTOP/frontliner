@@ -31,7 +31,10 @@ export class ZbDecodeError extends Error {
 const textEncoder = new TextEncoder();
 // fatal: invalid UTF-8 must surface as ZbDecodeError rather than silently
 // becoming U+FFFD — a decoder that "succeeds" on garbage hides corruption.
-const textDecoder = new TextDecoder("utf-8", { fatal: true });
+const textDecoder = new TextDecoder("utf-8", {
+  fatal: true,
+  ignoreBOM: false,
+});
 
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 

@@ -20,7 +20,7 @@ import {
   LobbyCoordinatorClient,
 } from "./LobbyCoordinatorClient";
 import { logger } from "./Logger";
-import { MapPlaylist } from "./MapPlaylist";
+import { createNodeMapPlaylist } from "./MapPlaylistNode";
 import { fetchMapWeights, MAP_WEIGHTS_POLL_MS } from "./MapWeights";
 import { MasterLobbyService } from "./MasterLobbyService";
 import { setNoStoreHeaders } from "./NoStoreHeaders";
@@ -29,7 +29,7 @@ import { renderAppShell } from "./RenderHtml";
 import { ServerEnv } from "./ServerEnv";
 import { applyStaticAssetCacheControl } from "./StaticAssetCache";
 
-const playlist = new MapPlaylist();
+const playlist = createNodeMapPlaylist();
 let lobbyService: MasterLobbyService;
 
 const app = express();

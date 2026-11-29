@@ -74,6 +74,7 @@ import {
   setCatalogGeneration,
   waitForExperiments,
 } from "./Experiments";
+import { isFrontlinerApi } from "./FrontlinerFlag";
 import { showInGameAlert, showInGameConfirm } from "./InGameModal";
 import {
   classifyPurchaseReturn,
@@ -1629,8 +1630,11 @@ function cosmeticsJsonUrl(cohort: string | null): string {
 
 // Dev builds only: the battle-pass test skins (packages/shared/TestSkins.ts)
 // are always in the catalog, owned, and sent at join, so they can be equipped
-// from the Inventory and seen in game without the account API.
+// from the Inventory and seen in game without the account API. Never with
+// FRONTLINER_API: there the edge's /cosmetics.json and the account's flares
+// say what is owned.
 export function devTestSkinsEnabled(): boolean {
+  if (isFrontlinerApi()) return false;
   try {
     return ClientEnv.env() === GameEnv.Dev;
   } catch {

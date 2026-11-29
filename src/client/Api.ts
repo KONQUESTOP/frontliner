@@ -74,6 +74,7 @@ import {
 } from "./Auth";
 import { ClientEnv } from "./ClientEnv";
 import type { CardItemType } from "./components/card/CardItems";
+import { isFrontlinerApi } from "./FrontlinerFlag";
 import { ensureServerList } from "./ServerList";
 import { UserSettings } from "./UserSettings";
 
@@ -2725,6 +2726,9 @@ async function getServedConfig<T>(
   schema: z.ZodType<T>,
   fallback: unknown,
 ): Promise<T> {
+  // The Frontliner edge serves none of these feeds: use the bundled fallback
+  // rather than a 404 (and a billed Worker request) on every page load.
+  if (isFrontlinerApi()) return schema.parse(fallback);
   try {
     const res = await fetch(`${getApiBase()}/${name}`, {
       headers: { Accept: "application/json" },

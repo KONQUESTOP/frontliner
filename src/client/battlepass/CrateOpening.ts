@@ -3,7 +3,7 @@ import { customElement, property, query, state } from "lit/decorators.js";
 import { translateText } from "../Translate";
 import { CrateKind, crateArt } from "./CrateArt";
 import { CrateAudio, logCrateVisual } from "./CrateAudio";
-import { battlePassLabAvailable } from "./OpenLab";
+import { crateDevHooksEnabled } from "./OpenLab";
 import {
   LEGENDARY_SKIN_ID,
   skinById,
@@ -80,7 +80,7 @@ function bezierTimeFor([x1, y1, x2, y2]: Bezier, progress: number): number {
 /** Dev-only hook to force the legendary tease (`__crateForceTease`). */
 function forcedTease(): boolean | null {
   const v = (globalThis as { __crateForceTease?: unknown }).__crateForceTease;
-  return typeof v === "boolean" && battlePassLabAvailable() ? v : null;
+  return typeof v === "boolean" && crateDevHooksEnabled() ? v : null;
 }
 
 /**

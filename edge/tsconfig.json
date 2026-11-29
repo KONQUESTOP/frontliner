@@ -1,0 +1,26 @@
+// Typecheck for the Worker, its Durable Objects and the edge tests:
+//   npx tsc --noEmit -p edge
+// Same strictness as the root project (tsconfig.base.json), Workers runtime
+// types instead of the DOM. Node types stay on because the GameRoom reuses
+// src/server (aliased for the bundle, see wrangler.toml) and nodejs_compat
+// provides node:crypto / Buffer at run time.
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023"],
+    "noEmit": true,
+    "paths": {
+      "resources/*": ["../resources/*"],
+      "src/*": ["../src/*"]
+    },
+    "types": [
+      "@cloudflare/workers-types",
+      "@cloudflare/vitest-pool-workers/types",
+      "node",
+      "vitest/globals"
+    ]
+  },
+  "include": ["src/**/*", "test/**/*"],
+  "exclude": ["test/node/**"]
+}

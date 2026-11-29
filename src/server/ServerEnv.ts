@@ -110,6 +110,13 @@ export class ServerEnv {
     return process.env.CDN_BASE ?? "";
   }
   static jwtIssuer(): string {
+    // Frontliner: points the server at another API base (e.g.
+    // http://localhost:9000/papi, the Cloudflare edge behind vite's proxy).
+    // Unset by default, which keeps the upstream rule below.
+    const override = process.env.JWT_ISSUER;
+    if (override !== undefined && override !== "") {
+      return override.replace(/\/+$/, "");
+    }
     const audience = ServerEnv.jwtAudience();
     return audience === "localhost"
       ? "http://localhost:8787"

@@ -7,13 +7,6 @@ import { userAuth } from "../Auth";
 import { gamePortal } from "../GamePortal";
 import type { MatchmakingMode } from "../Matchmaking";
 import "../ranked/RankedProgression";
-import {
-  RANKED_MAX_LEVEL,
-  RANKED_STATE_CHANGED,
-  RANKED_XP_PER_LEVEL,
-  rankedProgress,
-  RankedTrack,
-} from "../ranked/RankedProgress";
 import { translateText } from "../Utils";
 import { BaseModal } from "./BaseModal";
 import {
@@ -53,7 +46,6 @@ export class RankedModal extends BaseModal {
 
   connectedCallback() {
     super.connectedCallback();
-    rankedProgress.addEventListener(RANKED_STATE_CHANGED, this.onProgress);
     document.addEventListener(
       "userMeResponse",
       this.handleUserMeResponse as EventListener,
@@ -61,15 +53,12 @@ export class RankedModal extends BaseModal {
   }
 
   disconnectedCallback() {
-    rankedProgress.removeEventListener(RANKED_STATE_CHANGED, this.onProgress);
     document.removeEventListener(
       "userMeResponse",
       this.handleUserMeResponse as EventListener,
     );
     super.disconnectedCallback();
   }
-
-  private onProgress = () => this.requestUpdate();
 
   private handleUserMeResponse = (
     event: CustomEvent<UserMeResponse | false>,
@@ -144,8 +133,6 @@ export class RankedModal extends BaseModal {
                 ? translateText("matchmaking_modal.elo", { elo: this.elo })
                 : translateText("mode_selector.ranked_title")),
             () => this.handleRanked("1v1"),
-            false,
-            "1v1",
           )}
           ${this.renderCard(
             translateText("mode_selector.ranked_2v2_title"),
@@ -154,8 +141,6 @@ export class RankedModal extends BaseModal {
                 ? translateText("matchmaking_modal.elo", { elo: this.elo2v2 })
                 : translateText("mode_selector.ranked_title")),
             () => this.handleRanked("2v2"),
-            false,
-            "2v2",
           )}
           ${this.renderCard(
             translateText("mode_selector.ranked_clanwars_title"),
@@ -189,7 +174,6 @@ export class RankedModal extends BaseModal {
     subtitle: string,
     onClick: () => void,
     wide = false,
-    track?: RankedTrack,
   ) {
     // Ranked admits trusted accounts only: a green open lock when the
     // player's account is trusted, a red closed one otherwise.
@@ -219,31 +203,8 @@ export class RankedModal extends BaseModal {
             ${subtitle}
           </p>
         </div>
-        ${track ? this.renderMiniProgress(track) : ""} ${lock}
+        ${lock}
       </button>
-    `;
-  }
-
-  // The card's slice of the ranked progression: level and XP to the next one.
-  private renderMiniProgress(track: RankedTrack) {
-    const p = rankedProgress.track(track);
-    const maxed = p.level >= RANKED_MAX_LEVEL;
-    const pct = maxed ? 100 : (p.xp / RANKED_XP_PER_LEVEL) * 100;
-    return html`
-      <div class="flex items-center gap-2 w-full max-w-60">
-        <span
-          class="shrink-0 rounded-full bg-yellow-400 text-[#1a1300] text-[10px] font-black px-2 py-0.5"
-          >${translateText("ranked_progression.level_short", {
-            level: p.level,
-          })}</span
-        >
-        <span class="flex-1 h-1.5 rounded-full bg-black/30 overflow-hidden">
-          <span
-            class="block h-full rounded-full bg-yellow-400"
-            style="width:${pct}%"
-          ></span>
-        </span>
-      </div>
     `;
   }
 

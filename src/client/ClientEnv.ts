@@ -9,6 +9,7 @@ import {
 import { ServerList } from "@openfront/shared/ServerList";
 import { JWK } from "jose";
 import { z } from "zod";
+import { frontlinerApiBase, isFrontlinerApi } from "./FrontlinerFlag";
 
 /**
  * No server is known: the API's list has not loaded (or carries none for
@@ -245,6 +246,9 @@ export class ClientEnv {
     return ClientEnv.get().gitCommit;
   }
   static jwtIssuer(): string {
+    // Frontliner: same value as getApiBase(), so matchmaking and the JWKS
+    // go to the edge's /papi on this origin.
+    if (isFrontlinerApi()) return frontlinerApiBase();
     const audience = ClientEnv.jwtAudience();
     return audience === "localhost"
       ? "http://localhost:8787"
@@ -359,6 +363,10 @@ export class ClientEnv {
    */
   static gamePath(gameID: GameID): string {
     const id = encodeURIComponent(gameID);
+    // The Frontliner Worker runs first for /w0/* (the game socket and its
+    // API), so a /w0/game/<id> page link would get its 404; the static
+    // site's SPA fallback serves /game/<id>.
+    if (isFrontlinerApi()) return `/game/${id}`;
     try {
       return `/${ClientEnv.gameWorkerPath(gameID)}/game/${id}`;
     } catch (e) {

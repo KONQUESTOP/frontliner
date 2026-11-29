@@ -484,8 +484,10 @@ export class Transport {
       this.handleConnectionRefused(CloseReason.Unknown);
       return;
     }
+    // `?gameID=` routes the socket to the game's room on the Cloudflare edge
+    // (one Durable Object per game); the Node server ignores the query.
     const socket = new WebSocket(
-      `${ClientEnv.gameWsBase(this.lobbyConfig.gameID)}/${workerPath}`,
+      `${ClientEnv.gameWsBase(this.lobbyConfig.gameID)}/${workerPath}?gameID=${encodeURIComponent(this.lobbyConfig.gameID)}`,
     );
     this.socket = socket;
     let openedAt: number | null = null;

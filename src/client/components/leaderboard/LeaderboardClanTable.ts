@@ -1,6 +1,7 @@
 import { html, LitElement, nothing, TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { fetchClanLeaderboard } from "../../ClanApi";
+import { isFrontlinerApi } from "../../FrontlinerFlag";
 import {
   CLAN_SKILL_MIN_GAMES,
   CLAN_SKILL_MIN_PLAYERS,
@@ -25,7 +26,8 @@ import { translateText } from "../../Utils";
  * The clan board, ranked on skill rather than size (see ClanSkill.ts): the
  * median win rate of members with enough games. The stats API only serves
  * clan-level totals today, so production shows an empty state until it
- * serves per-member stats; dev builds show a labelled sample board.
+ * serves per-member stats; dev builds show a labelled sample board. With
+ * FRONTLINER_API the edge's per-member stats are ranked for real.
  */
 @customElement("leaderboard-clan-table")
 export class LeaderboardClanTable extends LitElement {
@@ -52,6 +54,9 @@ export class LeaderboardClanTable extends LitElement {
         this.result = rankClansBySkill(sampleClans());
         return;
       }
+      // The Frontliner edge serves the per-member stats this board ranks on
+      // (GET /public/clans/skill, refreshed every 5 minutes).
+      const skill = isFrontlinerApi() ? this.fetchSkill() : null;
       // The live endpoint still sets the board's date range; its rows are
       // clan totals, which this board deliberately doesn't rank on.
       const data = await fetchClanLeaderboard();
@@ -64,7 +69,7 @@ export class LeaderboardClanTable extends LitElement {
           }),
         );
       }
-      this.result = null;
+      this.result = skill ? await skill : null;
     } catch (error) {
       console.warn("loadClanLeaderboard: request failed", error);
       this.result = null;
@@ -72,6 +77,16 @@ export class LeaderboardClanTable extends LitElement {
       this.hasLoaded = true;
       this.isLoading = false;
     }
+  }
+
+  private async fetchSkill(): Promise<ClanSkillResult | null> {
+    const { fetchClanSkill } = await import("../../FrontlinerApi");
+    const res = await fetchClanSkill("all");
+    if (!res.ok) {
+      console.warn("loadClanLeaderboard: clan skill failed", res.code);
+      return null;
+    }
+    return rankClansBySkill(res.data);
   }
 
   private ruleText(): string {
@@ -243,12 +258,25 @@ export class LeaderboardClanTable extends LitElement {
               <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
             </svg>
           </div>
-          <h3 class="text-lg font-bold text-white/70 mb-2">
-            ${translateText("leaderboard_rework.clan_needs_stats_title")}
-          </h3>
-          <p class="text-white/40 text-sm max-w-sm">
-            ${translateText("leaderboard_rework.clan_needs_stats")}
-          </p>
+          ${
+            // Real stats, just no clan with enough qualifying members yet.
+            this.result
+              ? html`<h3 class="text-lg font-bold text-white/70 mb-2">
+                    ${translateText("leaderboard_rework.clan_none_ranked_title")}
+                  </h3>
+                  <p class="text-white/40 text-sm max-w-sm">
+                    ${translateText("leaderboard_rework.clan_none_ranked", {
+                      games: CLAN_SKILL_MIN_GAMES,
+                      players: CLAN_SKILL_MIN_PLAYERS,
+                    })}
+                  </p>`
+              : html`<h3 class="text-lg font-bold text-white/70 mb-2">
+                    ${translateText("leaderboard_rework.clan_needs_stats_title")}
+                  </h3>
+                  <p class="text-white/40 text-sm max-w-sm">
+                    ${translateText("leaderboard_rework.clan_needs_stats")}
+                  </p>`
+          }
         </div>
       </div>
     `;

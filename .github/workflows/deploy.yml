@@ -1,0 +1,132 @@
+# Deploys Frontliner to Cloudflare (docs/Frontliner-Cloudflare.md §9).
+#
+# Manual only: Actions -> "Deploy" -> Run workflow. A deploy restarts every
+# Durable Object, which drops any game being played, so the job first asks
+# the live site how many games are running and stops unless that is 0.
+# Tick "force" only for the very first deploy (there is no site to ask yet)
+# or when you accept dropping the live games.
+#
+# Repo secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ADMIN_TOKEN.
+# Repo variable: TURNSTILE_SITE_KEY (the public site key, not the secret).
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Deploy even if games are live (drops them). Needed for the first deploy."
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # The Cloudflare token is NOT job-level (audit: dependency code run by the
+    # install, build and tests must never see it). Only the wrangler steps get
+    # it, through their own step-level `env:`.
+    env:
+      TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+      GIT_COMMIT: ${{ github.sha }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Check configuration
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN(secret)"
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID(secret)"
+          [ -n "$TURNSTILE_SITE_KEY" ] || missing="$missing TURNSTILE_SITE_KEY(variable)"
+          [ -n "$ADMIN_TOKEN" ] || [ "$FORCE" = "true" ] || missing="$missing ADMIN_TOKEN(secret)"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repo settings:$missing (see edge/README.md)"
+            exit 1
+          fi
+          if grep -Eq '^(DOMAIN|PUBLIC_ORIGIN) *= *".*ACCOUNT' edge/wrangler.toml; then
+            echo "::error::edge/wrangler.toml still has the ACCOUNT placeholder in DOMAIN/PUBLIC_ORIGIN"
+            exit 1
+          fi
+          if grep -Eq '^JWT_PUBLIC_JWK *= *""' edge/wrangler.toml; then
+            echo "::error::edge/wrangler.toml has an empty JWT_PUBLIC_JWK (see edge/README.md, step 4)"
+            exit 1
+          fi
+          origin=$(sed -nE 's/^PUBLIC_ORIGIN *= *"([^"]+)".*/\1/p' edge/wrangler.toml)
+          echo "ORIGIN=${origin%/}" >> "$GITHUB_ENV"
+
+      - name: Install
+        run: npm run inst
+
+      - name: Edge tests
+        run: npm run edge:typecheck && npm run edge:test
+
+      - name: Build static assets
+        run: npx tsx scripts/frontliner/prepareAssets.ts
+
+      # --dry-run only bundles: no Cloudflare token needed.
+      - name: Bundle check (dry run)
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/dist" -c edge/wrangler.toml
+          size=$(gzip -c "$RUNNER_TEMP/dist/index.js" | wc -c)
+          echo "Worker bundle: $size bytes gzipped (Workers Free limit 3 MiB)"
+          [ "$size" -lt 3000000 ] || { echo "::error::Worker bundle too large"; exit 1; }
+
+      - name: Live-games gate
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          FORCE: ${{ inputs.force }}
+        run: scripts/frontliner/liveGate.sh
+
+      - name: Apply database migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 migrations apply DB --remote -c edge/wrangler.toml
+
+      - name: Seed the catalog
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 execute DB --remote -c edge/wrangler.toml --file edge/seed/0001_catalog.sql
+
+      - name: Live-games gate (again, right before the deploy)
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          FORCE: ${{ inputs.force }}
+        run: scripts/frontliner/liveGate.sh
+
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx wrangler deploy -c edge/wrangler.toml \
+            --var "GIT_COMMIT:$GIT_COMMIT" \
+            --var "TURNSTILE_SITE_KEY:$TURNSTILE_SITE_KEY"
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          sleep 10
+          curl -fsS -o /dev/null -w "GET / -> %{http_code}\n" "$ORIGIN/"
+          curl -fsS "$ORIGIN/" | grep -q "$GIT_COMMIT" || { echo "::error::the site does not serve this commit's page"; exit 1; }
+          curl -fsS -o /dev/null -w "GET /papi/.well-known/jwks.json -> %{http_code}\n" "$ORIGIN/papi/.well-known/jwks.json"

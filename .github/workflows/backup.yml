@@ -1,0 +1,81 @@
+# Nightly D1 backup (docs/Frontliner-Cloudflare.md §9).
+#
+# Exports the production database, encrypts it with age to the owner's PUBLIC
+# key and keeps it as a workflow artifact for 30 days. The dump holds emails
+# and IP hashes, so the plain file never leaves the runner: it is encrypted
+# and shredded in the same step. Only the private key (kept offline, never on
+# GitHub) can open a backup; restore steps are in edge/README.md.
+#
+# Repo secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
+# BACKUP_AGE_PUBLIC_KEY (age1...).
+name: Backup
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # The Cloudflare token is NOT job-level: `npm run inst` and anything it
+    # pulls never see it. Only the steps that need it get it (audit).
+    env:
+      BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - name: Check configuration
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || {
+            echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets missing"; exit 1; }
+          [[ "$BACKUP_AGE_PUBLIC_KEY" =~ ^age1[0-9a-z]{58}$ ]] || {
+            echo "::error::BACKUP_AGE_PUBLIC_KEY must be an age public key (age1...). Never put the private key on GitHub."; exit 1; }
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install
+        run: |
+          npm run inst
+          sudo apt-get update -qq && sudo apt-get install -y -qq age
+
+      - name: Export, encrypt, shred
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stamp=$(date -u +%Y-%m-%dT%H%MZ)
+          plain="$RUNNER_TEMP/frontliner-$stamp.sql"
+          mkdir -p backup
+          npx wrangler d1 export DB --remote -c edge/wrangler.toml --output "$plain"
+          gzip -9 "$plain"
+          age -r "$BACKUP_AGE_PUBLIC_KEY" -o "backup/frontliner-$stamp.sql.gz.age" "$plain.gz"
+          shred -u "$plain.gz"
+          ls -la backup
+          # Sanity: the artifact must be age ciphertext, never SQL.
+          head -c 40 backup/*.age | grep -q "age-encryption.org" || { echo "::error::not an age file"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: d1-backup-${{ github.run_id }}
+          path: backup/*.age
+          retention-days: 30
+          if-no-files-found: error

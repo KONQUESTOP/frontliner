@@ -1,4 +1,5 @@
 import { assetUrl } from "@openfront/shared/AssetUrls";
+import type { AdminGrantRequest } from "@openfront/shared/FrontlinerApiSchemas";
 import {
   css,
   html,
@@ -23,19 +24,36 @@ import {
   TestSkin,
 } from "./Skins";
 import {
+  ClaimResult,
   CrateOutcome,
   MAX_LEVEL,
   PassReward,
   passReward,
   TEST_STATE_CHANGED,
+  TEST_STATE_SYNCED,
   testState,
   Track,
   XP_PER_LEVEL,
 } from "./TestState";
 
-/** Host tools exist only in the local dev build, never in a production one. */
+/**
+ * The sandbox's host tools: the local dev build without FRONTLINER_API only.
+ * With the API, admins get host tools that grant through /papi/admin/grant.
+ */
 export function hostToolsEnabled(): boolean {
-  return battlePassLabAvailable();
+  return !testState.remote && battlePassLabAvailable();
+}
+
+/** Remote mode: an admin grant to this account, then a re-read. */
+async function grantToSelf(
+  req: Omit<AdminGrantRequest, "publicId">,
+): Promise<boolean> {
+  if (!testState.publicId) return false;
+  const api = await import("../FrontlinerApi");
+  const res = await api.adminGrant({ publicId: testState.publicId, ...req });
+  if (!res.ok) return false;
+  await testState.refresh();
+  return true;
 }
 
 type Tab = "pass" | "crates" | "collection";
@@ -82,6 +100,10 @@ export class BattlePassLab extends LitElement {
     kind: "info" | "level";
   } | null = null;
   @state() private hostOpen = false;
+  /** Remote mode: the signed-in account is an admin (host tools shown). */
+  @state() private isAdmin = false;
+  /** Remote mode: a crate open is waiting for the server's result. */
+  @state() private pendingOpen = false;
   @state() private levelInput = 10;
   @state() private capsInput = 500;
   @state() private previewCrate: CrateKind = "common";
@@ -97,12 +119,21 @@ export class BattlePassLab extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     testState.addEventListener(TEST_STATE_CHANGED, this.onState);
+    testState.addEventListener(TEST_STATE_SYNCED, this.onSynced);
     document.addEventListener("keydown", this.onKey);
+    if (testState.remote) {
+      // A reload (or another tab) may have changed it: always re-read.
+      void testState.refresh();
+      void import("../FrontlinerApi")
+        .then((api) => api.isAdminAccount())
+        .then((admin) => (this.isAdmin = admin));
+    }
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
     testState.removeEventListener(TEST_STATE_CHANGED, this.onState);
+    testState.removeEventListener(TEST_STATE_SYNCED, this.onSynced);
     document.removeEventListener("keydown", this.onKey);
     cancelAnimationFrame(this.countRaf);
     // Closing the lab mid-opening silences it at once.
@@ -117,6 +148,34 @@ export class BattlePassLab extends LitElement {
   }
 
   private onState = () => this.requestUpdate();
+
+  /** Remote: the server's state replaced ours; show its CAPS without a count-up. */
+  private onSynced = () => {
+    cancelAnimationFrame(this.countRaf);
+    this.shownCaps = testState.caps;
+    if (this.tab === "pass")
+      void this.updateComplete.then(() =>
+        this.scrollToLevel(testState.level, "instant"),
+      );
+  };
+
+  /** Host tools: the sandbox's in dev, the admin grant ones with the API. */
+  private hostTools(): boolean {
+    return testState.remote ? this.isAdmin : hostToolsEnabled();
+  }
+
+  /** Remote: a server refusal as a toast. */
+  private showError(code: string) {
+    this.showToast(
+      code === "signed_out" || code === "unauthorized"
+        ? t("sign_in_required")
+        : code === "rate_limited"
+          ? t("error_rate_limited")
+          : code === "no_ticket"
+            ? t("no_tickets")
+            : t("error_generic"),
+    );
+  }
 
   private onKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || this.opening) return;
@@ -215,7 +274,17 @@ export class BattlePassLab extends LitElement {
       this.showToast(t("nothing_to_claim"));
       return;
     }
-    const got = testState.claim(list);
+    if (testState.remote) {
+      void testState.claimRemote(list).then((got) => {
+        if ("error" in got) this.showError(got.error);
+        else this.showClaimed(got, origin);
+      });
+      return;
+    }
+    this.showClaimed(testState.claim(list), origin);
+  }
+
+  private showClaimed(got: ClaimResult, origin?: { x: number; y: number }) {
     this.collectCaps(got.caps, origin);
     const parts: string[] = [];
     if (got.common) parts.push(t("n_common_tickets", { n: got.common }));
@@ -236,6 +305,15 @@ export class BattlePassLab extends LitElement {
   }
 
   private addXp(amount: number) {
+    if (testState.remote) {
+      const before = testState.level;
+      void grantToSelf({ xp: amount }).then((ok) => {
+        if (!ok) this.showError("grant_failed");
+        else if (testState.level > before)
+          this.showToast(t("level_up", { level: testState.level }), "level");
+      });
+      return;
+    }
     const gained = testState.addXp(amount);
     if (gained > 0) {
       this.showToast(t("level_up", { level: testState.level }), "level");
@@ -254,10 +332,12 @@ export class BattlePassLab extends LitElement {
     outcome: CrateOutcome,
     host: boolean,
     preview: boolean,
+    audio: CrateAudio = this.unlockedAudio(),
   ) {
-    if (this.opening) return;
-    const audio = new CrateAudio();
-    audio.unlock();
+    if (this.opening) {
+      audio.dispose();
+      return;
+    }
     this.opening = {
       id: this.nextId++,
       crate,
@@ -268,8 +348,33 @@ export class BattlePassLab extends LitElement {
     };
   }
 
+  /** A crate's sound, unlocked: call only inside the Open click. */
+  private unlockedAudio(): CrateAudio {
+    const audio = new CrateAudio();
+    audio.unlock();
+    return audio;
+  }
+
   private openCrate(crate: CrateKind) {
-    if (this.opening) return;
+    if (this.opening || this.pendingOpen) return;
+    if (testState.remote) {
+      // The server rolls; the animation and audio only play its result. The
+      // sound is unlocked here, inside the click, before the request.
+      const audio = this.unlockedAudio();
+      this.pendingOpen = true;
+      void testState
+        .openCrateRemote(crate)
+        .then((res) => {
+          if ("error" in res) {
+            audio.dispose();
+            this.showError(res.error);
+            return;
+          }
+          this.startOpening(crate, res.outcome, false, false, audio);
+        })
+        .finally(() => (this.pendingOpen = false));
+      return;
+    }
     const outcome = testState.openCrate(crate);
     if (!outcome) {
       this.showToast(t("no_tickets"));
@@ -297,6 +402,19 @@ export class BattlePassLab extends LitElement {
     this.opening = null;
     o?.audio.dispose();
     if (!o || o.preview) return;
+    if (testState.remote) {
+      testState.collectRemote(e.detail);
+      if (e.detail.kind !== "skin") return;
+      const skin = skinById(e.detail.skinId);
+      const name = skin ? t(`skins.${skin.nameKey}`) : e.detail.skinId;
+      if (e.detail.duplicate) {
+        this.collectCaps(e.detail.refundCaps ?? 0);
+        this.showToast(
+          t("duplicate_refund", { name, caps: e.detail.refundCaps ?? 0 }),
+        );
+      } else this.showToast(t("added", { name }));
+      return;
+    }
     if (e.detail.kind === "skin") {
       testState.grantSkin(e.detail.skinId, o.host ? "host" : "crate");
       const skin = skinById(e.detail.skinId);
@@ -374,7 +492,11 @@ export class BattlePassLab extends LitElement {
           <h1>${t("title")}</h1>
           <div class="subtitle">
             <span>${t("season")}</span>
-            <span class="test-pill">${t("test_mode")}</span>
+            ${
+              testState.remote
+                ? nothing
+                : html`<span class="test-pill">${t("test_mode")}</span>`
+            }
           </div>
         </div>
         <div class="wallet">
@@ -394,7 +516,7 @@ export class BattlePassLab extends LitElement {
             ><span class="num">${testState.rareTickets}</span>
           </div>
           ${
-            hostToolsEnabled()
+            this.hostTools()
               ? html`<button
                   class="icon-btn host-btn ${this.hostOpen ? "on" : ""}"
                   @click=${() => (this.hostOpen = !this.hostOpen)}
@@ -612,7 +734,7 @@ export class BattlePassLab extends LitElement {
             </div>
             <button
               class="primary ${kind === "rare" ? "rare" : ""}"
-              ?disabled=${tickets <= 0}
+              ?disabled=${tickets <= 0 || this.pendingOpen}
               @click=${() => this.openCrate(kind)}
             >
               ${t("open_crate")}
@@ -709,7 +831,9 @@ export class BattlePassLab extends LitElement {
    * skin as owned, see devTestSkinsEnabled in Cosmetics.ts).
    */
   private renderEquipInGame(skin: TestSkin) {
-    if (!hostToolsEnabled()) return nothing;
+    // With the API: any owned skin (the join check enforces ownership).
+    if (testState.remote ? !testState.owned.has(skin.id) : !hostToolsEnabled())
+      return nothing;
     const settings = new UserSettings();
     const equippedId = settings.getSelectedSkinName();
     const equipped = skinById(equippedId ?? "");
@@ -738,7 +862,13 @@ export class BattlePassLab extends LitElement {
   }
 
   private renderHost() {
-    if (!hostToolsEnabled()) return nothing;
+    if (!this.hostTools()) return nothing;
+    // Remote: admin grants to this account, only what the server can grant.
+    const remote = testState.remote;
+    const grant = (req: Omit<AdminGrantRequest, "publicId">) =>
+      void grantToSelf(req).then((ok) => {
+        if (!ok) this.showError("grant_failed");
+      });
     const pool = skinPool(this.previewCrate);
     return html`<aside
       class="host ${this.hostOpen ? "open" : ""}"
@@ -755,7 +885,9 @@ export class BattlePassLab extends LitElement {
         </button>
       </div>
       <div class="host-body">
-        <p class="muted small">${t("host_note")}</p>
+        <p class="muted small">
+          ${remote ? t("host_note_admin") : t("host_note")}
+        </p>
 
         <div class="h-group">
           <label>${t("host_xp")}</label>
@@ -764,31 +896,39 @@ export class BattlePassLab extends LitElement {
             <button @click=${() => this.addXp(1000)}>+1,000 XP</button>
             <button @click=${() => this.addXp(5000)}>+5 ${t("levels")}</button>
           </div>
-          <div class="row">
-            <input
-              type="number"
-              min="1"
-              max=${MAX_LEVEL}
-              .value=${String(this.levelInput)}
-              @input=${(e: Event) =>
-                (this.levelInput = Number(
-                  (e.target as HTMLInputElement).value,
-                ))}
-            />
-            <button @click=${() => testState.setLevel(this.levelInput)}>
-              ${t("set_level")}
-            </button>
-            <button @click=${() => testState.setLevel(MAX_LEVEL)}>
-              ${t("max")}
-            </button>
-          </div>
+          ${
+            remote
+              ? nothing
+              : html`<div class="row">
+                  <input
+                    type="number"
+                    min="1"
+                    max=${MAX_LEVEL}
+                    .value=${String(this.levelInput)}
+                    @input=${(e: Event) =>
+                      (this.levelInput = Number(
+                        (e.target as HTMLInputElement).value,
+                      ))}
+                  />
+                  <button @click=${() => testState.setLevel(this.levelInput)}>
+                    ${t("set_level")}
+                  </button>
+                  <button @click=${() => testState.setLevel(MAX_LEVEL)}>
+                    ${t("max")}
+                  </button>
+                </div>`
+          }
         </div>
 
         <div class="h-group">
           <label>${t("frontliner_pass")}</label>
           <button
             class="wide ${testState.hasPremium ? "on" : ""}"
-            @click=${() => testState.setPremium(!testState.hasPremium)}
+            ?disabled=${remote && testState.hasPremium}
+            @click=${() =>
+              remote
+                ? grant({ premium: true })
+                : testState.setPremium(!testState.hasPremium)}
           >
             ${
               testState.hasPremium ? t("host_remove_pass") : t("host_give_pass")
@@ -812,7 +952,12 @@ export class BattlePassLab extends LitElement {
               @input=${(e: Event) =>
                 (this.capsInput = Number((e.target as HTMLInputElement).value))}
             />
-            <button @click=${() => this.collectCaps(this.capsInput)}>
+            <button
+              @click=${() =>
+                remote
+                  ? grant({ caps: Math.max(0, Math.floor(this.capsInput)) })
+                  : this.collectCaps(this.capsInput)}
+            >
               ${t("add")}
             </button>
           </div>
@@ -821,40 +966,63 @@ export class BattlePassLab extends LitElement {
         <div class="h-group">
           <label>${t("host_tickets")}</label>
           <div class="row">
-            <button @click=${() => testState.addTickets("common", 1)}>
+            <button
+              @click=${() =>
+                remote
+                  ? grant({ tickets: { common: 1 } })
+                  : testState.addTickets("common", 1)}
+            >
               +1 ${t("common_short")}
             </button>
-            <button @click=${() => testState.addTickets("common", 5)}>
+            <button
+              @click=${() =>
+                remote
+                  ? grant({ tickets: { common: 5 } })
+                  : testState.addTickets("common", 5)}
+            >
               +5 ${t("common_short")}
             </button>
           </div>
           <div class="row">
             <button
               class="rare"
-              @click=${() => testState.addTickets("rare", 1)}
+              @click=${() =>
+                remote
+                  ? grant({ tickets: { rare: 1 } })
+                  : testState.addTickets("rare", 1)}
             >
               +1 ${t("rare_short")}
             </button>
             <button
               class="rare"
-              @click=${() => testState.addTickets("rare", 5)}
+              @click=${() =>
+                remote
+                  ? grant({ tickets: { rare: 5 } })
+                  : testState.addTickets("rare", 5)}
             >
               +5 ${t("rare_short")}
             </button>
           </div>
         </div>
 
-        <div class="h-group">
-          <label>${t("host_open_free")}</label>
-          <div class="row">
-            <button @click=${() => this.hostOpenCrate("common")}>
-              ${t("crate_common")}
-            </button>
-            <button class="rare" @click=${() => this.hostOpenCrate("rare")}>
-              ${t("crate_rare")}
-            </button>
-          </div>
-        </div>
+        ${
+          remote
+            ? nothing
+            : html`<div class="h-group">
+                <label>${t("host_open_free")}</label>
+                <div class="row">
+                  <button @click=${() => this.hostOpenCrate("common")}>
+                    ${t("crate_common")}
+                  </button>
+                  <button
+                    class="rare"
+                    @click=${() => this.hostOpenCrate("rare")}
+                  >
+                    ${t("crate_rare")}
+                  </button>
+                </div>
+              </div>`
+        }
 
         <div class="h-group">
           <label>${t("host_preview")}</label>
@@ -902,22 +1070,26 @@ export class BattlePassLab extends LitElement {
           </button>
         </div>
 
-        <div class="h-group">
-          <button class="wide" @click=${() => testState.unlockAllSkins()}>
-            ${t("host_unlock_skins")}
-          </button>
-          <button
-            class="wide danger"
-            @click=${() => {
-              testState.reset();
-              cancelAnimationFrame(this.countRaf);
-              this.shownCaps = 0;
-              this.scrollToLevel(1);
-            }}
-          >
-            ${t("host_reset")}
-          </button>
-        </div>
+        ${
+          remote
+            ? nothing
+            : html`<div class="h-group">
+                <button class="wide" @click=${() => testState.unlockAllSkins()}>
+                  ${t("host_unlock_skins")}
+                </button>
+                <button
+                  class="wide danger"
+                  @click=${() => {
+                    testState.reset();
+                    cancelAnimationFrame(this.countRaf);
+                    this.shownCaps = 0;
+                    this.scrollToLevel(1);
+                  }}
+                >
+                  ${t("host_reset")}
+                </button>
+              </div>`
+        }
       </div>
     </aside>`;
   }
@@ -937,7 +1109,13 @@ export class BattlePassLab extends LitElement {
         aria-label=${t("title")}
       >
         ${this.renderHeader()}
-        <div class="body">${pane}</div>
+        <div class="body">
+          ${
+            testState.remote && testState.signedOut
+              ? html`<p class="pane-intro">${t("sign_in_required")}</p>`
+              : pane
+          }
+        </div>
         ${this.renderHost()}
         ${
           this.toast

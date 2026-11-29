@@ -13,7 +13,10 @@ import {
   joinClan,
   leaveClan,
 } from "../../ClanApi";
-import { isClanTestMode } from "../../clans/test/ClanTestMode";
+import {
+  clanFundsAvailable,
+  isClanTestMode,
+} from "../../clans/test/ClanTestMode";
 import {
   broadcastFreshUserMe,
   fetchCosmetics,
@@ -971,8 +974,8 @@ export class ClanDetailView extends LitElement {
         </button>
       `);
     }
-    // Test clans (dev) have no funds or boosts.
-    const testMode = isClanTestMode();
+    // Test clans (dev) and the Frontliner edge have no funds or boosts.
+    const testMode = !clanFundsAvailable();
     if (isMember && !testMode) {
       buttons.push(html`
         <button

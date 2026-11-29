@@ -61,6 +61,7 @@ import { steamGlyph, steamLinkButton } from "./components/ui/SteamLinkButton";
 import { xpProgressText } from "./components/XpBar";
 import { fetchCosmetics } from "./Cosmetics";
 import { desktopLinkGate, isSteamShell } from "./DesktopShell";
+import { isFrontlinerApi } from "./FrontlinerFlag";
 import { gamePortal, type PortalUser } from "./GamePortal";
 import { showInGameAlert } from "./InGameModal";
 import "./GameStatsModal";
@@ -98,6 +99,11 @@ export class AccountModal extends BaseModal {
   protected routerName = "account";
 
   @state() private email: string = "";
+  /**
+   * FRONTLINER_API: the sign-in providers the edge has an OAuth app for
+   * (GET /papi/auth/providers). Null until read; only these get a button.
+   */
+  @state() private frontlinerProviders: readonly string[] | null = null;
   @state() private isLoadingUser: boolean = false;
   // Counts openings, to key the profile card's and the Progression tab's
   // once-per-open flourish.
@@ -1083,6 +1089,88 @@ export class AccountModal extends BaseModal {
     `;
   }
 
+  private loadFrontlinerProviders() {
+    if (this.frontlinerProviders !== null) return;
+    void import("./FrontlinerApi")
+      .then((api) => api.fetchLoginProviders())
+      .then((providers) => (this.frontlinerProviders = providers));
+  }
+
+  // Frontliner: only the OAuth providers the edge is configured for (Discord,
+  // and Google once it has a client id). No Apple, Steam or email link.
+  private renderFrontlinerLoginOptions() {
+    this.loadFrontlinerProviders();
+    const providers = this.frontlinerProviders;
+    return html`
+      <div class="flex items-center justify-center p-6 min-h-full">
+        <div
+          class="w-full max-w-md bg-white/5 rounded-2xl border border-white/10 p-8"
+        >
+          <div class="text-center mb-8">
+            <p class="text-white/50 text-sm font-medium">
+              ${translateText("account_modal.sign_in_desc")}
+            </p>
+          </div>
+          ${this.renderLoginError()}
+          <div class="space-y-6" data-login-providers>
+            ${
+              providers === null
+                ? html`<div class="flex justify-center p-4">
+                    <div
+                      class="w-8 h-8 border-4 border-cyan-400/30 border-t-cyan-300 rounded-full animate-spin"
+                    ></div>
+                  </div>`
+                : nothing
+            }
+            ${
+              providers?.length === 0
+                ? html`<p class="text-white/50 text-sm text-center">
+                    ${translateText("account_modal.no_login_providers")}
+                  </p>`
+                : nothing
+            }
+            ${
+              providers?.includes("discord")
+                ? html`<button
+                    data-login="discord"
+                    @click="${this.handleDiscordLogin}"
+                    class="w-full px-6 py-4 text-white bg-[#5865F2] hover:bg-[#4752C4] border border-transparent rounded-xl focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#5865F2] transition-colors duration-200 flex items-center justify-center gap-3 shadow-lg hover:shadow-[#5865F2]/20"
+                  >
+                    <img
+                      src=${assetUrl("images/DiscordLogo.svg")}
+                      alt="Discord"
+                      class="w-6 h-6"
+                    />
+                    <span class="font-bold tracking-wide"
+                      >${translateText("main.login_discord")}</span
+                    >
+                  </button>`
+                : nothing
+            }
+            ${
+              providers?.includes("google")
+                ? html`<button
+                    data-login="google"
+                    @click="${this.handleGoogleLogin}"
+                    class="w-full px-6 py-4 text-[#1f1f1f] bg-white hover:bg-[#f7f8f8] border border-[#dadce0] rounded-xl focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#4285F4] transition-colors duration-200 flex items-center justify-center gap-3 shadow-lg"
+                  >
+                    <img
+                      src=${assetUrl("images/GoogleLogo.svg")}
+                      alt=${translateText("account_modal.google_alt")}
+                      class="w-6 h-6"
+                    />
+                    <span class="font-bold tracking-wide"
+                      >${translateText("main.login_google")}</span
+                    >
+                  </button>`
+                : nothing
+            }
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   private renderLoginOptions() {
     // In the Steam shell both provider buttons open the shell's browser
     // link flow rather than an in-place OAuth redirect (see discordLogin /
@@ -1093,6 +1181,7 @@ export class AccountModal extends BaseModal {
     // of them. The Android shell keeps the web captions: Google signs in
     // there in place, through the shell's native sheet.
     const viaBrowser = isSteamShell();
+    if (isFrontlinerApi()) return this.renderFrontlinerLoginOptions();
     return html`
       <div class="flex items-center justify-center p-6 min-h-full">
         <div

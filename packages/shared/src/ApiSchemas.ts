@@ -12,6 +12,7 @@ import {
 } from "@openfront/engine-api/StatsSchemas";
 import { z } from "zod";
 import { base64urlToUuid } from "./Base64";
+import { FrontlinerUserMeSchema } from "./FrontlinerApiSchemas";
 import {
   LEVEL_BADGE_MAX_LEVEL,
   LEVEL_BADGE_MAX_PRESTIGE,
@@ -815,6 +816,11 @@ export const UserMeResponseSchema = z.object({
       })
       .nullable()
       .optional(),
+    // Frontliner only (the edge API, docs/Frontliner-Cloudflare.md §5.1): the
+    // season, battle pass, tickets and ranked tracks. Absent upstream; a
+    // malformed block reads as absent, since the game server parses this
+    // response at join and must never fail the join over it.
+    frontliner: FrontlinerUserMeSchema.optional().catch(undefined),
   }),
 });
 export type UserMeResponse = z.infer<typeof UserMeResponseSchema>;

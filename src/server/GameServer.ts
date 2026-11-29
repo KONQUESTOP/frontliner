@@ -60,18 +60,18 @@ import {
   encodeServerMessage,
 } from "@openfront/shared/ZbinWire";
 import { ZbContext } from "@openfront/zbin";
-import { createHash, randomBytes } from "crypto";
+import { createHash } from "crypto";
 import ipAnonymize from "ip-anonymize";
-import { Logger } from "winston";
+import type { Logger } from "winston";
 import WebSocket from "ws";
 import { z } from "zod";
-import { archive, finalizeGameRecord } from "./Archive";
 import { Client } from "./Client";
+import type { ClientMsgRateLimiter } from "./ClientMsgRateLimiter";
 import { applyGameConfigPatch, hostCheatsEnabled } from "./ConfigPatch";
 import { LiveStatsVote, voteKey, WinnerVote } from "./Consensus";
-import { fetchCustomTribes } from "./CustomTribes";
+import type { fetchCustomTribes } from "./CustomTribes";
 import { DesyncDetector } from "./DesyncDetector";
-import { Gatekeeper, MatchGatekeeper, noopGatekeeper } from "./Gatekeeper";
+import type { Gatekeeper, MatchGatekeeper } from "./GatekeeperTypes";
 import {
   authorizeIntent,
   IntentActor,
@@ -82,14 +82,12 @@ import { BOOST_HOLD_MS } from "./LobbyBoost";
 import { friendsLookup, NameVisibility } from "./NameVisibility";
 import { poolTargetFor } from "./PoolRouting";
 import { Roster } from "./Roster";
-import { ServerEnv } from "./ServerEnv";
 import { SocketIngress } from "./SocketIngress";
 import {
   LONE_VOTER_REPLAY_CAP,
-  replayWinnerInChild,
   winnerReplayMetrics,
   type WinnerReplayer,
-} from "./WinnerReplay";
+} from "./WinnerReplayTypes";
 
 // Outcome of GameServer.joinClient. The worker maps each to a close code.
 // A non-spectator join landing this soon after start() is someone who meant
@@ -163,11 +161,13 @@ export interface GameServerOptions {
   matchmakingClanTags?: string[];
 }
 
-// Everything a GameServer reaches outside itself for. Production takes the
-// defaults; tests substitute the pieces they need to observe or control
-// (the archive upload, the tribe fetch, the environment) without mocking
-// modules. env and turnIntervalMs are thunks so the value is read when it
-// is used, not when the game is created.
+// Everything a GameServer reaches outside itself for. The Node server passes
+// defaultGameServerDeps() (GameServerDefaults.ts); tests substitute the
+// pieces they need to observe or control (the archive upload, the tribe
+// fetch, the environment) without mocking modules, and the Cloudflare
+// GameRoom passes its own. Kept out of this file so GameServer bundles
+// without Node. env and turnIntervalMs are thunks so the value is read when
+// it is used, not when the game is created.
 export interface GameServerDeps {
   // Hand a finished game's record on for upload. The default stamps the
   // deployment (finalizeGameRecord) first; a test receives the record as the
@@ -185,29 +185,25 @@ export interface GameServerDeps {
   // so a test can pin a value it can assert on; production always takes the
   // random default.
   mintGroupToken: () => string;
+  // Limits for a host with a small memory and request budget (the
+  // Cloudflare GameRoom: 128 MB, incoming frames billed). Left undefined, as
+  // the Node server does, each keeps today's behaviour.
+  //   msgRateLimiter          replaces the per-client ClientMsgRateLimiter
+  //   maxRetainedIntentBytes  ends the game once its intent history (kept
+  //                           for rejoins and the record) grows past this
+  //   minWinnerVoteTurn       winner votes before this turn are ignored
+  //   maxSeatsPerIp           seats one IP may hold in a non-public game
+  //                           (public games always allow 3)
+  msgRateLimiter?: () => Pick<ClientMsgRateLimiter, "check">;
+  maxRetainedIntentBytes?: number;
+  minWinnerVoteTurn?: number;
+  maxSeatsPerIp?: number;
 }
 
-// 16 URL-safe characters of CSPRNG output — 12 bytes is exactly 16 base64url
-// characters, so there is no padding to strip and no truncation to reason
-// about. Deliberately NOT a hash or any other function of the game id: the id
-// is a private lobby's join secret, and anything derived from it hands a
-// holder of the token a head start on the id.
-function mintGroupToken(): string {
-  return randomBytes(12).toString("base64url");
-}
-
-function defaultGameServerDeps(): GameServerDeps {
-  return {
-    archive: (record) => archive(finalizeGameRecord(record)),
-    replayWinner: replayWinnerInChild,
-    replayPending: () => winnerReplayMetrics.pending,
-    fetchTribes: fetchCustomTribes,
-    env: () => ServerEnv.env(),
-    turnIntervalMs: () => ServerEnv.turnIntervalMs(),
-    gatekeeper: noopGatekeeper,
-    mintGroupToken,
-  };
-}
+// Hashes are only accepted for the last this many turns (and none ahead of
+// the server): DesyncDetector compares the turn ten back, and anything else
+// is memory a client could fill with made-up turn numbers.
+export const HASH_WINDOW_TURNS = 300;
 
 export class GameServer {
   // Compares the per-turn state hashes clients report; a disagreeing client
@@ -288,6 +284,10 @@ export class GameServer {
   private poolAutoStartAt?: number;
 
   private lobbyInfoIntervalId: ReturnType<typeof setInterval> | null = null;
+  // Serialized size of the intents kept so far, counted only when
+  // deps.maxRetainedIntentBytes is set.
+  private retainedIntentBytes = 0;
+  private retainedIntentBytesExceeded = false;
 
   private visibleAt?: number;
 
@@ -342,7 +342,7 @@ export class GameServer {
   // clan-tag reveal); shapes the per-viewer lobby roster and start message.
   private readonly names: NameVisibility;
 
-  constructor(opts: GameServerOptions, deps: Partial<GameServerDeps> = {}) {
+  constructor(opts: GameServerOptions, deps: GameServerDeps) {
     this.id = opts.id;
     this.createdAt = opts.createdAt;
     this.gameConfig = opts.gameConfig;
@@ -351,7 +351,7 @@ export class GameServer {
     this.publicGameType = opts.publicGameType;
     this.matchmakingTeams = opts.matchmakingTeams;
     this.matchmakingClanTags = opts.matchmakingClanTags;
-    this.deps = { ...defaultGameServerDeps(), ...deps };
+    this.deps = deps;
     this.groupToken = this.deps.mintGroupToken();
     this.gatekeeper = this.deps.gatekeeper.matchOpened({ gameID: opts.id });
     this.names = new NameVisibility({
@@ -371,7 +371,7 @@ export class GameServer {
         onClose: (client) => this.handleClientDisconnect(client),
         kick: (clientID, reasonKey) => this.kickClient(clientID, reasonKey),
       },
-      undefined,
+      this.deps.msgRateLimiter?.(),
       this.gatekeeper,
     );
     if (opts.startsAt !== undefined && this.isPublic()) {
@@ -675,15 +675,19 @@ export class GameServer {
 
     // Skipped in dev: local testing (multi-tab, the matchmaking e2e) is
     // inherently same-IP.
+    const seatsPerIp =
+      this.gameConfig.gameType === GameType.Public
+        ? 3
+        : this.deps.maxSeatsPerIp;
     if (
       this.deps.env() !== GameEnv.Dev &&
-      this.gameConfig.gameType === GameType.Public &&
+      seatsPerIp !== undefined &&
       this.clients
         .active()
         .filter((c) => c.ip === client.ip && c.clientID !== client.clientID)
-        .length >= 3
+        .length >= seatsPerIp
     ) {
-      this.log.warn("cannot add client, already have 3 ips", {
+      this.log.warn("cannot add client, too many seats on one ip", {
         clientID: client.clientID,
         clientIP: ipAnonymize(client.ip),
       });
@@ -840,7 +844,7 @@ export class GameServer {
         break;
       }
       case "hash": {
-        client.hashes.set(clientMsg.turnNumber, clientMsg.hash);
+        this.recordHash(client, clientMsg.turnNumber, clientMsg.hash);
         break;
       }
       case "spectate": {
@@ -868,7 +872,23 @@ export class GameServer {
     }
   }
 
+  // Keeps a client's reported hashes to a sliding window behind the server's
+  // turn (see HASH_WINDOW_TURNS), pruning as it goes.
+  private recordHash(client: Client, turnNumber: number, hash: number) {
+    const tick = this.turns.length;
+    if (turnNumber > tick || turnNumber <= tick - HASH_WINDOW_TURNS) {
+      return;
+    }
+    client.hashes.set(turnNumber, hash);
+    if (client.hashes.size > HASH_WINDOW_TURNS) {
+      for (const t of client.hashes.keys()) {
+        if (t <= tick - HASH_WINDOW_TURNS) client.hashes.delete(t);
+      }
+    }
+  }
+
   private handleClientDisconnect(client: Client) {
+    client.hashes.clear();
     this.clients.markLeft(client);
     this.checkWinnerAfterElectorateShrink();
     this.startBoostGrace(client);
@@ -1548,6 +1568,20 @@ export class GameServer {
   }
 
   private addIntent(intent: StampedIntent) {
+    const cap = this.deps.maxRetainedIntentBytes;
+    if (cap !== undefined) {
+      if (this.retainedIntentBytesExceeded) return;
+      this.retainedIntentBytes += JSON.stringify(intent).length;
+      if (this.retainedIntentBytes > cap) {
+        // phase() now reports Finished and the host's tick ends the game.
+        this.retainedIntentBytesExceeded = true;
+        this.log.warn("intent history over its cap, ending the game", {
+          gameID: this.id,
+          bytes: this.retainedIntentBytes,
+        });
+        return;
+      }
+    }
     this.intents.push(intent);
   }
 
@@ -1747,7 +1781,7 @@ export class GameServer {
     if (this.ended) {
       return GamePhase.Finished;
     }
-    if (this.pastMaxDuration()) {
+    if (this.pastMaxDuration() || this.retainedIntentBytesExceeded) {
       return GamePhase.Finished;
     }
     const now = Date.now();
@@ -2211,6 +2245,9 @@ export class GameServer {
         turns: turns.length,
       },
     );
+    // Without a replay, a disputed vote was never agreed: two IPs backing one
+    // side must not outvote the other side's claim.
+    const unreplayedAgreed = reason === "disputed" ? false : votedAgreed;
     // Set once a record is handed over, so the .catch below falls back to the
     // vote only when nothing was archived.
     let archived = false;
@@ -2224,10 +2261,10 @@ export class GameServer {
             reason,
             voted: voted?.winner,
             backers,
-            statsAgreed: votedAgreed,
+            statsAgreed: unreplayedAgreed,
           });
           archived = true;
-          this.archiveGame(voted, votedAgreed, turns, endTime);
+          this.archiveGame(voted, unreplayedAgreed, turns, endTime);
           return;
         }
         const replayedKey = voteKey(replayed);
@@ -2280,7 +2317,7 @@ export class GameServer {
         // as when the replay answers null.
         if (archived) return;
         winnerReplayMetrics.outcomes.failed++;
-        this.archiveGame(voted, votedAgreed, turns, endTime);
+        this.archiveGame(voted, unreplayedAgreed, turns, endTime);
       });
   }
 
@@ -2425,7 +2462,8 @@ export class GameServer {
       this.desync.isDesynced(client.clientID) ||
       this.isKicked(client.clientID) ||
       this.winnerVote.winner() !== null ||
-      client.reportedVote !== null
+      client.reportedVote !== null ||
+      this.turns.length < (this.deps.minWinnerVoteTurn ?? 0)
     ) {
       return;
     }

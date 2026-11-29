@@ -1,4 +1,4 @@
-import { LobbyQueuePaymentResult } from "./LobbyQueuePayment";
+import type { LobbyQueuePaymentResult } from "./LobbyQueuePayment";
 
 // How long a lobby stays reserved for a disconnected player whose boost
 // charge ended without a known outcome, so they can come back and retry

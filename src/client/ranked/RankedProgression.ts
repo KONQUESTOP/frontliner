@@ -8,12 +8,11 @@ import { translateText } from "../Translate";
 import {
   RANKED_MAX_LEVEL,
   RANKED_STATE_CHANGED,
-  RANKED_TRACKS,
   RANKED_XP_PER_LEVEL,
+  RankedClaimResult,
   RankedReward,
   rankedProgress,
   rankedReward,
-  RankedTrack,
 } from "./RankedProgress";
 
 const CAPS_ICON = () => assetUrl("images/BottleCapIcon.svg");
@@ -21,24 +20,28 @@ const t = (key: string, params?: Record<string, string | number>) =>
   translateText(`ranked_progression.${key}`, params);
 const LEVELS = Array.from({ length: RANKED_MAX_LEVEL }, (_, i) => i + 1);
 
-/** Host tools: the local dev build only, gated exactly like the battle pass. */
-function hostToolsEnabled(): boolean {
-  return battlePassLabAvailable();
+/**
+ * Host tools: the sandbox's in the local dev build. With FRONTLINER_API,
+ * admins get grant tools instead (ranked XP through /papi/admin/grant).
+ */
+function sandboxHostTools(): boolean {
+  return !testState.remote && battlePassLabAvailable();
 }
 
 /**
  * The ranked progression card shown inside the Ranked modal: one 1-100 track
- * each for 1v1 and 2v2, with CAPS on normal levels, a common skin every 10th
+ * that 1v1 and 2v2 ranked games both feed, with CAPS on normal levels, a common skin every 10th
  * and the epic at 100. In-memory test mode (see RankedProgress.ts).
  */
 @customElement("ranked-progression")
 export class RankedProgression extends LitElement {
-  @state() private mode: RankedTrack = "1v1";
   @state() private shownCaps = testState.caps;
   @state() private floater: { id: number; text: string } | null = null;
   @state() private toast: { id: number; text: string; level: boolean } | null =
     null;
   @state() private hostOpen = false;
+  /** Remote mode: the signed-in account is an admin. */
+  @state() private isAdmin = false;
   @state() private levelInput = 50;
   @query(".caps-chip img") private capsEl!: HTMLElement;
   @query(".track-scroller") private scroller!: HTMLElement;
@@ -54,6 +57,22 @@ export class RankedProgression extends LitElement {
     testState.addEventListener(TEST_STATE_CHANGED, this.onWallet);
     this.shownCaps = testState.caps;
     this.scrollPending = true;
+    if (testState.remote) {
+      // The wallet and collection come with the battle pass state.
+      void Promise.all([rankedProgress.refresh(), testState.refresh()]).then(
+        () => {
+          this.scrollPending = true;
+          this.requestUpdate();
+        },
+      );
+      void import("../FrontlinerApi")
+        .then((api) => api.isAdminAccount())
+        .then((admin) => (this.isAdmin = admin));
+    }
+  }
+
+  private hostTools(): boolean {
+    return testState.remote ? this.isAdmin : sandboxHostTools();
   }
 
   disconnectedCallback() {
@@ -65,7 +84,7 @@ export class RankedProgression extends LitElement {
   }
 
   protected updated(changed: PropertyValues) {
-    if (this.scrollPending || changed.has("mode")) {
+    if (this.scrollPending) {
       this.scrollPending = false;
       this.scrollToLevel(this.progress().level, "instant");
     }
@@ -81,7 +100,7 @@ export class RankedProgression extends LitElement {
   };
 
   private progress() {
-    return rankedProgress.track(this.mode);
+    return rankedProgress.track();
   }
 
   private showToast(text: string, level = false) {
@@ -201,7 +220,27 @@ export class RankedProgression extends LitElement {
       this.showToast(t("nothing_to_claim"));
       return;
     }
-    const got = rankedProgress.claim(this.mode, levels);
+    if (testState.remote) {
+      void rankedProgress.claimRemote(levels).then((got) => {
+        if ("error" in got) {
+          this.showToast(
+            got.error === "signed_out" || got.error === "unauthorized"
+              ? translateText("battle_pass_lab.sign_in_required")
+              : translateText("battle_pass_lab.error_generic"),
+          );
+          return;
+        }
+        this.showRankedClaim(got, origin);
+      });
+      return;
+    }
+    this.showRankedClaim(rankedProgress.claim(levels), origin);
+  }
+
+  private showRankedClaim(
+    got: RankedClaimResult,
+    origin?: { x: number; y: number },
+  ) {
     this.collectCaps(got.caps, origin);
     const parts = got.skins.map((id) => this.skinName(id));
     if (parts.length)
@@ -214,7 +253,27 @@ export class RankedProgression extends LitElement {
   }
 
   private hostAddXp(amount: number) {
-    const gained = rankedProgress.addXp(this.mode, amount);
+    if (testState.remote) {
+      const before = this.progress().level;
+      void (async () => {
+        const api = await import("../FrontlinerApi");
+        if (!testState.publicId) await testState.refresh();
+        if (!testState.publicId) return;
+        const res = await api.adminGrant({
+          publicId: testState.publicId,
+          rankedXp: { xp: amount },
+        });
+        if (!res.ok) {
+          this.showToast(translateText("battle_pass_lab.error_generic"));
+          return;
+        }
+        await rankedProgress.refresh();
+        if (this.progress().level > before)
+          this.showToast(t("level_up", { level: this.progress().level }), true);
+      })();
+      return;
+    }
+    const gained = rankedProgress.addXp(amount);
     if (gained > 0) {
       this.showToast(t("level_up", { level: this.progress().level }), true);
       void this.updateComplete.then(() =>
@@ -224,7 +283,7 @@ export class RankedProgression extends LitElement {
   }
 
   private hostSetLevel(level: number) {
-    rankedProgress.setLevel(this.mode, level);
+    rankedProgress.setLevel(level);
     void this.updateComplete.then(() =>
       this.scrollToLevel(this.progress().level),
     );
@@ -300,7 +359,11 @@ export class RankedProgression extends LitElement {
     return html`<div class="head">
       <div class="title">
         <h2>${t("title")}</h2>
-        <span class="test-pill">${t("test_mode")}</span>
+        ${
+          testState.remote
+            ? nothing
+            : html`<span class="test-pill">${t("test_mode")}</span>`
+        }
       </div>
       <div class="head-right">
         <div class="chip caps-chip" title=${t("caps_wallet")}>
@@ -313,7 +376,7 @@ export class RankedProgression extends LitElement {
           }
         </div>
         ${
-          hostToolsEnabled()
+          this.hostTools()
             ? html`<button
                 class="ghost host-btn ${this.hostOpen ? "on" : ""}"
                 aria-expanded=${this.hostOpen}
@@ -327,23 +390,9 @@ export class RankedProgression extends LitElement {
     </div>`;
   }
 
-  private renderTabs() {
-    return html`<div class="tabs" role="tablist">
-      ${RANKED_TRACKS.map((mode) => {
-        const p = rankedProgress.track(mode);
-        const n = p.claimable().length;
-        return html`<button
-          role="tab"
-          aria-selected=${this.mode === mode}
-          class=${this.mode === mode ? "active" : ""}
-          @click=${() => (this.mode = mode)}
-        >
-          <span>${t(`tab_${mode}`)}</span>
-          <span class="tab-level">${t("level_short", { level: p.level })}</span>
-          ${n > 0 ? html`<span class="badge">${n}</span>` : nothing}
-        </button>`;
-      })}
-    </div>`;
+  // One track for both ranked modes: say so where the mode tabs used to be.
+  private renderShared() {
+    return html`<p class="shared-note">${t("shared_track")}</p>`;
   }
 
   private renderSummary() {
@@ -515,14 +564,18 @@ export class RankedProgression extends LitElement {
   }
 
   private renderHost() {
-    if (!hostToolsEnabled() || !this.hostOpen) return nothing;
+    if (!this.hostTools() || !this.hostOpen) return nothing;
     const p = this.progress();
     return html`<section class="card host">
       <div class="host-top">
-        <span class="card-title"
-          >${t("host_title")} · ${t(`tab_${this.mode}`)}</span
+        <span class="card-title">${t("host_title")}</span>
+        <span class="muted small"
+          >${
+            testState.remote
+              ? translateText("battle_pass_lab.host_note_admin")
+              : t("host_note")
+          }</span
         >
-        <span class="muted small">${t("host_note")}</span>
       </div>
       <div class="host-row">
         <span class="host-label">${t("host_xp")}</span>
@@ -533,30 +586,36 @@ export class RankedProgression extends LitElement {
             </button>`,
         )}
       </div>
-      <div class="host-row">
-        <span class="host-label">${t("host_set_level")}</span>
-        <input
-          type="number"
-          min="1"
-          max=${RANKED_MAX_LEVEL}
-          .value=${String(this.levelInput)}
-          @input=${(e: Event) =>
-            (this.levelInput = Number((e.target as HTMLInputElement).value))}
-        />
-        <button
-          class="ghost"
-          @click=${() => this.hostSetLevel(this.levelInput)}
-        >
-          ${t("host_set")}
-        </button>
-        <button
-          class="ghost"
-          ?disabled=${p.level >= RANKED_MAX_LEVEL}
-          @click=${() => this.hostSetLevel(RANKED_MAX_LEVEL)}
-        >
-          ${t("host_max")}
-        </button>
-      </div>
+      ${
+        testState.remote
+          ? nothing
+          : html`<div class="host-row">
+              <span class="host-label">${t("host_set_level")}</span>
+              <input
+                type="number"
+                min="1"
+                max=${RANKED_MAX_LEVEL}
+                .value=${String(this.levelInput)}
+                @input=${(e: Event) =>
+                  (this.levelInput = Number(
+                    (e.target as HTMLInputElement).value,
+                  ))}
+              />
+              <button
+                class="ghost"
+                @click=${() => this.hostSetLevel(this.levelInput)}
+              >
+                ${t("host_set")}
+              </button>
+              <button
+                class="ghost"
+                ?disabled=${p.level >= RANKED_MAX_LEVEL}
+                @click=${() => this.hostSetLevel(RANKED_MAX_LEVEL)}
+              >
+                ${t("host_max")}
+              </button>
+            </div>`
+      }
       <div class="host-row">
         <button
           class="ghost"
@@ -567,24 +626,28 @@ export class RankedProgression extends LitElement {
         >
           ${t("host_claim_all")}
         </button>
-        <button
-          class="ghost danger"
-          @click=${() => {
-            rankedProgress.reset(this.mode);
-            void this.updateComplete.then(() => this.scrollToLevel(1));
-          }}
-        >
-          ${t("host_reset")}
-        </button>
+        ${
+          testState.remote
+            ? nothing
+            : html`<button
+                class="ghost danger"
+                @click=${() => {
+                  rankedProgress.reset();
+                  void this.updateComplete.then(() => this.scrollToLevel(1));
+                }}
+              >
+                ${t("host_reset")}
+              </button>`
+        }
       </div>
     </section>`;
   }
 
   render() {
     return html`<div class="wrap">
-      ${this.renderHead()} ${this.renderTabs()} ${this.renderHost()}
+      ${this.renderHead()} ${this.renderShared()} ${this.renderHost()}
       ${this.renderSummary()} ${this.renderTrack()}
-      <p class="note">${t("note")}</p>
+      <p class="note">${testState.remote ? t("note_live") : t("note")}</p>
       ${
         this.toast
           ? html`<div class="toast-dock">
@@ -723,60 +786,18 @@ export class RankedProgression extends LitElement {
       border-color: rgb(248 113 113 / 0.35);
     }
 
-    /* 1v1 / 2v2 switch */
-    .tabs {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 6px;
-      padding: 4px;
-      border-radius: 12px;
+    /* One track for 1v1 and 2v2 */
+    .shared-note {
+      margin: 0;
+      padding: 8px 12px;
+      border-radius: 10px;
       background: rgb(0 0 0 / 0.25);
       border: 1px solid var(--line);
-    }
-    .tabs button {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 9px 10px;
-      border: 0;
-      border-radius: 9px;
-      background: transparent;
-      color: rgb(255 255 255 / 0.65);
-      font-size: 13px;
-      font-weight: 800;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      cursor: pointer;
-      transition:
-        background 0.2s var(--ease),
-        color 0.2s var(--ease);
-    }
-    .tabs button:hover {
-      color: #fff;
-    }
-    .tabs button.active {
-      background: var(--blue);
-      color: #fff;
-      box-shadow: 0 0 15px rgb(0 132 209 / 0.3);
-    }
-    .tab-level {
-      padding: 1px 7px;
-      border-radius: 999px;
-      background: rgb(255 255 255 / 0.12);
-      font-size: 11px;
+      color: rgb(255 255 255 / 0.75);
+      font-size: 12px;
+      font-weight: 700;
       letter-spacing: 0.04em;
-    }
-    .badge {
-      min-width: 18px;
-      height: 18px;
-      padding: 0 5px;
-      border-radius: 9px;
-      background: var(--gold);
-      color: #1a1300;
-      font-size: 11px;
-      line-height: 18px;
-      letter-spacing: 0;
+      text-align: center;
     }
 
     .card {
@@ -1340,15 +1361,6 @@ export class RankedProgression extends LitElement {
     @media (max-width: 640px) {
       .summary {
         grid-template-columns: 1fr;
-      }
-      .tabs button {
-        font-size: 12px;
-        letter-spacing: 0.06em;
-        gap: 6px;
-        white-space: nowrap;
-      }
-      .tab-level {
-        display: none;
       }
       .track-nav .ghost {
         padding: 0 8px;

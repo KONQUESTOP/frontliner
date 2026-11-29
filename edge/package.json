@@ -1,0 +1,16 @@
+{
+  "name": "frontliner-edge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Frontliner backend on Cloudflare Workers + Durable Objects + D1 (docs/Frontliner-Cloudflare.md). Dependencies come from the repo root's node_modules.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p .",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:seed:local": "wrangler d1 execute DB --local --file seed/0001_catalog.sql",
+    "spike:dev": "wrangler dev -c wrangler.spike.toml --port 8788",
+    "deploy": "wrangler deploy"
+  }
+}

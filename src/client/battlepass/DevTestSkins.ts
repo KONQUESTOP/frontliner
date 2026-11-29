@@ -1,36 +1,25 @@
-import { GameEnv } from "@openfront/shared/configuration/Env";
-import {
-  isTestSkin,
-  TEST_SKIN_RARITIES,
-  type TestSkinId,
-} from "@openfront/shared/TestSkins";
-import { ClientEnv } from "../ClientEnv";
+import { catalogSkin } from "@openfront/shared/FrontlinerCatalog";
 
-// In-game treatment of the battle-pass test skins (packages/shared/TestSkins.ts).
-// Dev builds only: in any other build these all return false, so real catalog
-// skins and players keep today's rendering.
-
-function isDev(): boolean {
-  try {
-    return ClientEnv.env() === GameEnv.Dev;
-  } catch {
-    return false;
-  }
-}
+// In-game treatment of the Frontliner catalog skins
+// (packages/shared/src/FrontlinerCatalog.ts), read from the catalog in every
+// build: a skin renders as the catalog says, whoever owns it. Skins outside
+// the catalog (upstream cosmetics) keep today's rendering.
+//
+// The names keep their "Dev" prefix for the existing callers
+// (WebGLFrameBuilder, PlayerColors, ReplayAppearance); they are no longer
+// gated on the dev build.
 
 /**
- * A test skin drawn as a seamless texture over the whole territory
+ * A catalog skin drawn as a seamless texture over the whole territory
  * (SkinAtlasArray SKIN_MODE_TILED) instead of one stamp around the spawn.
  */
-export function isDevTestSkin(
-  name: string | null | undefined,
-): name is TestSkinId {
-  return isTestSkin(name) && isDev();
+export function isDevTestSkin(name: string | null | undefined): name is string {
+  return catalogSkin(name)?.tiled === true;
 }
 
-/** A legendary test skin: gold border and a glowing gold aura in game. */
+/** A legendary catalog skin: gold border and a glowing gold aura in game. */
 export function isDevLegendarySkin(name: string | null | undefined): boolean {
-  return isDevTestSkin(name) && TEST_SKIN_RARITIES[name] === "legendary";
+  return catalogSkin(name)?.rarity === "legendary";
 }
 
 /** The legendary skin's border colour. */

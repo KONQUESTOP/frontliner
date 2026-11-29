@@ -233,6 +233,12 @@
         "--mobile-logo-image-url",
         `url("<%- mobileLogoImageUrl %>")`,
       );
+      // Set here, not in a style="url(...)" attribute: Vite's production
+      // build URL-decodes inline style urls and chokes on the EJS tag.
+      document.documentElement.style.setProperty(
+        "--aerial-image-url",
+        `url("<%- aerialImageUrl %>")`,
+      );
     </script>
 
     <script>
@@ -291,11 +297,8 @@
           ? Array.prototype.some.call(ancestors, isViverseUrl)
           : isViverseUrl(document.referrer);
       })();
-      if (!window.__onViverse) {
-        __loadThirdPartyScript(
-          "https://sdk.crazygames.com/crazygames-sdk-v3.js",
-        );
-      }
+      // Frontliner is not on CrazyGames: its SDK is not loaded (the site's
+      // CSP would refuse it anyway), so CrazyGamesSDK sees no portal.
     </script>
 
     <!-- Cloudflare Turnstile -->
@@ -340,7 +343,7 @@
       <div
         id="background-layer"
         class="fl-backdrop-earth"
-        style="background-image: url(&quot;<%- aerialImageUrl %>&quot;)"
+        style="background-image: var(--aerial-image-url)"
       ></div>
       <div class="fl-backdrop-clouds" aria-hidden="true"></div>
       <div class="fl-backdrop-shade" aria-hidden="true"></div>

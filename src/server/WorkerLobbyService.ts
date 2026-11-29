@@ -1,11 +1,8 @@
-import { GameConfig } from "@openfront/engine-api/Schemas";
 import { CloseCode, CloseReason } from "@openfront/shared/CloseCodes";
 import { boostWouldMoveLobby } from "@openfront/shared/LobbyBoost";
 import {
   ClientPlatform,
   ClientPlatformSchema,
-  PublicGameInfo,
-  PublicGames,
   PublicLobbyMessage,
   ScheduledPublicGameType,
 } from "@openfront/shared/WireSchemas";
@@ -20,23 +17,9 @@ import {
   WorkerLobbyList,
   WorkerReady,
 } from "./IPCBridgeSchema";
+import { LobbyListFrames, publicLobbyGameConfig } from "./LobbyListWire";
 import { logger } from "./Logger";
 import { ServerEnv } from "./ServerEnv";
-
-// The game config advertised for a listed private lobby: everything the
-// host configured minus host-only fields. The server already rejects
-// enabling the whitelist or host cheats while listed; stripping them here
-// just keeps host-only data off the wire. A new host-only GameConfig field
-// must be added to this delete list.
-function publicLobbyGameConfig(gc: GameConfig): GameConfig {
-  const sanitized = { ...gc };
-  delete sanitized.allowedPublicIds;
-  delete sanitized.nameReveals;
-  delete sanitized.nameRevealPublicIds;
-  delete sanitized.hostCheats;
-  delete sanitized.pool;
-  return sanitized;
-}
 
 export class WorkerLobbyService {
   private readonly lobbiesWss: WebSocketServer;
@@ -47,12 +30,8 @@ export class WorkerLobbyService {
   // Most recent snapshot from master, serialized on demand for new
   // connections so they don't have to wait for the next broadcast.
   private lastPublicGames: InternalPublicGames | null = null;
-  // Fingerprint (sorted per-lobby JSON of everything clients receive except
-  // player counts) of the last full we broadcast, or null if we've never
-  // broadcast one. When it changes we send a fresh full; otherwise a
-  // counts-only delta is enough. Null (not "") is used so that an
-  // empty-lobby first broadcast still emits a full.
-  private lastFullGameIds: string | null = null;
+  // Full-vs-counts choice for each broadcast (see LobbyListWire.ts).
+  private readonly frames = new LobbyListFrames();
   // Deployment-active flag from the master's broadcast (see
   // MasterLobbiesBroadcastSchema.active). Stamped onto every full snapshot so
   // pinned tabs on a draining deployment get told to reload, and read by the
@@ -131,7 +110,7 @@ export class WorkerLobbyService {
         // the next structural lobby change.
         if ((msg.active ?? true) !== this.deploymentActive) {
           this.deploymentActive = msg.active ?? true;
-          this.lastFullGameIds = null;
+          this.frames.resetFull();
         }
         this.lastPublicGames = msg.publicGames;
         // Forward message to all clients
@@ -206,7 +185,7 @@ export class WorkerLobbyService {
       });
     // Subscriber-listed private lobbies. creatorID (a hash of the creator's
     // persistentID) rides along for the one-listed-lobby-per-creator check;
-    // sanitizeGames strips it before anything reaches browsers. The config is
+    // sanitizePublicGames strips it before anything reaches browsers. The config is
     // reduced to the publicLobbyGameConfig allowlist. A lobby the host paid
     // to queue is reported as Special with its queuedAt, which puts it right
     // behind the counting-down Special lobby.
@@ -301,29 +280,6 @@ export class WorkerLobbyService {
     return broadcast.length + localExtra;
   }
 
-  // Strips worker/master-internal fields (creatorID, createdAt, queuedAt)
-  // before lobby info is sent to browser clients, converting
-  // InternalGameInfo to the browser-facing PublicGameInfo.
-  private sanitizeGames(
-    games: InternalPublicGames["games"],
-  ): PublicGames["games"] {
-    const sanitized: PublicGames["games"] = {};
-    for (const [type, list] of Object.entries(games) as [
-      keyof PublicGames["games"],
-      InternalGameInfo[],
-    ][]) {
-      sanitized[type] = list.map(
-        ({
-          creatorID: _creatorID,
-          createdAt: _createdAt,
-          queuedAt: _queuedAt,
-          ...rest
-        }): PublicGameInfo => rest,
-      );
-    }
-    return sanitized;
-  }
-
   private setupUpgradeHandler() {
     this.server.on("upgrade", (request, socket, head) => {
       const pathname = (request.url ?? "").split("?")[0];
@@ -349,13 +305,13 @@ export class WorkerLobbyService {
         // base) until the next structural change.
         if (this.lastPublicGames !== null) {
           ws.send(
-            encodeLobbyMessage({
-              type: "full",
-              serverTime: this.lastPublicGames.serverTime,
-              games: this.sanitizeGames(this.lastPublicGames.games),
-              gitCommit: ServerEnv.gitCommit(),
-              active: this.deploymentActive,
-            } satisfies PublicLobbyMessage),
+            encodeLobbyMessage(
+              this.frames.fullMessage(
+                this.lastPublicGames,
+                ServerEnv.gitCommit(),
+                this.deploymentActive,
+              ),
+            ),
           );
         }
         ws.on("message", () => {
@@ -392,46 +348,11 @@ export class WorkerLobbyService {
   }
 
   private broadcastLobbiesToClients(publicGames: InternalPublicGames) {
-    // Per-lobby token is the JSON of exactly what clients receive, minus the
-    // player count: hosted lobbies can change config without a gameID
-    // change, and anything a client could render must trigger a fresh full.
-    // Fingerprinting the sanitized payload keeps "what forces a full" and
-    // "what clients see" from drifting apart.
-    const sanitizedGames = this.sanitizeGames(publicGames.games);
-    const lobbyTokens: string[] = [];
-    for (const list of Object.values(sanitizedGames)) {
-      for (const lobby of list) {
-        // JSON.stringify drops undefined-valued keys, excluding the count.
-        lobbyTokens.push(JSON.stringify({ ...lobby, numClients: undefined }));
-      }
-    }
-    lobbyTokens.sort();
-    const fingerprint = lobbyTokens.join(",");
-    const shouldSendFull = fingerprint !== this.lastFullGameIds;
-
-    let payload: PublicLobbyMessage;
-    if (shouldSendFull) {
-      payload = {
-        type: "full",
-        serverTime: publicGames.serverTime,
-        games: sanitizedGames,
-        gitCommit: ServerEnv.gitCommit(),
-        active: this.deploymentActive,
-      };
-      this.lastFullGameIds = fingerprint;
-    } else {
-      const counts: Record<string, number> = {};
-      for (const list of Object.values(publicGames.games)) {
-        for (const lobby of list) {
-          counts[lobby.gameID] = lobby.numClients;
-        }
-      }
-      payload = {
-        type: "counts",
-        serverTime: publicGames.serverTime,
-        counts,
-      };
-    }
+    const payload: PublicLobbyMessage = this.frames.nextMessage(
+      publicGames,
+      ServerEnv.gitCommit(),
+      this.deploymentActive,
+    );
     const frame = encodeLobbyMessage(payload);
 
     const clientsToRemove: WebSocket[] = [];

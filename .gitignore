@@ -38,3 +38,16 @@ records/*
 
 # Built packages (npm run build:cosmetic-preview)
 dist/
+
+# Frontliner: Cloudflare/Wrangler local state and secrets (security audit #18)
+.dev.vars*
+**/.dev.vars*
+.wrangler/
+**/.wrangler/
+*.key
+*.sqlite
+*.sqlite-*
+frontliner-backup.key
+
+# Frontliner: edge static assets, built by scripts/frontliner/prepareAssets.ts
+static-edge/

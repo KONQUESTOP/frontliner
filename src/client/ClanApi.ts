@@ -32,7 +32,7 @@ import {
   DiscordInviteResponseSchema,
   JoinClanResponseSchema,
 } from "@openfront/shared/ClanApiSchemas";
-import { getApiBase, getUserMe } from "./Api";
+import { getApiBase, getUserMe, invalidateUserMe } from "./Api";
 import { getAuthHeader } from "./Auth";
 import { isClanTestMode } from "./clans/test/ClanTestMode";
 import {
@@ -55,6 +55,7 @@ import {
   testWithdrawRequest,
 } from "./clans/test/TestClanApi";
 import { testClanStore } from "./clans/test/TestClanStore";
+import { isFrontlinerApi } from "./FrontlinerFlag";
 
 // Test clans (dev only, see clans/test): the features they don't cover.
 const TEST_UNAVAILABLE = "test_clans.unavailable";
@@ -77,10 +78,23 @@ function testCheckClanTagOwnership(tag: string): {
   return { tag, error: null };
 }
 
+// POST /clans error codes (the Frontliner edge, edge/src/core/clans.ts) to
+// the translation keys the test clans already use for the same rules.
+const CREATE_CLAN_ERRORS: Record<string, string> = {
+  tag_invalid: "test_clans.error_tag_invalid",
+  name_invalid: "test_clans.error_name_invalid",
+  description_too_long: "test_clans.error_description_too_long",
+  tag_taken: "test_clans.error_tag_taken",
+  already_in_clan: "test_clans.error_already_in_clan",
+  create_limit: "clan_modal.error_rate_limited_generic",
+  rate_limited: "clan_modal.error_rate_limited_generic",
+  unauthorized: "clan_modal.sign_in_for_clans",
+};
+
 /**
- * Creates a clan led by the caller. Only the test clans (dev builds) can do
- * this for now: the account API has no clan-creation endpoint yet, so
- * production reports it unavailable and the UI hides the button there.
+ * Creates a clan led by the caller: the test clans in dev builds, or
+ * `POST /clans` on the Frontliner edge. The upstream API has no such
+ * endpoint, so without either it reports unavailable (the UI hides it).
  */
 export async function createClan(input: {
   tag: string;
@@ -89,7 +103,34 @@ export async function createClan(input: {
   isOpen: boolean;
 }): Promise<ClanInfo | { error: string }> {
   if (isClanTestMode()) return testCreateClan(input);
-  return { error: TEST_UNAVAILABLE };
+  if (!isFrontlinerApi()) return { error: TEST_UNAVAILABLE };
+  try {
+    const res = await clanFetch("/clans", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (res.status === 401) return { error: "clan_modal.sign_in_for_clans" };
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { code?: string };
+      return {
+        error:
+          (body.code !== undefined
+            ? CREATE_CLAN_ERRORS[body.code]
+            : undefined) ?? "clan_modal.error_failed",
+      };
+    }
+    const parsed = ClanInfoSchema.safeParse(await res.json());
+    if (!parsed.success) {
+      console.warn("createClan: Zod validation failed", parsed.error);
+      return { error: "clan_modal.error_failed" };
+    }
+    // The new membership shows up in /users/@me.
+    invalidateUserMe();
+    return parsed.data;
+  } catch {
+    return { error: "clan_modal.error_network" };
+  }
 }
 
 const CLAN_EXISTS_FETCH_TIMEOUT_MS = 3000;

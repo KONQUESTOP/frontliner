@@ -8,160 +8,58 @@ import {
   groupTournaments,
   isoDate,
   MatchResult,
-  matchDayToday,
   RegionId,
   RegisteredTeam,
   SlotId,
   stageDates,
   stageFinished,
-  stageToday,
   Tournament,
+  TournamentRegion,
   TournamentStage,
   TournamentStatus,
   teamStanding,
   tournamentById,
-  tournamentStartDate,
-  tournamentWeek,
 } from "./Tournaments";
 
-type Tab =
-  | "overview"
-  | "bracket"
-  | "results"
-  | "teams"
-  | "format"
-  | "rules"
-  | "schedule"
-  | "maps"
-  | "registration"
-  | "prizes";
+type Tab = "overview" | "bracket" | "results" | "teams" | "info";
 
 const TABS: readonly Tab[] = [
   "overview",
   "bracket",
   "results",
   "teams",
+  "info",
+];
+
+type Lane = RegionId | "ir";
+const LANES: readonly Lane[] = ["emea", "na", "apac", "ir"];
+const REGIONS: readonly RegionId[] = ["emea", "na", "apac"];
+
+/** Sections of the Info tab, in order. Each is a collapsible row. */
+const INFO_SECTIONS = [
   "format",
-  "rules",
   "schedule",
+  "prizes",
+  "settings",
+  "rules",
   "maps",
   "registration",
-  "prizes",
-];
+] as const;
+type InfoSection = (typeof INFO_SECTIONS)[number];
 
-/**
- * Where each bracket card sits: [column, first row, rows spanned]. Row 1 is
- * the column headers. Columns: opening, qualifying, finals + playoff, Grand
- * Final, champion.
- */
-const BRACKET_LAYOUT: Record<
-  BracketMatchId | SlotId,
-  [number, number, number]
-> = {
-  emea_opening: [1, 2, 2],
-  emea_elite: [2, 2, 1],
-  emea_cq: [2, 3, 1],
-  emea_cf: [3, 3, 1],
-  playoff: [3, 4, 2],
-  na_regional: [2, 5, 1],
-  apac_q: [2, 6, 1],
-  apac_finals: [3, 6, 1],
-  EMEA1: [4, 2, 1],
-  EMEA2: [4, 3, 1],
-  IR: [4, 4, 2],
-  APAC1: [4, 6, 1],
-  // Places that never sit in the Grand Final column.
-  EMEA3: [0, 0, 0],
-  NA1: [0, 0, 0],
-  NA2: [0, 0, 0],
-  NA3: [0, 0, 0],
-};
-
-/** Match formats, as keys of their badge/name/text strings. */
-type Fmt = "match" | "sd" | "ft2w" | "ft2wp" | "ft2wpp" | "bo3";
-
-/** Where an outcome line sends teams: Grand Final, playoff, on, out, note. */
-type Out = "gf" | "po" | "adv" | "out" | "info";
-
-interface FormatStep {
-  /** Key stem, e.g. "emea_opening" → emea_opening_name / _field / _o1 … */
-  id: string;
-  fmts: readonly Fmt[];
-  note?: boolean;
-  outs: readonly Out[];
-}
-
-/** Each region's path through the format (updated handbook). */
-const FORMAT_STEPS: Record<RegionId, readonly FormatStep[]> = {
-  emea: [
-    { id: "emea_opening", fmts: ["match"], outs: ["adv", "adv"] },
-    { id: "emea_elite", fmts: ["ft2w"], outs: ["gf", "adv"] },
-    { id: "emea_cq", fmts: ["sd"], outs: ["adv", "info", "out"] },
-    {
-      id: "emea_cf",
-      fmts: ["ft2wp", "ft2wpp"],
-      note: true,
-      outs: ["gf", "po"],
-    },
-  ],
-  na: [
-    { id: "na_regional", fmts: ["ft2wp"], outs: ["po", "adv"] },
-    { id: "na_third", fmts: ["sd"], outs: ["po", "po"] },
-  ],
-  apac: [
-    { id: "apac_rqp", fmts: ["match"], outs: ["adv", "info"] },
-    { id: "apac_ft2w", fmts: ["ft2wp"], outs: ["adv", "adv"] },
-    { id: "apac_sd", fmts: ["sd"], outs: ["adv"] },
-    { id: "apac_finals", fmts: ["ft2w"], outs: ["gf"] },
-  ],
-};
-
-/** Ft2W+ scenarios: [id, after game n, outcome lines]. */
-const SCENARIOS: readonly [string, number, number][] = [
-  ["a", 2, 2],
-  ["b", 3, 2],
-  ["c", 4, 2],
-  ["d", 4, 3],
-];
+const MATCH_DAY_OFFSET = { friday: 0, saturday: 1, sunday: 2 } as const;
 
 // Line icons (24×24, drawn with the current colour). Original artwork.
 const ICONS = {
   trophy: svg`<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5.2a3 3 0 0 0 3 4.2M16 6h2.8a3 3 0 0 1-3 4.2"/><path d="M12 13v3.5M9 20.5h6M10 16.5h4v4h-4z"/>`,
-  users: svg`<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9.5" r="2.5"/><path d="M15.8 14.3a4.6 4.6 0 0 1 5 4.7"/>`,
-  duo: svg`<circle cx="8" cy="8.5" r="2.8"/><circle cx="16" cy="8.5" r="2.8"/><path d="M3 19a5 5 0 0 1 10 0M11 19a5 5 0 0 1 10 0"/>`,
-  globe: svg`<circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c2.6 2.6 3.6 5.6 3.6 8.8s-1 6.2-3.6 8.8c-2.6-2.6-3.6-5.6-3.6-8.8s1-6.2 3.6-8.8z"/>`,
-  calendar: svg`<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>`,
-  clock: svg`<circle cx="12" cy="12" r="8.8"/><path d="M12 7.2V12l3.2 2"/>`,
-  timer: svg`<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.6 1.6M9.5 2.8h5M18.5 6.5l1.4-1.4"/>`,
   crown: svg`<path d="M3.5 8.5l4.2 3.8L12 6l4.3 6.3 4.2-3.8-1.8 9.5H5.3z"/><path d="M5.5 20.5h13"/>`,
   check: svg`<path d="M5 12.5l4.5 4.5L19 7.5"/>`,
   x: svg`<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>`,
   arrow: svg`<path d="M4.5 12h14M13 6.5l5.5 5.5-5.5 5.5"/>`,
-  flag: svg`<path d="M5.5 21V3.8M5.5 4.5h11.5l-2.4 4 2.4 4H5.5"/>`,
-  pin: svg`<path d="M12 21s-6.2-5.6-6.2-11a6.2 6.2 0 0 1 12.4 0c0 5.4-6.2 11-6.2 11z"/><circle cx="12" cy="10" r="2.2"/>`,
-  star: svg`<path d="M12 3.2l2.7 5.5 6 .9-4.4 4.2 1.1 6-5.4-2.9-5.4 2.9 1.1-6-4.4-4.2 6-.9z"/>`,
-  gift: svg`<rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5v8h14v-8M12 8.5v12M12 8.5c-1.5-3.8-5.5-4.5-5.5-2s3 2 5.5 2zm0 0c1.5-3.8 5.5-4.5 5.5-2s-3 2-5.5 2z"/>`,
-  wallet: svg`<path d="M4 7.5V18a2 2 0 0 0 2 2h14V9.5H6a2 2 0 0 1-2-2zm0 0a2 2 0 0 1 2-2h11.5v4"/><circle cx="16.3" cy="14.8" r="1.1"/>`,
-  coin: svg`<circle cx="12" cy="12" r="8.6"/><circle cx="12" cy="12" r="4.6"/><path d="M12 3.4v2M12 18.6v2"/>`,
-  lock: svg`<rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5M12 14.5v2.5"/>`,
-  mail: svg`<rect x="3" y="5.5" width="18" height="13" rx="2.2"/><path d="M3.8 7.2 12 13l8.2-5.8"/>`,
-  chat: svg`<path d="M4.5 5.5h15a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H10l-4.5 3.8V16.5h-1a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z"/>`,
-  shield: svg`<path d="M12 3.2l7.8 2.9v6c0 4.5-3.3 7.9-7.8 8.9-4.5-1-7.8-4.4-7.8-8.9v-6z"/><path d="M8.6 12.2l2.4 2.4 4.4-4.6"/>`,
-  ban: svg`<circle cx="12" cy="12" r="8.6"/><path d="M5.9 5.9l12.2 12.2"/>`,
-  alert: svg`<path d="M12 3.8l9 15.7H3z"/><path d="M12 10v4.5M12 17.2v.3"/>`,
-  eye: svg`<path d="M3.5 3.5l17 17M10.4 6.2A9 9 0 0 1 12 6c5 0 8.8 6 8.8 6a15 15 0 0 1-2.6 3.1M6.4 7.7C4.3 9.3 3.2 12 3.2 12S7 18 12 18c1.4 0 2.6-.4 3.7-1"/>`,
-  swap: svg`<path d="M4 8.5h15l-3.5-3.5M20 15.5H5l3.5 3.5"/>`,
-  id: svg`<rect x="3" y="5" width="18" height="14" rx="2.2"/><circle cx="8.6" cy="11" r="2"/><path d="M5.6 16a3 3 0 0 1 6 0M14 10h4.2M14 13.5h3"/>`,
-  userPlus: svg`<circle cx="9.5" cy="8.5" r="3.3"/><path d="M3.5 19.5a6 6 0 0 1 12 0M18.5 8v6M15.5 11h6"/>`,
-  hourglass: svg`<path d="M6.5 3.5h11M6.5 20.5h11M8 3.5v2.8c0 2.2 4 3.5 4 5.7s-4 3.5-4 5.7v2.8M16 3.5v2.8c0 2.2-4 3.5-4 5.7s4 3.5 4 5.7v2.8"/>`,
-  plusClock: svg`<path d="M20.5 12a8.5 8.5 0 1 1-4-7.2"/><path d="M12 7.5V12l3 2M19 3v5M16.5 5.5h5"/>`,
-  swords: svg`<path d="M4 4l9.5 9.5M4 4h3.5M4 4v3.5M20 4l-9.5 9.5M20 4h-3.5M20 4v3.5M7 14.5l2.5 2.5M17 14.5 14.5 17M6.8 19.6 4.4 17.2M17.2 19.6l2.4-2.4"/>`,
-  info: svg`<circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.5M12 7.8v.4"/>`,
-  medal: svg`<circle cx="12" cy="15" r="5.2"/><path d="M8.7 11 6.3 3.5h3.9L12 8.2l1.8-4.7h3.9L15.3 11M12 13v4"/>`,
-  sparkle: svg`<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9zM18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>`,
-  bolt: svg`<path d="M13.2 3 5.5 13.2h6l-1 7.8 8-10.3h-6z"/>`,
+  chevron: svg`<path d="M9 5.5l6.5 6.5L9 18.5"/>`,
+  external: svg`<path d="M14 4.5h5.5V10M19.5 4.5 11 13M17 13.5v5a1 1 0 0 1-1 1H5.5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5"/>`,
   search: svg`<circle cx="10.5" cy="10.5" r="6.3"/><path d="M15.2 15.2 20.5 20.5"/>`,
-  layers: svg`<path d="M12 3.5 21 8l-9 4.5L3 8zM3 12.2l9 4.5 9-4.5M3 16.2l9 4.5 9-4.5"/>`,
+  chat: svg`<path d="M4.5 5.5h15a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H10l-4.5 3.8V16.5h-1a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z"/>`,
 } as const;
 
 type IconName = keyof typeof ICONS;
@@ -179,20 +77,77 @@ const icon = (name: IconName, cls = "") =>
 const g = (key: string, params?: Record<string, string | number>) =>
   translateText(`tournaments.${key}`, params);
 
-type Cell = string | TemplateResult;
+type MatchState = "done" | "next" | "later";
+
+/** A card in the bracket tree. */
+type TreeNode = BracketMatchId | SlotId | "champion";
+type Cell = readonly [number, number, number];
 
 /**
- * Tournaments overlay: a list grouped by status, and an info page per
- * tournament with its format, rules, schedule, maps, registration and prizes.
+ * Wide tree: [column, first row, rows spanned]. Row 1 holds the column
+ * headers. Columns: opening, qualifying, finals + playoff, Grand Final,
+ * champion. Places that never sit in the Grand Final column are 0.
+ */
+const TREE_WIDE: Record<TreeNode, Cell> = {
+  emea_opening: [1, 2, 2],
+  emea_elite: [2, 2, 1],
+  emea_cq: [2, 3, 1],
+  emea_cf: [3, 3, 1],
+  playoff: [3, 4, 2],
+  na_regional: [2, 5, 1],
+  apac_q: [2, 6, 1],
+  apac_finals: [3, 6, 1],
+  EMEA1: [4, 2, 1],
+  EMEA2: [4, 3, 1],
+  IR: [4, 4, 2],
+  APAC1: [4, 6, 1],
+  champion: [5, 2, 5],
+  EMEA3: [0, 0, 0],
+  NA1: [0, 0, 0],
+  NA2: [0, 0, 0],
+  NA3: [0, 0, 0],
+};
+
+/**
+ * Phone tree, stacked top to bottom on a 4-column grid: [first column, row,
+ * columns spanned]. Row 6 is the Grand Final heading.
+ */
+const TREE_PHONE: Record<TreeNode, Cell> = {
+  emea_opening: [1, 1, 4],
+  emea_elite: [1, 2, 2],
+  emea_cq: [3, 2, 2],
+  emea_cf: [1, 3, 2],
+  na_regional: [3, 3, 2],
+  playoff: [1, 4, 4],
+  apac_q: [1, 5, 2],
+  apac_finals: [3, 5, 2],
+  EMEA1: [1, 7, 1],
+  EMEA2: [2, 7, 1],
+  APAC1: [3, 7, 1],
+  IR: [4, 7, 1],
+  champion: [1, 8, 4],
+  EMEA3: [0, 0, 0],
+  NA1: [0, 0, 0],
+  NA2: [0, 0, 0],
+  NA3: [0, 0, 0],
+};
+
+/** A–Z by tag, ignoring case. */
+const byTag = (a: RegisteredTeam, b: RegisteredTeam) =>
+  a.tag.localeCompare(b.tag, undefined, { sensitivity: "base" });
+
+/**
+ * Tournaments overlay: one card per tournament, and a short info page per
+ * tournament (Overview, Bracket, Results, Teams, Info).
  */
 @customElement("tournaments-page")
 export class TournamentsPage extends LitElement {
   @state() private selected: Tournament | null = null;
   @state() private tab: Tab = "overview";
-  /** Results tab: region filter, and the bracket stage it was opened from. */
-  @state() private resRegion: RegionId | "ir" | "all" = "all";
-  @state() private resFocus: BracketMatchId | null = null;
-  /** Teams tab: search text and the tag of the expanded team. */
+  /** Results tab: region filter. */
+  @state() private resRegion: Lane | "all" = "all";
+  /** Teams tab: region filter and search text. */
+  @state() private teamRegion: RegionId | "all" = "all";
   @state() private teamQuery = "";
   @query(".body") private body?: HTMLElement;
   @query(".panel") private panel?: HTMLElement;
@@ -210,9 +165,6 @@ export class TournamentsPage extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
-    this.wireObserver?.disconnect();
-    this.wireObserver = undefined;
-    this.wiredGrid = null;
     document.removeEventListener("keydown", this.onKey);
     if (this.opener?.isConnected) this.opener.focus();
     this.opener = null;
@@ -231,9 +183,15 @@ export class TournamentsPage extends LitElement {
   private trapTab(e: KeyboardEvent) {
     const items = [
       ...this.renderRoot.querySelectorAll<HTMLElement>(
-        "button:not([disabled]):not([tabindex='-1']), a[href], [tabindex]:not([tabindex='-1'])",
+        "button:not([disabled]):not([tabindex='-1']), a[href], input, summary, [tabindex]:not([tabindex='-1'])",
       ),
-    ];
+      // Skip what is not rendered (e.g. inside a closed <details>): focus()
+      // on it does nothing and would leave Tab stuck.
+    ].filter(
+      (el) =>
+        el.getClientRects().length > 0 &&
+        !el.closest("details:not([open]) > :not(summary)"),
+    );
     if (items.length === 0) return;
     // Move focus ourselves so it never leaves the dialog (WebKit's default Tab
     // also skips buttons, which would drop focus onto the page behind).
@@ -268,6 +226,9 @@ export class TournamentsPage extends LitElement {
   private open(t: Tournament) {
     this.selected = t;
     this.tab = "overview";
+    this.resRegion = "all";
+    this.teamRegion = "all";
+    this.teamQuery = "";
     this.body?.scrollTo({ top: 0 });
     this.refocus();
   }
@@ -278,14 +239,38 @@ export class TournamentsPage extends LitElement {
     this.refocus();
   }
 
-  private setTab(tab: Tab, e: Event) {
+  /** Arrow keys, Home and End move between tabs (roving tabindex). */
+  private onTabKey = (e: KeyboardEvent) => {
+    const at = TABS.indexOf(this.tab);
+    const rtl =
+      getComputedStyle(e.currentTarget as HTMLElement).direction === "rtl";
+    const step = rtl ? -1 : 1;
+    const next =
+      e.key === "ArrowRight"
+        ? at + step
+        : e.key === "ArrowLeft"
+          ? at - step
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? TABS.length - 1
+              : null;
+    if (next === null) return;
+    e.preventDefault();
+    this.goTab(TABS[(next + TABS.length) % TABS.length], true);
+  };
+
+  private goTab(tab: Tab, focusTab = false) {
     this.tab = tab;
-    this.resFocus = null;
     this.body?.scrollTo({ top: 0 });
-    (e.currentTarget as HTMLElement).scrollIntoView({
-      block: "nearest",
-      inline: "nearest",
-      behavior: "smooth",
+    void this.updateComplete.then(() => {
+      const active = this.renderRoot.querySelector<HTMLElement>(
+        ".tabs button.active",
+      );
+      active?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      // Keep focus inside the dialog: the button that was used may be gone.
+      if (focusTab) active?.focus();
+      else this.panel?.focus({ preventScroll: true });
     });
   }
 
@@ -304,269 +289,18 @@ export class TournamentsPage extends LitElement {
       return new Intl.DateTimeFormat(getCurrentLanguage(), {
         day: "numeric",
         month: "long",
-        year: "numeric",
       }).format(d);
     } catch {
       return d.toDateString();
     }
   }
 
-  private statusBadge(status: TournamentStatus) {
-    return html`<span class="status ${status}">
-      ${status === "live" ? html`<span class="dot"></span>` : nothing}
-      ${g(`status_${status}`)}
-    </span>`;
-  }
-
-  /** Original crest: a shield with a crown and crossed swords. */
-  private crest(size = "") {
-    return html`<svg
-      class="crest crest-${size}"
-      viewBox="0 0 64 72"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path
-        d="M32 3 58 12v22c0 17-11 29.5-26 35.5C17 63.5 6 51 6 34V12z"
-        fill="#0f2442"
-        stroke="#7dd3fc"
-        stroke-width="2.6"
-      />
-      <path
-        d="M32 10.5 51.5 17v17c0 12.6-8 22-19.5 27-11.5-5-19.5-14.4-19.5-27V17z"
-        fill="none"
-        stroke="rgb(255 255 255 / 0.12)"
-      />
-      <path
-        d="M21.5 22.5 26.5 27 32 19l5.5 8 5-4.5-2.2 11H23.7z"
-        fill="#facc15"
-      />
-      <path
-        d="M21 56 42.5 37M43 56 21.5 37"
-        stroke="#e0f2fe"
-        stroke-width="3"
-        stroke-linecap="round"
-      />
-      <path
-        d="M23 47.5l6 5.5M41 47.5l-6 5.5"
-        stroke="#3fa9f5"
-        stroke-width="3"
-        stroke-linecap="round"
-      />
-    </svg>`;
-  }
-
-  private chip(name: IconName, label: Cell, cls = "") {
-    return html`<span class="chip ${cls}">${icon(name)}${label}</span>`;
-  }
-
-  private chips(t: Tournament) {
-    return html`<div class="chips">
-      ${this.chip("trophy", g("prize_pool_chip", { amount: t.prizePool }), "gold")}
-      ${this.chip("users", g("teams_count", { count: t.teamCount }))}
-      ${this.chip("duo", g(`mode_${t.mode}`))}
-      ${this.chip("globe", g("regions_count", { count: t.regions.length }))}
-      ${
-        t.status === "live"
-          ? this.chip("calendar", g("week", { week: tournamentWeek(t) }))
-          : nothing
-      }
-    </div>`;
-  }
-
-  private matchDays(t: Tournament) {
-    const today = t.status === "live" ? matchDayToday() : null;
-    return html`<div class="days">
-      ${t.regions.map(
-        (r) =>
-          html`<span class="day ${r.id} ${r.matchDay === today ? "now" : ""}">
-            <span class="swatch"></span>
-            <b>${translateText(r.nameKey)}</b>
-            <span>${g(`day_${r.matchDay}`)}</span>
-            ${
-              r.matchDay === today
-                ? html`<span class="today">${g("today")}</span>`
-                : nothing
-            }
-          </span>`,
-      )}
-    </div>`;
-  }
-
-  /** The next stages still to play, grouped by their shared dates. */
-  private nextStages(t: Tournament): TournamentStage[] {
-    const next = t.stages.find((s) => !stageFinished(s) && !stageToday(s));
-    if (!next) return [];
-    return t.stages.filter((s) => s.from === next.from && s.to === next.to);
-  }
-
-  private stageRegion(t: Tournament, s: TournamentStage) {
-    return s.region === "ir" || s.region === "all"
-      ? this.k(t, `region_${s.region}`)
-      : g(`region_${s.region}`);
-  }
-
-  /** "Next up · 4–6 Dec · Contender Final · Regional Finals · …" */
-  private nextUp(t: Tournament) {
-    const next = this.nextStages(t);
-    if (next.length === 0) return nothing;
-    return html`<div class="next-up">
-      <span class="next-label">${icon("bolt")}${g("next_up")}</span>
-      <span class="next-date">${this.shortRange(...stageDates(next[0]))}</span>
-      <span class="next-stages">
-        ${next.map(
-          (s) =>
-            html`<span class="next-stage ${s.region}"
-              ><span class="swatch"></span>${this.k(t, s.key)}</span
-            >`,
-        )}
-      </span>
-    </div>`;
-  }
-
-  private section(title: Cell, content: Cell | Cell[], cls = "") {
-    return html`<section class="card ${cls}">
-      <div class="card-title">${title}</div>
-      ${content}
-    </section>`;
-  }
-
-  /** A section title with a leading icon. */
-  private head(name: IconName, title: string) {
-    return html`<span class="head-ic">${icon(name)}</span>${title}`;
-  }
-
-  private callout(title: string, text: Cell, kind = "", name?: IconName) {
-    return html`<div class="callout ${kind}">
-      ${name ? html`<span class="callout-ic">${icon(name)}</span>` : nothing}
-      <div>
-        <div class="callout-title">${title}</div>
-        <p>${text}</p>
-      </div>
-    </div>`;
-  }
-
-  private q(id: string, region: RegionId | "ir", tag?: string) {
-    return html`<span class="q ${region}"
-      >${id}${tag ? html`<small>${tag}</small>` : nothing}</span
-    >`;
-  }
-
-  private discordButton(t: Tournament) {
-    return t.links.discord
-      ? html`<a
-          class="primary discord"
-          href=${t.links.discord}
-          target="_blank"
-          rel="noopener noreferrer"
-          >${icon("chat")}${g("discord_join")}</a
-        >`
-      : html`<button class="primary discord" disabled aria-disabled="true">
-          ${icon("chat")}${g("discord_soon")}
-        </button>`;
-  }
-
-  // --- List ------------------------------------------------------------------
-
-  private renderList() {
-    const groups = groupTournaments();
-    const empty = (["upcoming", "finished"] as const).filter(
-      (s) => groups[s].length === 0,
-    );
-    return html`<div class="pane list">
-      <div class="list-hero">
-        <span class="kicker">${g("list_kicker")}</span>
-        <h1 class="list-title">${g("title")}</h1>
-        <p class="pane-intro">${g("intro")}</p>
-      </div>
-      <section class="group">
-        <div class="group-title">
-          <span class="dot"></span>${g("group_live")}
-          <span class="count">${groups.live.length}</span>
-        </div>
-        ${
-          groups.live.length === 0
-            ? html`<div class="empty">${g("empty_live")}</div>`
-            : groups.live.map((t) => this.renderFeature(t))
-        }
-      </section>
-      ${(["upcoming", "finished"] as const)
-        .filter((s) => groups[s].length > 0)
-        .map(
-          (s) =>
-            html`<section class="group">
-              <div class="group-title">
-                ${g(`group_${s}`)}
-                <span class="count">${groups[s].length}</span>
-              </div>
-              ${groups[s].map((t) => this.renderFeature(t))}
-            </section>`,
-        )}
-      ${
-        empty.length
-          ? html`<div class="empty-row">
-              ${empty.map(
-                (s) =>
-                  html`<span class="empty-pill"
-                    ><b>${g(`group_${s}`)}</b
-                    ><span class="count">0</span>${g(`empty_${s}`)}</span
-                  >`,
-              )}
-            </div>`
-          : nothing
-      }
-    </div>`;
-  }
-
-  /** The tournament card: a glowing, framed centrepiece. */
-  private renderFeature(t: Tournament) {
-    return html`<button
-      class="t-card glow-frame ${t.status}"
-      @click=${() => this.open(t)}
-    >
-      <span class="frame-spin" aria-hidden="true"></span>
-      <span class="t-inner">
-        <span class="shine" aria-hidden="true"></span>
-        <span class="t-top">
-          ${this.statusBadge(t.status)}
-          <span class="org">${g("hosted_by", { organiser: t.organiser })}</span>
-        </span>
-        <span class="t-brand">
-          ${this.crest("lg")}
-          <span class="t-titles">
-            <span class="kicker"
-              >${g("presents", { organiser: t.organiser })}</span
-            >
-            <span class="t-name">${this.k(t, "name")}</span>
-            <span class="t-sub">${this.k(t, "subtitle")}</span>
-          </span>
-        </span>
-        ${this.chips(t)} ${t.status === "live" ? this.nextUp(t) : nothing}
-        <span class="mini-title">${g("match_days")}</span>
-        ${this.matchDays(t)}
-        <span class="t-foot">
-          <span class="muted small"
-            >${g("started_on", {
-              date: this.formatDate(tournamentStartDate(t)),
-            })}</span
-          >
-          <span class="cta"
-            >${g("view_tournament")}
-            <span class="arw">${icon("arrow")}</span></span
-          >
-        </span>
-      </span>
-    </button>`;
-  }
-
-  // --- Bracket ---------------------------------------------------------------
-
-  /** Compact date or date range, e.g. "20 Nov" or "4–6 Dec". */
+  /** Compact date or date range, e.g. "Nov 20" or "Dec 4 – 6". */
   private shortRange(from: Date, to: Date): string {
-    // Non-breaking spaces keep "4 – 6 Dec" on one line.
+    // Non-breaking spaces keep "Dec 4 – 6" on one line.
     return this.rawRange(from, to)
-      .replace(/\s/g, "\u00a0")
-      .replace(/[–-]/g, "\u2060$&\u2060");
+      .replace(/\s/g, " ")
+      .replace(/[–-]/g, "⁠$&⁠");
   }
 
   private rawRange(from: Date, to: Date): string {
@@ -597,12 +331,100 @@ export class TournamentsPage extends LitElement {
     return t.stages.find((x) => x.key === key)?.from ?? "";
   }
 
-  /** Done, up next (the earliest matches still to play) or awaiting. */
+  /** The next stages still to play (or playing today), sharing their dates. */
+  private nextStages(t: Tournament): TournamentStage[] {
+    const next = t.stages.find((s) => !stageFinished(s));
+    if (!next) return [];
+    return t.stages.filter((s) => s.from === next.from && s.to === next.to);
+  }
+
+  /**
+   * Stage key of the next date to show. With a bracket it follows the
+   * bracket's `done` flags, the same source as the next-match lines, so the
+   * date and the matches listed under it always agree.
+   */
+  private nextKey(t: Tournament): string | undefined {
+    const b = t.bracket;
+    if (!b) return this.nextStages(t)[0]?.key;
+    const ids = this.nextMatches(t, b);
+    if (ids.length) return b.matches[ids[0]].stage;
+    return b.champion ? undefined : b.grandFinalStage;
+  }
+
+  private laneName(t: Tournament, r: Lane) {
+    return r === "ir" ? this.k(t, "region_ir") : g(`region_${r}`);
+  }
+
+  /**
+   * A region's weekly start time in the viewer's own time zone, e.g.
+   * "Friday 19:00 CET". Uses the next match weekend so the zone is right.
+   */
+  private localTime(t: Tournament, r: TournamentRegion): string {
+    const base = this.nextStages(t)[0] ?? t.stages[t.stages.length - 1] ?? null;
+    if (!base) return r.matchTime;
+    const [y, m, d] = base.from.split("-").map(Number);
+    const [hh, mm] = r.matchTime.split(":").map(Number);
+    const at = new Date(
+      Date.UTC(
+        y,
+        m - 1,
+        d + MATCH_DAY_OFFSET[r.matchDay],
+        hh - t.matchTimeUtcOffset,
+        mm,
+      ),
+    );
+    try {
+      return new Intl.DateTimeFormat(getCurrentLanguage(), {
+        weekday: "long",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZoneName: "short",
+      }).format(at);
+    } catch {
+      return at.toString();
+    }
+  }
+
+  private statusBadge(status: TournamentStatus) {
+    return html`<span class="status ${status}">
+      ${status === "live" ? html`<span class="dot"></span>` : nothing}
+      ${g(`status_${status}`)}
+    </span>`;
+  }
+
+  /** Original crest: a shield with a crown and crossed swords. */
+  private crest(size = "") {
+    return html`<svg
+      class="crest ${size}"
+      viewBox="0 0 64 72"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M32 3 58 12v22c0 17-11 29.5-26 35.5C17 63.5 6 51 6 34V12z"
+        fill="#0f2442"
+        stroke="#7dd3fc"
+        stroke-width="2.6"
+      />
+      <path
+        d="M21.5 22.5 26.5 27 32 19l5.5 8 5-4.5-2.2 11H23.7z"
+        fill="#facc15"
+      />
+      <path
+        d="M21 56 42.5 37M43 56 21.5 37"
+        stroke="#e0f2fe"
+        stroke-width="3"
+        stroke-linecap="round"
+      />
+    </svg>`;
+  }
+
+  /** Done, next (the earliest matches still to play) or later. */
   private matchState(
     t: Tournament,
     b: Bracket,
     id: BracketMatchId | "grand_final",
-  ): "done" | "next" | "awaiting" {
+  ): MatchState {
     if (id === "grand_final" ? b.champion : b.matches[id].done) return "done";
     const pending = Object.values(b.matches)
       .filter((m) => !m.done)
@@ -613,197 +435,368 @@ export class TournamentsPage extends LitElement {
         ? this.stageFrom(t, b.grandFinalStage)
         : this.stageFrom(t, b.matches[id].stage);
     const first = pending[0] ?? this.stageFrom(t, b.grandFinalStage);
-    return from === first ? "next" : "awaiting";
+    return from === first ? "next" : "later";
   }
 
-  private stateChip(state: "done" | "next" | "awaiting", t: Tournament) {
-    const label = this.k(t, `br_${state}`);
-    return html`<span class="st ${state}"
-      >${state === "done" ? "✓ " : nothing}${label}</span
+  private matchIds(b: Bracket): BracketMatchId[] {
+    return Object.keys(b.matches) as BracketMatchId[];
+  }
+
+  /** The matches played next, in region order. */
+  private nextMatches(t: Tournament, b: Bracket): BracketMatchId[] {
+    return this.matchIds(b).filter(
+      (id) => !b.matches[id].done && this.matchState(t, b, id) === "next",
+    );
+  }
+
+  /** Regions with nothing left to play before the Grand Final. */
+  private doneRegions(b: Bracket): RegionId[] {
+    return REGIONS.filter((r) =>
+      this.matchIds(b)
+        .filter((id) => b.matches[id].region === r)
+        .every((id) => b.matches[id].done),
+    );
+  }
+
+  /** Plain name of a match, e.g. "EMEA final". */
+  private plain(t: Tournament, id: BracketMatchId) {
+    return this.k(t, `plain_${id}`);
+  }
+
+  /** Plain name of a place, e.g. "EMEA 2nd". */
+  private slotName(t: Tournament, id: SlotId) {
+    return this.k(t, `slot_${id}`);
+  }
+
+  private teamName(t: Tournament, tag: string): string | undefined {
+    return t.teams?.find((x) => x.tag === tag)?.name;
+  }
+
+  /** A team chip: just the tag (the full name is a tooltip). */
+  private teamChip(t: Tournament, tag: string, cls = "", extra?: unknown) {
+    const name = this.teamName(t, tag);
+    return html`<span class="tag ${cls}" title=${name ?? nothing}
+      ><b>${tag}</b>${extra ?? nothing}</span
     >`;
   }
 
-  private slotLabel(t: Tournament, id: SlotId): string {
-    return id === "IR" ? this.k(t, "br_ir_short") : id;
+  /** Places with a team first, open "?" places last. */
+  private decidedFirst(b: Bracket, ids: readonly SlotId[]): SlotId[] {
+    return [
+      ...ids.filter((id) => b.slots[id].team),
+      ...ids.filter((id) => !b.slots[id].team),
+    ];
   }
 
-  /** Inline place pill on a match card: "NA2 ZIL ✓", "NA1 TBC". */
+  /** A place's team, or a plain "?" chip while it is still open. */
+  private slotChip(t: Tournament, b: Bracket, id: SlotId) {
+    const s = b.slots[id];
+    if (s.team) return this.teamChip(t, s.team);
+    return html`<span class="tag open" title=${this.slotName(t, id)}
+      ><b>${s.tbc ? this.k(t, "tbc") : "?"}</b></span
+    >`;
+  }
+
+  private discordButton(t: Tournament) {
+    return t.links.discord
+      ? html`<a
+          class="btn small"
+          href=${t.links.discord}
+          target="_blank"
+          rel="noopener noreferrer"
+          >${icon("chat")}${g("discord_join")}</a
+        >`
+      : nothing;
+  }
+
+  private organiserLink(t: Tournament) {
+    return t.resultsUrl
+      ? html`<a
+          class="ext"
+          href=${t.resultsUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          >${g("organiser_site")} ${icon("external")}</a
+        >`
+      : nothing;
+  }
+
+  /** One row of region chips (scrolls sideways if it ever gets too long). */
+  private regionChips<T extends string>(
+    options: readonly T[],
+    current: T,
+    label: (o: T) => string,
+    pick: (o: T) => void,
+  ) {
+    return html`<div
+      class="filters scroll-x"
+      role="group"
+      aria-label=${g("filter_label")}
+    >
+      ${options.map(
+        (o) =>
+          html`<button
+            class="filter ${o}"
+            aria-pressed=${current === o}
+            @click=${() => pick(o)}
+          >
+            ${label(o)}
+          </button>`,
+      )}
+    </div>`;
+  }
+
+  // --- List ------------------------------------------------------------------
+
+  private renderList() {
+    const groups = groupTournaments();
+    const all = [...groups.live, ...groups.upcoming, ...groups.finished];
+    if (all.length === 0) {
+      return html`<div class="pane list">
+        <p class="empty">${g("empty")}</p>
+      </div>`;
+    }
+    return html`<div class="pane list">
+      ${groups.live.map((t) => this.renderCard(t))}
+      ${(["upcoming", "finished"] as const)
+        .filter((s) => groups[s].length > 0)
+        .map(
+          (s) =>
+            html`<h2 class="group-title">${g(`group_${s}`)}</h2>
+              ${groups[s].map((t) => this.renderCard(t))}`,
+        )}
+    </div>`;
+  }
+
+  /** The tournament card: a calm, glowing centrepiece with three facts. */
+  private renderCard(t: Tournament) {
+    const next = this.nextKey(t);
+    const champion = t.bracket?.champion;
+    const facts: [string | TemplateResult, string][] = [
+      [g("fact_prize"), t.prizePool],
+      next
+        ? [
+            html`<span class="lbl-long">${g("fact_next")}</span
+              ><span class="lbl-short">${g("fact_next_short")}</span>`,
+            this.stageRange(t, next),
+          ]
+        : [g("fact_champion"), champion ?? g("tbd")],
+      [g("fact_teams"), String(t.teamCount)],
+    ];
+    return html`<button
+      class="t-card glow-frame ${t.status}"
+      @click=${() => this.open(t)}
+    >
+      <span class="frame-spin" aria-hidden="true"></span>
+      <span class="t-inner">
+        ${this.statusBadge(t.status)} ${this.crest("lg")}
+        <span class="t-name">${this.k(t, "name")}</span>
+        <span class="facts">
+          ${facts.map(
+            ([label, value]) =>
+              html`<span class="fact">
+                <span class="fact-label">${label}</span>
+                <span class="fact-value">${value}</span>
+              </span>`,
+          )}
+        </span>
+        <span class="btn">
+          ${g("view")} <span class="arw">${icon("arrow")}</span>
+        </span>
+      </span>
+    </button>`;
+  }
+
+  // --- Info page -------------------------------------------------------------
+
+  private renderInfo(t: Tournament) {
+    const pane =
+      this.tab === "overview"
+        ? this.renderOverview(t)
+        : this.tab === "bracket"
+          ? this.renderBracket(t)
+          : this.tab === "results"
+            ? this.renderResults(t)
+            : this.tab === "teams"
+              ? this.renderTeams(t)
+              : this.renderInfoTab(t);
+    return html`<div class="tabs-bar">
+        <nav class="tabs" role="tablist" @keydown=${this.onTabKey}>
+          ${TABS.map(
+            (tab) =>
+              html`<button
+                role="tab"
+                id="tab-${tab}"
+                aria-controls="tabpanel"
+                aria-selected=${this.tab === tab}
+                tabindex=${this.tab === tab ? 0 : -1}
+                class=${this.tab === tab ? "active" : ""}
+                @click=${() => this.goTab(tab)}
+              >
+                ${g(`tab_${tab}`)}
+              </button>`,
+          )}
+        </nav>
+      </div>
+      ${keyed(
+        this.tab,
+        html`<div
+          class="pane ${this.tab === "bracket" ? "tree-pane" : ""}"
+          id="tabpanel"
+          role="tabpanel"
+          aria-labelledby="tab-${this.tab}"
+        >
+          ${pane}
+        </div>`,
+      )}`;
+  }
+
+  // --- Overview --------------------------------------------------------------
+
+  /** What's next: one line per match, with what it decides. */
+  private nextLines(t: Tournament, b: Bracket) {
+    const ids = this.nextMatches(t, b);
+    const done = this.doneRegions(b);
+    return html`<ul class="next-list">
+      ${ids.map(
+        (id) =>
+          html`<li class=${b.matches[id].region}>
+            <span class="swatch"></span>
+            <span class="next-text">
+              <b>${this.plain(t, id)}</b>
+              <span class="muted">${this.k(t, `stake_${id}`)}</span>
+            </span>
+          </li>`,
+      )}
+      ${done.map(
+        (r) => html`<li class="done-note">${this.k(t, `done_${r}`)}</li>`,
+      )}
+    </ul>`;
+  }
+
+  private renderOverview(t: Tournament) {
+    const b = t.bracket;
+    const nextKey = this.nextKey(t);
+    const next = b ? [] : this.nextStages(t);
+    return html`
+      <p class="lead">${this.k(t, "about")}</p>
+      <section class="next-card">
+        ${
+          nextKey
+            ? html`<span class="label">${g("next_title")}</span>
+                <span class="big-date">${this.stageRange(t, nextKey)}</span>
+                ${
+                  b
+                    ? this.nextLines(t, b)
+                    : html`<ul class="next-list">
+                        ${next.map(
+                          (s) =>
+                            html`<li class=${s.region}>
+                              <span class="swatch"></span
+                              ><b>${this.k(t, s.key)}</b>
+                            </li>`,
+                        )}
+                      </ul>`
+                }`
+            : html`<span class="label">${g("fact_champion")}</span>
+                <span class="big-date">${b?.champion ?? g("tbd")}</span>`
+        }
+        ${
+          b && nextKey && nextKey !== b.grandFinalStage
+            ? html`<p class="then">
+                ${icon("crown")}
+                ${g("then_final", {
+                  date: this.stageRange(t, b.grandFinalStage),
+                })}
+              </p>`
+            : nothing
+        }
+        ${
+          b
+            ? html`<button class="btn" @click=${() => this.goTab("bracket")}>
+                ${g("see_bracket")} <span class="arw">${icon("arrow")}</span>
+              </button>`
+            : nothing
+        }
+      </section>
+      ${b ? this.grandFinalBox(t, b) : nothing}
+      <section class="prize-row">
+        <span class="prize-ic">${icon("trophy")}</span>
+        <span>
+          <span class="label">${g("prize_title")}</span>
+          <span class="prize-amount">${t.prizePool}</span>
+          <span class="muted"
+            >${this.k(t, "prize_short", { share: t.prizeShare })}</span
+          >
+        </span>
+      </section>
+    `;
+  }
+
+  // --- Bracket ---------------------------------------------------------------
+
+  /** A place on a match card: "NA 2nd · ZIL", "EMEA 3rd · ?". */
   private slotPill(t: Tournament, b: Bracket, id: SlotId) {
     const s = b.slots[id];
     const state = s.team ? "won" : s.tbc ? "tbc" : "open";
     return html`<span class="sp ${s.region} ${state}">
-      <span class="sp-id">${this.slotLabel(t, id)}</span>
+      <span class="sp-id">${this.slotName(t, id)}</span>
       <span class="sp-team"
-        >${
-          s.team
-            ? html`${s.team} <span class="tick" aria-hidden="true">✓</span>`
-            : s.tbc
-              ? this.k(t, "br_tbc")
-              : this.k(t, "br_awaiting")
+        >${s.team ?? (s.tbc ? this.k(t, "tbc") : "?")}${
+          s.team ? html` ${icon("check", "tick")}` : nothing
         }</span
       >
     </span>`;
   }
 
-  /** A Grand Final place: qualified team, or what it is waiting on. */
-  private gfSlot(t: Tournament, b: Bracket, id: SlotId, style = "") {
-    const s = b.slots[id];
-    const from = b.matches[s.from];
-    const won = s.team !== null;
-    return html`<div
-      class="gfs ${s.region} ${won ? "won" : "open"}"
-      data-node=${id}
-      style=${style}
-    >
-      <span class="gfs-id"
-        ><span class="swatch"></span>${this.slotLabel(t, id)}</span
-      >
-      ${
-        won
-          ? html`<span class="gfs-team">${s.team}</span>
-              <span class="badge">✓ ${this.k(t, "br_qualified")}</span>`
-          : html`<span class="gfs-team muted-team"
-                >${s.tbc ? this.k(t, "br_tbc") : this.k(t, "br_awaiting")}</span
-              >
-              <span class="gfs-from"
-                >${this.k(t, "br_awaiting_from", {
-                  match: this.k(t, `br_m_${s.from}`),
-                  date: this.stageRange(t, from.stage),
-                })}</span
-              >`
-      }
-    </div>`;
+  private stateChip(state: MatchState) {
+    return html`<span class="bst ${state}"
+      >${state === "done" ? icon("check") : nothing}${g(`br_${state}`)}</span
+    >`;
   }
 
-  private crown() {
-    return html`<svg class="crown" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M2.5 18.5h19l1-11-6 4.5L12 4 7.5 12l-6-4.5z" />
-      <rect x="2.5" y="19.8" width="19" height="2.2" rx="1" />
-    </svg>`;
-  }
-
-  private champion(t: Tournament, b: Bracket, style = "") {
-    return html`<div
-      class="champ ${b.champion ? "won" : ""}"
-      data-node="champion"
-      style=${style}
-    >
-      ${this.crown()}
-      <span class="champ-label">${this.k(t, "br_col_champion")}</span>
-      <span class="champ-team"
-        >${b.champion ?? this.k(t, "br_champion_tbd")}</span
-      >
-      <span class="champ-date">${this.stageRange(t, b.grandFinalStage)}</span>
-    </div>`;
-  }
-
-  /** Overview preview: the Grand Final pyramid with the champion on top. */
-  private renderRace(t: Tournament, b: Bracket) {
-    const filled = b.grandFinal.filter((id) => b.slots[id].team).length;
-    return this.section(
-      html`${this.k(t, "br_race_title")}
-        <span class="title-date"
-          >${this.k(t, "stage_grand_final")} ·
-          ${this.stageRange(t, b.grandFinalStage)}</span
-        >`,
-      html`<p class="muted">${this.k(t, "br_race_text", { count: filled })}</p>
-        <div class="pyr">
-          ${this.champion(t, b)}
-          <svg
-            class="pyr-lines"
-            viewBox="0 0 400 40"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            ${b.grandFinal
-              .map((id, i) => ({
-                won: b.slots[id].team !== null,
-                x: 50 + i * 100,
-              }))
-              // Qualified (gold) lines last, so they draw over dashed ones.
-              .sort((p, q) => Number(p.won) - Number(q.won))
-              .map(
-                ({ won, x }) =>
-                  svg`<path class=${won ? "won" : ""} d="M200 0 V18 H${x} V40" />`,
-              )}
-          </svg>
-          <div class="pyr-base">
-            ${b.grandFinal.map((id) => this.gfSlot(t, b, id))}
-          </div>
-        </div>
-        <button
-          class="ghost view-bracket"
-          @click=${() => this.goTab("bracket")}
-        >
-          ${this.k(t, "br_view")} <span class="arw">→</span>
-        </button>`,
-      "race",
-    );
-  }
-
-  /** Arrow keys, Home and End move between tabs (roving tabindex). */
-  private onTabKey = (e: KeyboardEvent) => {
-    const at = TABS.indexOf(this.tab);
-    const rtl =
-      getComputedStyle(e.currentTarget as HTMLElement).direction === "rtl";
-    const step = rtl ? -1 : 1;
-    const next =
-      e.key === "ArrowRight"
-        ? at + step
-        : e.key === "ArrowLeft"
-          ? at - step
-          : e.key === "Home"
-            ? 0
-            : e.key === "End"
-              ? TABS.length - 1
-              : null;
-    if (next === null) return;
-    e.preventDefault();
-    this.goTab(TABS[(next + TABS.length) % TABS.length], true);
-  };
-
-  private goTab(tab: Tab, focusTab = false) {
-    this.tab = tab;
-    this.resFocus = null;
-    this.body?.scrollTo({ top: 0, behavior: "smooth" });
-    void this.updateComplete.then(() => {
-      const active = this.renderRoot.querySelector<HTMLElement>(
-        ".tabs button.active",
-      );
-      active?.scrollIntoView({ block: "nearest", inline: "nearest" });
-      // Keep focus inside the dialog: the button that was used may be gone.
-      if (focusTab) active?.focus();
-      else this.panel?.focus({ preventScroll: true });
-    });
+  /** Where a tree card sits, as CSS variables for the wide and phone grids. */
+  private place(id: TreeNode) {
+    const [c, r, s] = TREE_WIDE[id];
+    const [pc, pr, ps] = TREE_PHONE[id];
+    return `--c:${c};--r:${r};--s:${s};--pc:${pc};--pr:${pr};--ps:${ps}`;
   }
 
   private matchCard(t: Tournament, b: Bracket, id: BracketMatchId) {
     const m = b.matches[id];
     const state = this.matchState(t, b, id);
-    const [col, row, span] = BRACKET_LAYOUT[id];
+    const region =
+      m.region === "ir" ? this.k(t, "region_ir") : g(`region_${m.region}`);
     return html`<div
       class="bm ${m.region} ${state}"
       data-node=${id}
-      style="grid-column:${col};grid-row:${row} / span ${span}"
+      style=${this.place(id)}
     >
       <div class="bm-top">
         <span class="bm-name">${this.k(t, `br_m_${id}`)}</span>
-        ${this.stateChip(state, t)}
+        ${this.stateChip(state)}
       </div>
       <div class="bm-date">
-        <span class="rtag ${m.region}"></span>${this.stageRange(t, m.stage)}
+        <span class="swatch"></span>${region} · ${this.stageRange(t, m.stage)}
       </div>
       ${
         m.inputs
           ? html`<div class="sps">
-              ${m.inputs.map((s) => this.slotPill(t, b, s))}
+              ${this.decidedFirst(b, m.inputs).map((s) => this.slotPill(t, b, s))}
             </div>`
           : nothing
       }
       ${
-        m.entrants
+        m.entrants && !m.done
           ? html`<div class="teams">
-              ${m.entrants.map((team) => html`<span class="team">${team}</span>`)}
+              ${m.entrants.map(
+                (tag) =>
+                  html`<span
+                    class="team"
+                    title=${this.teamName(t, tag) ?? nothing}
+                    >${tag}</span
+                  >`,
+              )}
             </div>`
           : nothing
       }
@@ -814,78 +807,78 @@ export class TournamentsPage extends LitElement {
             </div>`
           : nothing
       }
+    </div>`;
+  }
+
+  /** A Grand Final place: the qualified team, or where it is decided. */
+  private gfSlot(t: Tournament, b: Bracket, id: SlotId) {
+    const s = b.slots[id];
+    const won = s.team !== null;
+    return html`<div
+      class="gfs ${s.region} ${won ? "won" : "open"}"
+      data-node=${id}
+      style=${this.place(id)}
+    >
+      <span class="gfs-id"
+        ><span class="swatch"></span>${this.slotName(t, id)}</span
+      >
+      <span class="gfs-team"
+        >${s.team ?? (s.tbc ? this.k(t, "tbc") : "?")}</span
+      >
       ${
-        m.entrantsSource
-          ? html`<span class="bm-src">${this.k(t, m.entrantsSource)}</span>`
-          : nothing
-      }
-      <p class="bm-note">${this.k(t, `br_n_${id}`)}</p>
-      ${
-        t.results?.some((r) => r.bracket === id)
-          ? html`<button
-              class="bm-link"
-              @click=${() => this.showResults(m.region, id)}
-            >
-              ${icon("swords")}${this.k(t, "res_view")}
-              <span class="arw">${icon("arrow")}</span>
-            </button>`
-          : nothing
+        won
+          ? html`<span class="badge"
+              >${icon("check")}${g("br_qualified")}</span
+            >`
+          : html`<span class="gfs-from"
+              >${g("br_from", { match: this.k(t, `br_m_${s.from}`) })}</span
+            >`
       }
     </div>`;
   }
 
-  /** Opens the Results tab at the matches of one bracket stage. */
-  private showResults(region: RegionId | "ir", id: BracketMatchId) {
-    this.tab = "results";
-    this.resRegion = region;
-    this.resFocus = id;
-    void this.updateComplete.then(() => {
-      this.renderRoot
-        .querySelector<HTMLElement>(".res.hl")
-        ?.scrollIntoView({ block: "start", behavior: "smooth" });
-      this.renderRoot
-        .querySelector<HTMLElement>(".tabs button.active")
-        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-      this.panel?.focus({ preventScroll: true });
-    });
+  private championCard(t: Tournament, b: Bracket) {
+    return html`<div
+      class="chp ${b.champion ? "won" : ""}"
+      data-node="champion"
+      style=${this.place("champion")}
+    >
+      <span class="chp-crown">${icon("crown")}</span>
+      <span class="chp-label">${g("fact_champion")}</span>
+      <span class="chp-team">${b.champion ?? g("tbd")}</span>
+      <span class="chp-date">${this.stageRange(t, b.grandFinalStage)}</span>
+    </div>`;
   }
 
   private renderBracket(t: Tournament) {
     const b = t.bracket;
     if (!b) return nothing;
-    const k = (key: string) => this.k(t, key);
+    const next = this.nextMatches(t, b);
     const heads: [string, string][] = [
-      [k("br_col_opening"), this.stageRange(t, "stage_emea_opening")],
-      [
-        k("br_col_qualifying"),
-        `${this.stageRange(t, "stage_na_regional")} · ${this.stageRange(
-          t,
-          "stage_emea_contender_q",
-        )}`,
-      ],
-      [k("br_col_finals"), this.stageRange(t, "stage_playoff")],
-      [k("br_col_gf"), this.stageRange(t, b.grandFinalStage)],
-      [k("br_col_champion"), ""],
+      [g("br_col_opening"), this.stageRange(t, "stage_emea_opening")],
+      [g("br_col_qualifying"), ""],
+      [g("br_col_finals"), ""],
+      [this.k(t, "stage_grand_final"), this.stageRange(t, b.grandFinalStage)],
+      [g("fact_champion"), ""],
     ];
-    const gfState = this.matchState(t, b, "grand_final");
-    return html`<section class="card bracket-card">
-      <div class="card-title">${k("br_title")}</div>
-      <p class="muted">${k("br_intro")}</p>
-      <div class="legend">
-        <span><i class="lg done"></i>${k("br_legend_done")}</span>
-        <span><i class="lg pending"></i>${k("br_legend_pending")}</span>
-        <span><i class="lg gold"></i>${k("br_legend_qualified")}</span>
+    return html`
+      <div class="tree-top">
+        ${
+          next.length
+            ? html`<span class="next-chip"
+                >${g("next_on", {
+                  date: this.stageRange(t, b.matches[next[0]].stage),
+                })}</span
+              >`
+            : nothing
+        }
+        <div class="legend">
+          <span><i class="lg done"></i>${g("br_legend_done")}</span>
+          <span><i class="lg pending"></i>${g("br_legend_pending")}</span>
+          <span><i class="lg gold"></i>${g("br_legend_qualified")}</span>
+        </div>
       </div>
-      <p class="scroll-hint">
-        ${k("br_scroll_hint")} <span class="arw">→</span>
-      </p>
-      <div
-        class="bk-scroll"
-        tabindex="0"
-        role="region"
-        aria-label=${k("br_title")}
-        @scroll=${(e: Event) => this.updateFade(e.currentTarget as HTMLElement)}
-      >
+      <div class="tree" role="region" aria-label=${g("tab_bracket")}>
         <div
           class="bk-grid"
           @mouseover=${this.onWireHover}
@@ -896,47 +889,35 @@ export class TournamentsPage extends LitElement {
           <svg class="wires" aria-hidden="true"></svg>
           ${heads.map(
             ([title, date], i) =>
-              html`<div class="bk-head" style="grid-column:${i + 1};grid-row:1">
-                <span>${title}</span>${
-                  i === 3
-                    ? html`<small class="head-row"
-                        >${date} ${this.stateChip(gfState, t)}</small
-                      >`
-                    : date
-                      ? html`<small>${date}</small>`
-                      : nothing
-                }
+              html`<div class="bk-head" style="--c:${i + 1}">
+                <span>${title}</span
+                >${date ? html`<small>${date}</small>` : nothing}
               </div>`,
           )}
-          <div class="gf-bg" style="grid-column:4;grid-row:2 / span 5"></div>
-          <div class="lane na" style="grid-column:1;grid-row:5">
-            <b><span class="swatch"></span>${g("region_na")}</b>
-            <span>${k("br_lane_na")}</span>
+          <div class="gf-bg"></div>
+          <div class="gf-ph">
+            ${icon("crown")}${this.k(t, "stage_grand_final")}
+            <small>${this.stageRange(t, b.grandFinalStage)}</small>
           </div>
-          <div class="lane apac" style="grid-column:1;grid-row:6">
-            <b><span class="swatch"></span>${g("region_apac")}</b>
-            <span>${k("br_lane_apac")}</span>
-          </div>
-          ${(Object.keys(b.matches) as BracketMatchId[]).map((id) =>
-            this.matchCard(t, b, id),
+          ${(["na", "apac"] as const).map(
+            (r, i) =>
+              html`<div class="lane ${r}" style="--r:${5 + i}">
+                <span class="swatch"></span>${g(`region_${r}`)}
+              </div>`,
           )}
-          ${b.grandFinal.map((id) => {
-            const [col, row, span] = BRACKET_LAYOUT[id];
-            return this.gfSlot(
-              t,
-              b,
-              id,
-              `grid-column:${col};grid-row:${row} / span ${span}`,
-            );
-          })}
-          ${this.champion(t, b, "grid-column:5;grid-row:2 / span 5")}
+          ${this.matchIds(b).map((id) => this.matchCard(t, b, id))}
+          ${b.grandFinal.map((id) => this.gfSlot(t, b, id))}
+          ${this.championCard(t, b)}
         </div>
       </div>
-    </section>`;
+      <button class="ghost tree-more" @click=${() => this.goTab("results")}>
+        ${g("see_results")} <span class="arw">${icon("arrow")}</span>
+      </button>
+    `;
   }
 
   // Connector lines are measured from the laid-out cards, so they follow any
-  // text length or language; a ResizeObserver redraws them on size changes.
+  // text length, language or screen width; a ResizeObserver redraws them.
   private wireObserver?: ResizeObserver;
   private wiredGrid: HTMLElement | null = null;
 
@@ -946,7 +927,7 @@ export class TournamentsPage extends LitElement {
       this.wireObserver?.disconnect();
       this.wireObserver = undefined;
       this.wiredGrid = grid;
-      if (grid) {
+      if (grid && typeof ResizeObserver !== "undefined") {
         this.wireObserver = new ResizeObserver(() => this.drawWires(grid));
         this.wireObserver.observe(grid);
       }
@@ -957,11 +938,12 @@ export class TournamentsPage extends LitElement {
   private drawWires(grid: HTMLElement) {
     const b = this.selected?.bracket;
     const wires = grid.querySelector("svg.wires");
-    if (!b || !wires) return;
-    this.updateFade(grid.parentElement);
-    // In right-to-left languages the columns run right to left: measure in a
-    // mirrored space so the lines are laid out as left to right, then flip
-    // the drawing back.
+    if (!b || !wires || grid.offsetWidth === 0) return;
+    // Phone: the tree is stacked and only neighbouring rows are joined; a
+    // Grand Final place further down names its match instead.
+    const phone =
+      getComputedStyle(grid).getPropertyValue("--phone").trim() === "1";
+    // Right-to-left: measure in a mirrored space, then flip the drawing back.
     const rtl = getComputedStyle(grid).direction === "rtl";
     const width = grid.scrollWidth;
     const height = grid.scrollHeight;
@@ -988,24 +970,27 @@ export class TournamentsPage extends LitElement {
       cls: string;
       a: Box;
       c: Box;
-      side: boolean; // true: right → left; false: bottom → top
+      side: boolean; // true: side to side; false: bottom to top
     }
     const list: Wire[] = [];
-    const add = (from: string, to: string, cls: string) => {
+    const add = (from: TreeNode, to: TreeNode, cls: string) => {
+      if (phone && TREE_PHONE[to][1] - TREE_PHONE[from][1] > 1) return;
       const a = box(from);
       const c = box(to);
-      if (a && c)
-        list.push({ from, to, cls, a, c, side: c.x >= a.x + a.w - 1 });
+      if (!a || !c) return;
+      const side = phone ? Math.abs(a.y - c.y) < 4 : c.x >= a.x + a.w - 1;
+      list.push({ from, to, cls, a, c, side });
     };
-    for (const [id, m] of Object.entries(b.matches)) {
+    for (const [id, m] of Object.entries(b.matches) as [
+      BracketMatchId,
+      Bracket["matches"][BracketMatchId],
+    ][]) {
       for (const to of m.to) {
-        const slot = (b.slots as Record<string, { team: string | null }>)[to];
+        const slot = to in b.slots ? b.slots[to as SlotId] : undefined;
         add(id, to, !m.done ? "pending" : slot?.team ? "gold" : "done");
       }
     }
     for (const id of b.grandFinal) {
-      // Lines into the champion stay "still to play" until the final is won;
-      // then the winner's line turns gold.
       const won = b.champion !== null && b.slots[id].team === b.champion;
       add(id, "champion", won ? "gold" : b.champion ? "done" : "pending");
     }
@@ -1015,10 +1000,10 @@ export class TournamentsPage extends LitElement {
       w: Wire,
       along: (w: Wire) => number,
     ) => {
-      const group = list.filter((o) => o.side && key(o) === key(w));
+      const group = list.filter((o) => o.side === w.side && key(o) === key(w));
       group.sort((p, q) => along(p) - along(q));
       const i = group.indexOf(w);
-      return (i - (group.length - 1) / 2) * 12;
+      return (i - (group.length - 1) / 2) * (w.side ? 12 : 16);
     };
     const parts: string[] = [];
     for (const w of list) {
@@ -1045,14 +1030,28 @@ export class TournamentsPage extends LitElement {
             w,
             (o) => o.a.y + o.a.h / 2,
           );
-        const dx = Math.max(16, (x2 - x1) / 2);
+        const dx = Math.max(12, (x2 - x1) / 2);
         d = `M${x1} ${y1} C${x1 + dx} ${y1} ${x2 - dx} ${y2} ${x2} ${y2}`;
       } else {
-        const x1 = a.x + a.w / 2;
+        const x1 =
+          a.x +
+          a.w / 2 +
+          offset(
+            (o) => o.from,
+            w,
+            (o) => o.c.x + o.c.w / 2,
+          );
         const y1 = a.y + a.h;
-        x2 = c.x + c.w / 2;
+        x2 =
+          c.x +
+          c.w / 2 +
+          offset(
+            (o) => o.to,
+            w,
+            (o) => o.a.x + o.a.w / 2,
+          );
         y2 = c.y;
-        const dy = Math.max(8, (y2 - y1) / 2);
+        const dy = Math.max(6, (y2 - y1) / 2);
         d = `M${x1} ${y1} C${x1} ${y1 + dy} ${x2} ${y2 - dy} ${x2} ${y2}`;
       }
       parts.push(
@@ -1066,16 +1065,6 @@ export class TournamentsPage extends LitElement {
     wires.innerHTML = rtl
       ? `<g transform="matrix(-1 0 0 1 ${width} 0)">${parts.join("")}</g>`
       : parts.join("");
-  }
-
-  /** Drops the phone fade once the bracket is scrolled to its far end. */
-  private updateFade(scroller: HTMLElement | null) {
-    if (!scroller) return;
-    // scrollLeft runs negative in right-to-left layouts.
-    const end =
-      Math.abs(scroller.scrollLeft) + scroller.clientWidth >=
-      scroller.scrollWidth - 1;
-    scroller.classList.toggle("at-end", end);
   }
 
   /** Highlights the lines into and out of the hovered card. */
@@ -1099,1134 +1088,536 @@ export class TournamentsPage extends LitElement {
     wires?.classList.remove("focus");
   };
 
-  // --- Results ---------------------------------------------------------------
-
-  private regionName(t: Tournament, r: RegionId | "ir") {
-    return r === "ir" ? this.k(t, "region_ir") : g(`region_${r}`);
-  }
-
-  private resultCard(t: Tournament, r: MatchResult) {
-    const k = (key: string, p?: Record<string, string | number>) =>
-      this.k(t, key, p);
-    const q = new Set(r.qualified ?? []);
-    // An opening match only seeds the field: its teams have no wins to show.
-    const wins = r.done && r.format !== "opening";
-    const fmt = r.format === "opening" ? "match" : r.format;
-    return html`<article
-      class="res ${r.region} ${r.done ? "done" : "upcoming"} ${
-        this.resFocus === r.bracket ? "hl" : ""
-      }"
-    >
-      <div class="res-top">
-        <div class="res-titles">
-          <span class="res-name">${k(`res_${r.name}`)}</span>
-          ${r.round ? html`<span class="res-round">${k(r.round)}</span>` : nothing}
-        </div>
-        <span class="res-badges">
-          <span class="fmt ${fmt}"
-            >${r.format === "opening" ? k("res_fmt_opening") : k(`fmt_badge_${r.format}`)}</span
-          >
-          <span class="st ${r.done ? "done" : "next"}"
-            >${r.done ? "✓ " : nothing}${k(r.done ? "res_complete" : "res_upcoming")}</span
-          >
-        </span>
+  private grandFinalBox(t: Tournament, b: Bracket) {
+    const filled = b.grandFinal.filter((id) => b.slots[id].team).length;
+    return html`<section class="gf">
+      <div class="gf-head">
+        <span class="gf-title"
+          >${icon("crown")}${this.k(t, "stage_grand_final")}</span
+        >
+        <span class="muted"
+          >${this.stageRange(t, b.grandFinalStage)} ·
+          ${g("places_filled", { n: filled, total: b.grandFinal.length })}</span
+        >
       </div>
-      <ul class="res-teams ${wins ? "" : "plain"}">
-        ${r.teams.map(
-          ([tag, n]) =>
-            html`<li class=${q.has(tag) ? "q-won" : ""}>
-              <span class="res-tag">${tag}</span>
-              ${
-                wins
-                  ? html`<span
-                      class="res-wins ${n > 0 ? "has" : ""}"
-                      aria-label=${k("res_wins", { count: n })}
-                      >${n}</span
+      <div class="gf-slots">
+        ${b.grandFinal.map((id) => {
+          const s = b.slots[id];
+          const name = s.team ? this.teamName(t, s.team) : undefined;
+          return html`<div class="gf-slot ${s.region} ${s.team ? "won" : ""}">
+            <span class="gf-id">${this.slotName(t, id)}</span>
+            <span class="gf-team"
+              >${s.team ?? (s.tbc ? this.k(t, "tbc") : "?")}</span
+            >
+            ${
+              name
+                ? html`<span class="gf-from">${name}</span>`
+                : s.team
+                  ? nothing
+                  : html`<span class="gf-from"
+                      >${g("gf_from", { match: this.plain(t, s.from) })}</span
                     >`
-                  : nothing
-              }
-            </li>`,
-        )}
-        ${(r.awaiting ?? []).map(
-          (slot) =>
-            html`<li class="res-slot">
-              <span class="res-tag">${slot}</span>
-              <span class="res-await">${k("br_awaiting")}</span>
-            </li>`,
-        )}
-      </ul>
+            }
+          </div>`;
+        })}
+      </div>
       ${
-        r.qualified?.length
-          ? html`<div class="res-out">
-              ${icon("check")}${k("res_qualified", {
-                teams: r.qualified.join(" · "),
-              })}
+        b.champion
+          ? html`<div class="champ">
+              ${icon("crown")}${g("fact_champion")}: <b>${b.champion}</b>
             </div>`
           : nothing
       }
-      ${r.note ? html`<p class="res-note">${icon("info")}${k(r.note)}</p>` : nothing}
-    </article>`;
+    </section>`;
   }
 
+  // --- Results ---------------------------------------------------------------
+
   private renderResults(t: Tournament) {
-    const k = (key: string, p?: Record<string, string | number>) =>
-      this.k(t, key, p);
     const list = t.results ?? [];
-    const regions: (RegionId | "ir")[] = ["emea", "na", "apac", "ir"];
-    const filters: (RegionId | "ir" | "all")[] = ["all", ...regions];
-    const shown = regions.filter(
+    const b = t.bracket;
+    const shown = LANES.filter(
       (r) => this.resRegion === "all" || this.resRegion === r,
     );
-    return html`<section class="card res-card">
-      <div class="res-head">
-        <div class="card-title">${this.head("swords", k("res_title"))}</div>
-        ${
-          t.resultsUrl
-            ? html`<a
-                class="res-live"
-                href=${t.resultsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                ><span class="dot" aria-hidden="true"></span>${k("res_live")}
-                <span class="arw">${icon("arrow")}</span></a
-              >`
-            : nothing
-        }
-      </div>
-      <div class="filters" role="group" aria-label=${k("res_filter_label")}>
-        ${filters.map(
-          (f) =>
-            html`<button
-              class="filter ${f}"
-              aria-pressed=${this.resRegion === f}
-              @click=${() => {
-                this.resRegion = f;
-                this.resFocus = null;
-              }}
-            >
-              ${f === "all" ? nothing : html`<span class="swatch"></span>`}
-              ${f === "all" ? k("res_filter_all") : this.regionName(t, f)}
-            </button>`,
-        )}
-      </div>
+    return html`
+      ${this.regionChips<Lane | "all">(
+        ["all", ...LANES],
+        this.resRegion,
+        (f) => g(`filter_${f}`),
+        (f) => (this.resRegion = f),
+      )}
       ${shown.map((r) => {
         const items = list.filter((x) => x.region === r);
         if (items.length === 0) return nothing;
-        const done = items.filter((x) => x.done).length;
-        return html`<div class="res-region ${r}">
-          <div class="res-rh">
-            <span class="swatch"></span><b>${this.regionName(t, r)}</b>
-            <span class="res-count"
-              >${k("res_count", { done, total: items.length })}</span
-            >
-          </div>
-          <div class="res-grid">${items.map((x) => this.resultCard(t, x))}</div>
-        </div>`;
+        // One row per bracket stage, newest first (RESULTS order).
+        const stages: BracketMatchId[] = [];
+        for (const x of items) {
+          if (!stages.includes(x.bracket)) stages.push(x.bracket);
+        }
+        const upcoming = stages.filter((id) =>
+          items.some((x) => x.bracket === id && !x.done),
+        );
+        const finished = stages.filter((id) => !upcoming.includes(id));
+        return html`<section class="res-region ${r}">
+          <h4><span class="swatch"></span>${this.laneName(t, r)}</h4>
+          ${upcoming.map((id) => this.resNext(t, id))}
+          ${
+            upcoming.length === 0 && b && r !== "ir"
+              ? html`<p class="res-next done">
+                  <span class="done-ic">${icon("check")}</span>
+                  <span>${this.k(t, `done_${r}`)}</span>
+                </p>`
+              : nothing
+          }
+          ${finished.map((id) =>
+            this.resultStage(
+              t,
+              id,
+              items.filter((x) => x.bracket === id),
+            ),
+          )}
+        </section>`;
       })}
-    </section>`;
+      <footer class="updates">
+        <p class="muted">${g("lists_note")}</p>
+        ${this.organiserLink(t)}
+      </footer>
+    `;
+  }
+
+  /**
+   * Teams from this stage that reached the next match (`next`) or went
+   * straight to a Grand Final place (`gf`).
+   */
+  private through(
+    t: Tournament,
+    id: BracketMatchId,
+    rows: readonly MatchResult[],
+  ): { next: string[]; gf: string[] } {
+    const b = t.bracket;
+    if (!b) return { next: [], gf: [] };
+    const next = new Set<string>();
+    const gf = new Set<string>();
+    for (const to of b.matches[id].to) {
+      if (to in b.matches) {
+        const m = b.matches[to as BracketMatchId];
+        for (const x of m.entrants ?? []) next.add(x);
+        for (const s of m.inputs ?? []) {
+          const team = b.slots[s].team;
+          if (team) next.add(team);
+        }
+        for (const r of t.results ?? []) {
+          if (r.bracket === to) for (const [x] of r.teams) next.add(x);
+        }
+      } else {
+        const team = b.slots[to as SlotId].team;
+        if (team) (b.grandFinal.includes(to as SlotId) ? gf : next).add(team);
+      }
+    }
+    // Oldest round first, so teams read in the order they went through.
+    const played = [
+      ...new Set([...rows].reverse().flatMap((r) => r.teams.map(([x]) => x))),
+    ];
+    return {
+      next: played.filter((x) => next.has(x) && !gf.has(x)),
+      gf: played.filter((x) => gf.has(x)),
+    };
+  }
+
+  /** Entrants of a match that no earlier stage sent there. */
+  private addedTeams(t: Tournament, id: BracketMatchId): string[] {
+    const b = t.bracket;
+    if (!b) return [];
+    const fed = new Set<string>();
+    for (const src of this.matchIds(b)) {
+      if (!b.matches[src].to.includes(id)) continue;
+      const rows = (t.results ?? []).filter((r) => r.bracket === src);
+      for (const x of this.through(t, src, rows).next) fed.add(x);
+    }
+    return (b.matches[id].entrants ?? []).filter((x) => !fed.has(x));
+  }
+
+  /** A region's next match: date, name and the teams playing in it. */
+  private resNext(t: Tournament, id: BracketMatchId) {
+    const b = t.bracket;
+    const m = b?.matches[id];
+    const added = this.addedTeams(t, id);
+    return html`<div class="res-next">
+      <p class="res-next-head">
+        <span class="next-chip"
+          >${g("next_on", {
+            date: m ? this.stageRange(t, m.stage) : "",
+          })}</span
+        >
+        <b>${b ? this.plain(t, id) : this.k(t, `br_m_${id}`)}</b>
+      </p>
+      ${
+        b && m
+          ? html`<div class="pills">
+              ${this.decidedFirst(b, m.inputs ?? []).map((s) => this.slotChip(t, b, s))}
+              ${(m.entrants ?? []).map((tag) => this.teamChip(t, tag))}
+            </div>`
+          : nothing
+      }
+      ${
+        added.length
+          ? html`<p class="note">
+              ${g("added_by_org", { teams: added.join(", ") })}
+            </p>`
+          : nothing
+      }
+      ${(t.results ?? []).flatMap((r) =>
+        r.bracket === id && !r.done && r.note
+          ? [html`<p class="note">${this.k(t, r.note)}</p>`]
+          : [],
+      )}
+    </div>`;
+  }
+
+  private resultStage(
+    t: Tournament,
+    id: BracketMatchId,
+    rows: readonly MatchResult[],
+  ) {
+    const seeding = rows.every((r) => r.format === "opening");
+    const through = seeding ? { next: [], gf: [] } : this.through(t, id, rows);
+    const went = [
+      through.next.length
+        ? g("through", { teams: through.next.join(", ") })
+        : "",
+      through.gf.length
+        ? g("through_gf", { teams: through.gf.join(", ") })
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const stage = t.bracket?.matches[id]?.stage;
+    return html`<details class="res">
+      <summary>
+        <span class="res-ic">${icon("check")}</span>
+        <span class="res-main">
+          <b>${this.k(t, `br_m_${id}`)}</b>
+          <span class="muted"
+            >${[
+              stage ? this.stageRange(t, stage) : "",
+              seeding ? g("seeded") : went,
+            ]
+              .filter(Boolean)
+              .join(" · ")}</span
+          >
+        </span>
+        <span class="chev">${icon("chevron")}</span>
+      </summary>
+      <div class="res-body">
+        ${rows.map((r) => this.resultRow(t, r, rows.length > 1))}
+      </div>
+    </details>`;
+  }
+
+  private resultRow(t: Tournament, r: MatchResult, labelled: boolean) {
+    const q = new Set(r.qualified ?? []);
+    // An opening match only seeds the field: its teams have no wins to show.
+    const wins = r.done && r.format !== "opening";
+    return html`<div class="match">
+      ${
+        labelled
+          ? html`<span class="match-name"
+              >${r.round ? this.k(t, r.round) : this.k(t, `res_${r.name}`)}</span
+            >`
+          : nothing
+      }
+      <div class="pills">
+        ${r.teams.map(([tag, n]) =>
+          this.teamChip(
+            t,
+            tag,
+            q.has(tag) ? "win" : "",
+            wins
+              ? html`<span
+                  class="wins"
+                  aria-label=${g("results_wins", { count: n })}
+                  >${n}</span
+                >`
+              : undefined,
+          ),
+        )}
+      </div>
+      ${r.note ? html`<p class="note">${this.k(t, r.note)}</p>` : nothing}
+    </div>`;
   }
 
   // --- Teams -----------------------------------------------------------------
 
-  private standingBadge(t: Tournament, team: RegisteredTeam) {
+  /**
+   * A team's status: still in (with where it plays next), out, or neither
+   * (no badge) while the sources do not say, e.g. a disputed place.
+   */
+  private status(
+    t: Tournament,
+    team: RegisteredTeam,
+  ): { live: boolean; out: boolean; view: TemplateResult | typeof nothing } {
     const b = t.bracket;
-    if (!b) return nothing;
-    const s = teamStanding(team, b, t.results ?? []);
-    if (!s) return nothing;
-    const [cls, label] =
-      s.kind === "slot"
-        ? s.grandFinal
-          ? ["gf", this.k(t, "team_gf", { slot: s.slot })]
-          : ["ir", this.k(t, "team_ir", { slot: s.slot })]
-        : s.kind === "match"
-          ? ["match", this.k(t, `br_m_${s.match}`)]
-          : ["out", this.k(t, "team_out")];
-    return html`<span class="tm-badge ${cls}"
-      >${cls === "gf" ? icon("crown") : cls === "out" ? nothing : icon("arrow")}${label}</span
-    >`;
-  }
-
-  private teamCard(t: Tournament, team: RegisteredTeam) {
-    return html`<div class="tm ${team.region}">
-      <div class="tm-head">
-        <span class="tm-tag">${team.tag}</span>
-        ${team.name ? html`<span class="tm-name">${team.name}</span>` : nothing}
-        <span class="tm-meta">${this.standingBadge(t, team)}</span>
-      </div>
-    </div>`;
+    const s = b ? teamStanding(team, b, t.results ?? []) : null;
+    if (b && s?.kind === "slot") {
+      if (s.grandFinal) {
+        return {
+          live: true,
+          out: false,
+          view: html`<span class="st st-gf"
+            >${icon("crown")}${g("team_gf")}</span
+          >`,
+        };
+      }
+      const into = this.matchIds(b).find((id) =>
+        b.matches[id].inputs?.includes(s.slot),
+      );
+      return {
+        live: true,
+        out: false,
+        view: html`<span class="st st-go"
+          >${g("team_next", {
+            match: into ? this.plain(t, into) : this.slotName(t, s.slot),
+          })}</span
+        >`,
+      };
+    }
+    if (s?.kind === "tbc") {
+      return {
+        live: true,
+        out: false,
+        view: html`<span class="st st-go">${g("team_tbc")}</span>`,
+      };
+    }
+    if (b && s?.kind === "match") {
+      return {
+        live: true,
+        out: false,
+        view: html`<span class="st st-go"
+          >${g("team_next", { match: this.plain(t, s.match) })}</span
+        >`,
+      };
+    }
+    if (s === null) return { live: false, out: false, view: nothing };
+    return {
+      live: false,
+      out: true,
+      view: html`<span class="st st-out">${g("team_out")}</span>`,
+    };
   }
 
   private renderTeams(t: Tournament) {
-    const k = (key: string, p?: Record<string, string | number>) =>
-      this.k(t, key, p);
     const teams = t.teams ?? [];
-    const query = this.teamQuery.trim().toLowerCase();
-    const match = (x: RegisteredTeam) =>
-      !query ||
-      [x.tag, x.name ?? ""].some((v) => v.toLowerCase().includes(query));
-    const found = teams.filter(match);
-    return html`<section class="card teams-card">
-      <div class="card-title">${this.head("users", k("teams_title"))}</div>
-      <p class="muted">${k("teams_intro", { count: teams.length })}</p>
-      <div class="tm-search">
-        <label for="team-search">${k("teams_search_label")}</label>
-        <span class="tm-input">
+    const q = this.teamQuery.trim().toLowerCase();
+    const found = teams.filter(
+      (x) =>
+        (this.teamRegion === "all" || x.region === this.teamRegion) &&
+        (!q || [x.tag, x.name ?? ""].some((v) => v.toLowerCase().includes(q))),
+    );
+    return html`
+      <div class="team-tools">
+        ${this.regionChips<RegionId | "all">(
+          ["all", ...REGIONS],
+          this.teamRegion,
+          (f) => g(`filter_${f}`),
+          (f) => (this.teamRegion = f),
+        )}
+        <label class="search">
           ${icon("search")}
           <input
-            id="team-search"
             type="search"
             autocomplete="off"
             spellcheck="false"
-            placeholder=${k("teams_search_placeholder")}
+            aria-label=${g("teams_search")}
+            placeholder=${g("teams_search")}
             .value=${this.teamQuery}
             @input=${(e: Event) =>
               (this.teamQuery = (e.target as HTMLInputElement).value)}
           />
-        </span>
+        </label>
       </div>
       ${
         found.length === 0
-          ? html`<p class="tm-empty">${k("teams_none")}</p>`
+          ? html`<p class="empty">${g("teams_none")}</p>`
           : nothing
       }
       ${t.regions.map((r) => {
-        const own = found.filter((x) => x.region === r.id);
+        const own = found
+          .filter((x) => x.region === r.id)
+          .map((x) => ({ team: x, ...this.status(t, x) }))
+          .sort(
+            (a, c) =>
+              Number(c.live) - Number(a.live) ||
+              Number(a.out) - Number(c.out) ||
+              byTag(a.team, c.team),
+          );
         if (own.length === 0) return nothing;
-        const total = teams.filter((x) => x.region === r.id).length;
-        return html`<div class="tm-region ${r.id}">
-          <div class="res-rh">
-            <span class="swatch"></span><b>${translateText(r.nameKey)}</b>
-            <span class="res-count"
-              >${
-                query
-                  ? k("teams_shown", { n: own.length, total })
-                  : g("teams_count", { count: total })
-              }</span
+        const live = own.filter((x) => x.live).length;
+        return html`<section class="team-region ${r.id}">
+          <h4>
+            <span class="swatch"></span>${translateText(`${r.nameKey}`)}
+            <span class="muted"
+              >${g("teams_count", { live, total: own.length })}</span
             >
-          </div>
-          <div class="tm-grid">${own.map((x) => this.teamCard(t, x))}</div>
-        </div>`;
+          </h4>
+          <ul class="team-list">
+            ${own.map(
+              (x) =>
+                html`<li class=${x.out ? "out" : ""}>
+                  <span class="team-name"
+                    ><b>${x.team.tag}</b>${
+                      x.team.name
+                        ? html`<span class="muted">${x.team.name}</span>`
+                        : nothing
+                    }</span
+                  >
+                  ${x.view}
+                </li>`,
+            )}
+          </ul>
+        </section>`;
       })}
-    </section>`;
+      <p class="note center">${g("lists_note")}</p>
+    `;
   }
 
-  // --- Info page -------------------------------------------------------------
+  // --- Info tab --------------------------------------------------------------
 
-  private renderInfoHeader(t: Tournament) {
-    const tiles: [IconName, string, string, string?][] = [
-      ["trophy", g("prize_pool"), t.prizePool],
-      ["users", g("teams"), String(t.teamCount)],
-      ["duo", g("mode"), g(`mode_${t.mode}`)],
-      [
-        "globe",
-        g("regions"),
-        String(t.regions.length),
-        // Short codes: the full names don't fit a tile.
-        t.regions.map((r) => r.id.toUpperCase()).join(" · "),
-      ],
-    ];
-    if (t.status === "live") {
-      tiles.push([
-        "calendar",
-        g("current_week"),
-        g("week", { week: tournamentWeek(t) }),
-      ]);
-    }
-    const b = t.bracket;
-    if (b) {
-      tiles.push([
-        "crown",
-        g("grand_final"),
-        this.stageRange(t, b.grandFinalStage),
-        g("finalists", {
-          n: b.grandFinal.filter((id) => b.slots[id].team).length,
-          total: b.grandFinal.length,
-        }),
-      ]);
-    }
-    return html`<div
-      class="hero glow-frame ${t.status} ${
-        this.tab === "overview" ? "" : "compact"
-      }"
-    >
-      <span class="frame-spin" aria-hidden="true"></span>
-      <div class="hero-inner">
-        <span class="shine" aria-hidden="true"></span>
-        <div class="hero-brand">
-          ${this.crest("xl")}
-          <div class="hero-titles">
-            <div class="hero-top">
-              ${this.statusBadge(t.status)}
-              <span class="kicker"
-                >${g("presents", { organiser: t.organiser })}</span
-              >
-            </div>
-            <h2>${this.k(t, "name")}</h2>
-            <div class="t-sub">${this.k(t, "subtitle")}</div>
-          </div>
-        </div>
-        <div class="stats">
-          ${tiles.map(
-            ([name, label, value, sub]) =>
-              html`<div class="stat ${name === "trophy" ? "gold" : ""}">
-                <span class="stat-ic">${icon(name)}</span>
-                <span class="stat-text">
-                  <span class="stat-label">${label}</span>
-                  <span class="stat-value">${value}</span>
-                  ${sub ? html`<span class="stat-sub">${sub}</span>` : nothing}
-                </span>
-              </div>`,
-          )}
-        </div>
-        ${t.status === "live" ? this.nextUp(t) : nothing}
-      </div>
-    </div>`;
-  }
-
-  private renderInfo(t: Tournament) {
-    const pane =
-      this.tab === "overview"
-        ? this.renderOverview(t)
-        : this.tab === "bracket"
-          ? this.renderBracket(t)
-          : this.tab === "results"
-            ? this.renderResults(t)
-            : this.tab === "teams"
-              ? this.renderTeams(t)
-              : this.tab === "format"
-                ? this.renderFormat(t)
-                : this.tab === "rules"
-                  ? this.renderRules(t)
-                  : this.tab === "schedule"
-                    ? this.renderSchedule(t)
-                    : this.tab === "maps"
-                      ? this.renderMaps(t)
-                      : this.tab === "registration"
-                        ? this.renderRegistration(t)
-                        : this.renderPrizes(t);
-    return html`${this.renderInfoHeader(t)}
-      <nav class="tabs" role="tablist" @keydown=${this.onTabKey}>
-        ${TABS.map(
-          (tab) =>
-            html`<button
-              role="tab"
-              id="tab-${tab}"
-              aria-controls="tabpanel"
-              aria-selected=${this.tab === tab}
-              tabindex=${this.tab === tab ? 0 : -1}
-              class=${this.tab === tab ? "active" : ""}
-              @click=${(e: Event) => this.setTab(tab, e)}
-            >
-              ${g(`tab_${tab}`)}
-            </button>`,
+  private renderInfoTab(t: Tournament) {
+    return html`
+      <div class="sections">
+        ${INFO_SECTIONS.map(
+          (s) =>
+            html`<details class="sec">
+              <summary>
+                <b>${g(`info_${s}`)}</b>
+                <span class="chev">${icon("chevron")}</span>
+              </summary>
+              <div class="sec-body">${this.infoSection(t, s)}</div>
+            </details>`,
         )}
-      </nav>
-      ${keyed(
-        this.tab,
-        html`<div
-          class="pane"
-          id="tabpanel"
-          role="tabpanel"
-          aria-labelledby="tab-${this.tab}"
-        >
-          ${pane}
-        </div>`,
-      )}
-      ${this.renderFooter(t)}`;
+      </div>
+      <footer class="updates">
+        <p class="muted">${g("updates")}</p>
+        <div class="links">
+          ${this.organiserLink(t)} ${this.discordButton(t)}
+        </div>
+      </footer>
+    `;
   }
 
-  // --- Overview --------------------------------------------------------------
+  private lines(t: Tournament, keys: readonly string[]) {
+    return html`<ul class="lines">
+      ${keys.map((key) => html`<li>${this.k(t, key)}</li>`)}
+    </ul>`;
+  }
 
-  private renderOverview(t: Tournament) {
+  private infoSection(t: Tournament, s: InfoSection): TemplateResult {
     const k = (key: string, p?: Record<string, string | number>) =>
       this.k(t, key, p);
-    const facts: [IconName, string, string, string][] = [
-      [
-        "layers",
-        k("fact_brackets"),
-        k("fact_brackets_value"),
-        k("fact_brackets_note"),
-      ],
-      [
-        "users",
-        k("fact_entrants"),
-        k("fact_entrants_value"),
-        k("fact_entrants_note"),
-      ],
-      [
-        "flag",
-        k("fact_qualifier"),
-        k("fact_qualifier_value"),
-        k("fact_qualifier_note"),
-      ],
-      [
-        "trophy",
-        k("fact_prize"),
-        t.prizePool,
-        k("fact_prize_note", { share: t.prizeShare }),
-      ],
-    ];
-    const direct = k("route_direct");
-    const toPlayoff = k("route_to_playoff");
-    const region = (id: RegionId, slots: TemplateResult, caption: string) =>
-      html`<div class="flow-region ${id}">
-        <div class="fr-head">
-          <span class="swatch"></span><b>${g(`region_${id}`)}</b>
-          ${
-            g(`region_${id}_full`) !== g(`region_${id}`)
-              ? html`<span class="fr-full">${g(`region_${id}_full`)}</span>`
-              : nothing
-          }
-        </div>
-        <div class="qs">${slots}</div>
-        <p class="fr-cap">${caption}</p>
-      </div>`;
-    return html`
-      ${this.section(
-        this.head("flag", k("road_title")),
-        html`<p class="lead">${k("road_text")}</p>
-          <div class="flow">
-            <div class="flow-col">
-              <div class="flow-step"><span>1</span>${k("road_regions")}</div>
-              ${region(
-                "emea",
-                html`${this.q("EMEA1", "emea", direct)}
-                ${this.q("EMEA2", "emea", direct)}
-                ${this.q("EMEA3", "emea", toPlayoff)}`,
-                k("road_emea"),
-              )}
-              ${region(
-                "na",
-                html`${this.q("NA1", "na", toPlayoff)}
-                ${this.q("NA2", "na", toPlayoff)}
-                ${this.q("NA3", "na", toPlayoff)}`,
-                k("road_na"),
-              )}
-              ${region("apac", this.q("APAC1", "apac", direct), k("road_apac"))}
-            </div>
-            <div class="flow-arrow" aria-hidden="true">${icon("arrow")}</div>
-            <div class="flow-col mid">
-              <div class="flow-step"><span>2</span>${k("stage_playoff")}</div>
-              <div class="flow-box ir">
-                <div class="qs">
-                  ${this.q("EMEA3", "emea")} ${this.q("NA1", "na")}
-                  ${this.q("NA2", "na")} ${this.q("NA3", "na")}
-                </div>
-                <p class="fr-cap">${k("road_playoff_text")}</p>
-                <div class="flow-out">
-                  ${icon("arrow")} ${this.q(k("route_winner"), "ir")}
-                </div>
-              </div>
-            </div>
-            <div class="flow-arrow" aria-hidden="true">${icon("arrow")}</div>
-            <div class="flow-col">
-              <div class="flow-step gold">
-                <span>3</span>${k("stage_grand_final")}
-              </div>
-              <div class="flow-box gf">
-                <ol class="gf-slots">
-                  ${(
-                    [
-                      ["EMEA1", "emea"],
-                      ["EMEA2", "emea"],
-                      ["APAC1", "apac"],
-                      [k("route_winner"), "ir"],
-                    ] as [string, RegionId | "ir"][]
-                  ).map(
-                    ([id, r], i) =>
-                      html`<li class="slot ${r}">
-                        <span class="slot-num">0${i + 1}</span>
-                        <span class="slot-name">${id}</span>
-                      </li>`,
-                  )}
-                </ol>
-                <div class="flow-champ">
-                  ${icon("crown")}<span>${k("road_final_text")}</span>
-                </div>
-              </div>
-            </div>
-          </div>`,
-        "road",
-      )}
-      ${t.bracket ? this.renderRace(t, t.bracket) : nothing}
-      <div class="facts">
-        ${facts.map(
-          ([name, label, value, note]) =>
-            html`<div class="fact ${name === "trophy" ? "gold" : ""}">
-              <span class="fact-ic">${icon(name)}</span>
-              <span class="fact-value">${value}</span>
-              <span class="fact-label">${label}</span>
-              <span class="fact-note">${note}</span>
-            </div>`,
-        )}
-      </div>
-      ${this.callout(k("read_first_title"), k("read_first_text"), "warn", "info")}
-    `;
-  }
-
-  // --- Format ----------------------------------------------------------------
-
-  private fmtBadge(t: Tournament, f: Fmt) {
-    return html`<span class="fmt ${f}">${this.k(t, `fmt_badge_${f}`)}</span>`;
-  }
-
-  private outIcon(o: Out) {
-    const name: IconName =
-      o === "gf"
-        ? "crown"
-        : o === "out"
-          ? "x"
-          : o === "info"
-            ? "info"
-            : "arrow";
-    return html`<span class="out-ic ${o}">${icon(name)}</span>`;
-  }
-
-  private renderSteps(t: Tournament, region: RegionId) {
-    const k = (key: string) => this.k(t, key);
-    const steps = FORMAT_STEPS[region];
-    return html`<section class="card region-card ${region}">
-      <div class="rc-head">
-        <span class="rc-name"
-          ><span class="swatch"></span>${g(`region_${region}`)}</span
-        >
-        <span class="rc-goal">${k(`${region}_goal`)}</span>
-      </div>
-      <ol class="steps" style="--n:${steps.length}">
-        ${steps.map(
-          (s, i) =>
-            html`<li class="step">
-              <div class="step-top">
-                <span class="step-n"
-                  ><span class="sr-only"
-                    >${this.k(t, "step", { n: i + 1 })}</span
-                  ><span aria-hidden="true">${i + 1}</span></span
-                >
-                <span class="fmts"
-                  >${s.fmts.map((f) => this.fmtBadge(t, f))}</span
-                >
-              </div>
-              <div class="step-name">${k(`${s.id}_name`)}</div>
-              <div class="step-field">
-                ${icon("users")}${k(`${s.id}_field`)}
-              </div>
-              ${s.note ? html`<div class="step-note">${k(`${s.id}_note`)}</div>` : nothing}
-              <ul class="outs">
-                ${s.outs.map(
-                  (o, j) =>
-                    html`<li class=${o}>
-                      ${this.outIcon(o)}<span>${k(`${s.id}_o${j + 1}`)}</span>
-                    </li>`,
-                )}
-              </ul>
-            </li>`,
-        )}
-      </ol>
-    </section>`;
-  }
-
-  private renderFormat(t: Tournament) {
-    const k = (key: string) => this.k(t, key);
-    const entrants: [string, RegionId, string][] = [
-      ["EMEA3", "emea", k("playoff_emea3")],
-      ["NA1", "na", k("playoff_na1")],
-      ["NA2", "na", k("playoff_na2")],
-      ["NA3", "na", k("playoff_na3")],
-    ];
-    const field: [string, RegionId | "ir", string][] = [
-      ["EMEA1", "emea", k("gf_emea1")],
-      ["EMEA2", "emea", k("gf_emea2")],
-      ["APAC1", "apac", k("gf_apac1")],
-      [k("route_winner"), "ir", k("gf_ir")],
-    ];
-    return html`
-      <p class="pane-intro center">${k("format_intro")}</p>
-      ${this.renderSteps(t, "emea")} ${this.renderSteps(t, "na")}
-      ${this.renderSteps(t, "apac")}
-      <div class="duo-grid">
-        ${this.section(
-          html`<span class="rtag ir"></span>${k("playoff_title")}`,
-          html`<div class="merge">
-            <ul class="merge-in">
-              ${entrants.map(
-                ([id, r, text]) =>
-                  html`<li>${this.q(id, r)}<span>${text}</span></li>`,
-              )}
-            </ul>
-            <div class="merge-arrow" aria-hidden="true">${icon("arrow")}</div>
-            <div class="merge-out ir">
-              ${this.fmtBadge(t, "ft2w")}
-              <b>${k("route_winner")}</b>
-              <span>${k("playoff_text")}</span>
-            </div>
-          </div>`,
-          "ir-card",
-        )}
-        ${this.section(
-          html`<span class="head-ic gold">${icon("crown")}</span
-            >${k("gf_title")}`,
-          html`<ol class="field">
-              ${field.map(
-                ([id, r, text], i) =>
-                  html`<li class="slot ${r}">
-                    <span class="slot-num">0${i + 1}</span>
-                    <span class="slot-name">${id}</span>
-                    <span class="slot-from">${text}</span>
-                  </li>`,
-              )}
-            </ol>
-            <div class="tbd">${icon("hourglass")}${k("gf_format_tbd")}</div>`,
-          "gf-card",
-        )}
-      </div>
-      ${this.section(
-        k("removed_title"),
-        html`<ul class="struck">
-          ${[1, 2, 3].map(
-            (n) => html`<li>${icon("x")}<s>${k(`removed_${n}`)}</s></li>`,
+    switch (s) {
+      case "format":
+        return html`<dl class="kv">
+          ${LANES.map(
+            (r) =>
+              html`<div class=${r}>
+                <dt><span class="swatch"></span>${this.laneName(t, r)}</dt>
+                <dd>${k(`format_${r}`)}</dd>
+              </div>`,
           )}
-        </ul>`,
-        "removed",
-      )}
-    `;
-  }
-
-  // --- Rules -----------------------------------------------------------------
-
-  private renderRules(t: Tournament) {
-    const k = (key: string, params?: Record<string, string | number>) =>
-      this.k(t, key, params);
-    const min = (n: number) => k("val_minutes", { min: n });
-    const glossary: [Fmt, number, boolean][] = [
-      ["sd", 1, false],
-      ["ft2w", 2, true],
-      ["ft2wp", 2, false],
-      ["ft2wpp", 2, true],
-      ["bo3", 2, true],
-    ];
-    const settings: [IconName, string, string, string][] = [
-      ["duo", k("set_team_mode"), k("val_duos"), k("val_duos")],
-      ["flag", k("set_nations"), k("val_off"), k("val_off")],
-      ["eye", k("set_anonymous"), k("val_on"), k("val_on")],
-      ["hourglass", k("set_length"), min(30), min(20)],
-      ["shield", k("set_immunity"), min(1), min(2)],
-      ["plusClock", k("set_overtime"), min(15), min(10)],
-    ];
-    return html`
-      ${this.section(
-        this.head("swords", k("rules_formats_title")),
-        html`<p class="muted">${k("rules_formats_intro")}</p>
-          <div class="gloss">
-            ${glossary.map(
-              ([f, pips, used]) =>
-                html`<div class="gl ${f}">
-                  <div class="gl-top">
-                    ${this.fmtBadge(t, f)}
-                    <span class="pips" aria-hidden="true"
-                      >${Array.from(
-                        { length: pips },
-                        () => html`<i></i>`,
-                      )}${f === "bo3" ? html`<i class="off"></i>` : nothing}</span
-                    >
-                  </div>
-                  <b>${k(`fmt_${f}_name`)}</b>
-                  <p>${k(`fmt_${f}`)}</p>
-                  ${
-                    used
-                      ? html`<p class="gl-used">
-                          <span>${k("used_in")}</span> ${k(`fmt_${f}_used`)}
-                        </p>`
-                      : nothing
-                  }
-                </div>`,
-            )}
-          </div>`,
-      )}
-      ${this.section(
-        html`${this.head("layers", k("scen_title"))}${this.fmtBadge(t, "ft2wp")}`,
-        html`<p class="muted">${k("scen_intro")}</p>
-          <div class="scens">
-            ${SCENARIOS.map(
-              ([id, games, lines]) =>
-                html`<div class="scen ${id}">
-                  <div class="scen-top">
-                    <span
-                      class="scen-id"
-                      title=${k("scen_label", { id: id.toUpperCase() })}
-                      ><span class="sr-only"
-                        >${k("scen_label", { id: id.toUpperCase() })}</span
-                      ><span aria-hidden="true">${id.toUpperCase()}</span></span
-                    >
-                    <span class="scen-when"
-                      >${k("scen_after", { n: games })}</span
-                    >
-                  </div>
-                  <div class="games" aria-hidden="true">
-                    ${Array.from(
-                      { length: 4 },
-                      (_, i) =>
-                        html`<i class=${i < games ? "on" : ""}>${i + 1}</i>`,
-                    )}
-                  </div>
-                  <div class="scen-if">${k(`scen_${id}_if`)}</div>
-                  <ul class="scen-out">
-                    ${Array.from(
-                      { length: lines },
-                      (_, i) =>
-                        html`<li>
-                          ${icon("arrow")}<span
-                            >${k(`scen_${id}_${i + 1}`)}</span
-                          >
-                        </li>`,
-                    )}
-                  </ul>
-                </div>`,
-            )}
-          </div>`,
-      )}
-      ${this.section(
-        html`${this.head("swap", k("ft2wpp_title"))}${this.fmtBadge(t, "ft2wpp")}`,
-        html`<ul class="ticks">
-          ${[1, 2, 3, 4].map(
-            (n) =>
-              html`<li>${icon("check")}<span>${k(`ft2wpp_${n}`)}</span></li>`,
-          )}
-        </ul>`,
-      )}
-      ${this.section(
-        this.head("bolt", k("settings_title")),
-        html`<div class="cmp" role="table">
-            <div class="cmp-row cmp-head" role="row">
-              <span role="columnheader"></span>
-              <span role="columnheader">${k("col_opening")}</span>
-              <span role="columnheader">${k("col_other")}</span>
-            </div>
-            ${settings.map(
-              ([name, label, a, b]) =>
-                html`<div class="cmp-row ${a !== b ? "diff" : ""}" role="row">
-                  <span class="cmp-label" role="rowheader"
-                    >${icon(name)}${label}</span
-                  >
-                  <span class="cmp-val" role="cell">${a}</span>
-                  <span class="cmp-val" role="cell">${b}</span>
-                </div>`,
-            )}
+          <div class="all">
+            <dt><span class="swatch"></span>${k("stage_grand_final")}</dt>
+            <dd>${k("format_final")}</dd>
           </div>
-          <p class="muted note">${icon("eye")}${k("anon_note")}</p>`,
-      )}
-      <div class="duo-grid">
-        ${this.section(
-          this.head("alert", k("tech_title")),
-          html`<ul class="ticks plain">
-            ${(
-              [
-                ["bolt", "tech_1"],
-                ["shield", "tech_2"],
-                ["chat", "tech_3"],
-              ] as [IconName, string][]
-            ).map(
-              ([name, key]) =>
-                html`<li>${icon(name)}<span>${k(key)}</span></li>`,
-            )}
-          </ul>`,
-        )}
-        ${this.section(
-          this.head("shield", k("conduct_title")),
-          html`<ul class="dos">
-            <li class="do">${icon("check")}<span>${k("conduct_do")}</span></li>
-            <li class="dont">
-              ${icon("ban")}<span>${k("conduct_no_1")}</span>
-            </li>
-            <li class="dont">
-              ${icon("ban")}<span>${k("conduct_no_2")}</span>
-            </li>
-            <li class="warn">
-              ${icon("alert")}<span>${k("conduct_penalty")}</span>
-            </li>
-            <li class="dont">${icon("x")}<span>${k("conduct_cheat")}</span></li>
-          </ul>`,
-        )}
-      </div>
-    `;
-  }
-
-  // --- Schedule --------------------------------------------------------------
-
-  private renderSchedule(t: Tournament) {
-    const k = (key: string, params?: Record<string, string | number>) =>
-      this.k(t, key, params);
-    const today = t.status === "live" ? matchDayToday() : null;
-    return html`
-      ${this.renderTimeline(t)}
-      ${this.section(
-        this.head("calendar", k("weekly_title")),
-        html`<div class="weekly">
+        </dl>`;
+      case "schedule":
+        return html`<dl class="kv">
             ${t.regions.map(
               (r) =>
-                html`<div
-                  class="wk ${r.id} ${r.matchDay === today ? "now" : ""}"
-                >
-                  <span class="wk-day">${g(`day_${r.matchDay}`)}</span>
-                  <span class="wk-time">${icon("clock")}${r.matchTime}</span>
-                  <span class="wk-region"
-                    ><span class="swatch"></span
-                    >${translateText(r.nameKey)}</span
-                  >
-                  ${
-                    r.matchDay === today
-                      ? html`<span class="today">${g("today")}</span>`
-                      : nothing
-                  }
+                html`<div class=${r.id}>
+                  <dt>
+                    <span class="swatch"></span>${translateText(r.nameKey)}
+                  </dt>
+                  <dd>${this.localTime(t, r)}</dd>
                 </div>`,
             )}
-          </div>
-          <p class="muted note">${icon("info")}${k("times_note")}</p>`,
-      )}
-      ${this.section(
-        this.head("timer", k("entry_title")),
-        html`<p class="muted">${k("entry_intro")}</p>
-          <ol class="checkin">
-            ${(
-              [
-                ["chat", "entry_1"],
-                ["timer", "entry_2"],
-                ["x", "entry_3"],
-                ["eye", "entry_4"],
-              ] as [IconName, string][]
-            ).map(
-              ([name, key], i) =>
-                html`<li class=${i === 2 ? "bad" : ""}>
-                  <span class="ci-ic">${icon(name)}</span>
-                  <span>${k(key)}</span>
-                </li>`,
-            )}
-          </ol>`,
-      )}
-    `;
-  }
-
-  private renderTimeline(t: Tournament) {
-    const k = (key: string, p?: Record<string, string | number>) =>
-      this.k(t, key, p);
-    // One node per set of dates; stages that share dates share a node.
-    const nodes: TournamentStage[][] = [];
-    for (const s of t.stages) {
-      const same = nodes.find((n) => n[0].from === s.from && n[0].to === s.to);
-      if (same) same.push(s);
-      else nodes.push([s]);
-    }
-    const next = this.nextStages(t)[0];
-    const state = (n: TournamentStage[]) =>
-      n.every((s) => stageFinished(s))
-        ? "done"
-        : n.some((s) => stageToday(s))
-          ? "today"
-          : n[0] === next
-            ? "next"
-            : "upcoming";
-    const items: (TournamentStage[] | "today")[] = [...nodes];
-    // Between two match weekends: mark today on the line.
-    if (
-      t.status === "live" &&
-      !nodes.some((n) => state(n) === "today") &&
-      next
-    ) {
-      items.splice(
-        items.indexOf(nodes.find((n) => n[0] === next)!),
-        0,
-        "today",
-      );
-    }
-    const week = tournamentWeek(t);
-    return this.section(
-      html`${this.head("calendar", k("timeline_title"))}
-      ${
-        t.status === "live"
-          ? html`<span class="title-week"
-              ><span class="dot"></span>${g("week", { week })}</span
-            >`
-          : nothing
-      }`,
-      html`<p class="muted">
-          ${k("week_started", { date: this.formatDate(tournamentStartDate(t)) })}
-          · ${k("timeline_intro")}
-        </p>
-        <ol class="tl">
-          ${items.map((n) => {
-            if (n === "today") {
-              return html`<li class="tl-node marker">
-                <span class="tl-date"
-                  >${this.shortRange(new Date(), new Date())}</span
-                >
-                <span class="tl-dot"></span>
-                <span class="tl-body"
-                  ><span class="today">${g("today")}</span></span
-                >
-              </li>`;
-            }
-            const st = state(n);
-            const label =
-              st === "done"
-                ? k("stage_done")
-                : st === "today"
-                  ? k("stage_today")
-                  : st === "next"
-                    ? k("stage_next")
-                    : k("stage_upcoming");
-            return html`<li
-              class="tl-node ${st} ${n[0].region === "all" ? "final" : ""}"
-            >
-              <span class="tl-date"
-                >${this.shortRange(...stageDates(n[0]))}</span
-              >
-              <span class="tl-dot"
-                >${
-                  st === "done"
-                    ? icon("check")
-                    : n[0].region === "all"
-                      ? icon("crown")
-                      : nothing
-                }</span
-              >
-              <span class="tl-body">
-                <span class="tl-state ${st}">${label}</span>
-                ${n.map(
-                  (s) =>
-                    html`<span class="tl-stage ${s.region}"
-                      ><span class="swatch"></span
-                      ><span
-                        ><b>${k(s.key)}</b
-                        ><small>${this.stageRegion(t, s)}</small></span
-                      ></span
-                    >`,
-                )}
-              </span>
-            </li>`;
-          })}
-        </ol>`,
-      "timeline",
-    );
-  }
-
-  // --- Maps ------------------------------------------------------------------
-
-  private renderMaps(t: Tournament) {
-    const k = (key: string, p?: Record<string, string | number>) =>
-      this.k(t, key, p);
-    return html`
-      <h3 class="card-title pane-title">
-        ${this.head("pin", k("maps_title"))}
-      </h3>
-      <div class="map-grid">
-        ${t.regions.map(
-          (r) =>
-            html`<section class="card map-col ${r.id}">
-              <div class="map-head">
-                <span class="rc-name"
-                  ><span class="swatch"></span>${translateText(r.nameKey)}</span
-                >
-                <span class="map-count"
-                  >${k("maps_count", { count: r.maps.length })}</span
-                >
-              </div>
-              <div class="map-chips">
-                ${r.maps.map(
-                  (m) =>
-                    html`<span class="map-chip"
-                      >${icon("pin")}${translateText(`map.${m}`)}</span
-                    >`,
-                )}
-              </div>
-            </section>`,
-        )}
-      </div>
-      ${this.section(
-        this.head("star", k("special_title")),
-        html`<div class="map-chips">
-            ${t.specialMaps.map(
-              (m) =>
-                html`<span class="map-chip special"
-                  >${icon("star")}${translateText(`map.${m}`)}</span
-                >`,
-            )}
-          </div>
-          <p class="muted note">${icon("info")}${k("special_rule")}</p>`,
-        "special",
-      )}
-    `;
-  }
-
-  // --- Registration ----------------------------------------------------------
-
-  private renderRegistration(t: Tournament) {
-    const k = (key: string) => this.k(t, key);
-    const email = t.links.registrationEmail;
-    const rules: [IconName, string][] = [
-      ["userPlus", "registration"],
-      ["globe", "region"],
-      ["users", "eligibility"],
-      ["duo", "subs"],
-      ["swap", "rotation"],
-      ["id", "details"],
-    ];
-    const forms: [IconName, string, string[]][] = [
-      ["flag", "req_team", ["req_team_name", "req_team_region"]],
-      ["duo", "req_players", ["req_player_id", "req_player_discord"]],
-      ["userPlus", "req_sub", ["req_player_id", "req_player_discord"]],
-    ];
-    return html`
-      ${
-        t.registrationOpen
-          ? nothing
-          : html`<div class="closed-banner">
-              <span class="cb-ic">${icon("lock")}</span>
-              <div>
-                <div class="cb-title">${k("reg_status_closed")}</div>
-                <p>
-                  ${this.k(t, "reg_status_closed_text", {
-                    date: this.formatDate(isoDate(t.registrationClosedOn)),
-                    count: t.teamCount,
-                  })}
-                </p>
-              </div>
-              <span class="cb-count"
-                >${icon("users")}${g("teams_count", { count: t.teamCount })}</span
-              >
-            </div>`
+          </dl>
+          ${this.lines(t, ["schedule_1", "schedule_2"])}`;
+      case "prizes":
+        return html`<ul class="lines">
+          <li>${k("prize_1", { pool: t.prizePool, share: t.prizeShare })}</li>
+          <li>
+            ${k("prize_2", {
+              a: t.plutPlacements[0],
+              b: t.plutPlacements[1],
+              c: t.plutPlacements[2],
+            })}
+          </li>
+          <li>${k("prize_3")}</li>
+          <li>${k("prize_4")}</li>
+        </ul>`;
+      case "settings": {
+        const min = (n: number) => k("minutes", { min: n });
+        const rows: [string, number, number][] = [
+          ["set_length", 30, 20],
+          ["set_immunity", 1, 2],
+          ["set_overtime", 15, 10],
+        ];
+        return html`<p>${k("settings_all")}</p>
+          <table class="cmp">
+            <thead>
+              <tr>
+                <th></th>
+                <th>${k("col_opening")}</th>
+                <th>${k("col_other")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map(
+                ([key, a, b]) =>
+                  html`<tr>
+                    <th>${k(key)}</th>
+                    <td>${min(a)}</td>
+                    <td>${min(b)}</td>
+                  </tr>`,
+              )}
+            </tbody>
+          </table>`;
       }
-      ${this.section(
-        this.head("check", k("roster_title")),
-        html`<p class="muted">${k("roster_intro")}</p>
-          <ul class="rules">
-            ${rules.map(
-              ([name, r]) =>
-                html`<li>
-                  <span class="rule-ic">${icon(name)}</span>
-                  <span
-                    ><b>${k(`rule_${r}`)}</b
-                    ><span>${k(`rule_${r}_text`)}</span></span
-                  >
-                </li>`,
-            )}
-          </ul>`,
-      )}
-      ${this.section(
-        this.head("id", k("required_title")),
-        html`<div class="forms">
-          ${forms.map(
-            ([name, title, fields]) =>
-              html`<div class="form-card">
-                <div class="fc-head">${icon(name)}${k(title)}</div>
-                <ul>
-                  ${fields.map((f) => html`<li>${icon("check")}${k(f)}</li>`)}
-                </ul>
+      case "rules":
+        return this.lines(t, ["rule_1", "rule_2", "rule_3", "rule_4"]);
+      case "maps":
+        return html`<dl class="kv">
+          ${t.regions.map(
+            (r) =>
+              html`<div class=${r.id}>
+                <dt><span class="swatch"></span>${translateText(r.nameKey)}</dt>
+                <dd>
+                  ${r.maps.map((m) => translateText(`map.${m}`)).join(", ")}
+                </dd>
               </div>`,
           )}
-        </div>`,
-      )}
-      ${this.section(
-        this.head("mail", k("method_title")),
-        html`<a class="email" href="mailto:${email}">${icon("mail")}${email}</a>
-          <p class="muted">${k("method_text")}</p>`,
-      )}
-    `;
-  }
-
-  // --- Prizes ----------------------------------------------------------------
-
-  private renderPrizes(t: Tournament) {
-    const k = (key: string, params?: Record<string, string | number>) =>
-      this.k(t, key, params);
-    const methods: [IconName, string, boolean][] = [
-      ["gift", "pay_steam", false],
-      ["gift", "pay_google", false],
-      ["gift", "pay_apple", false],
-      ["wallet", "pay_paypal", true],
-      ["coin", "pay_crypto", true],
-    ];
-    const max = Math.max(...t.plutPlacements);
-    return html`<section class="card trophy-card glow-frame gold-frame">
-        <span class="frame-spin" aria-hidden="true"></span>
-        <div class="trophy-inner">
-          <span class="shine" aria-hidden="true"></span>
-          <div class="trophy-art" aria-hidden="true">${icon("trophy")}</div>
-          <div class="card-title center">${k("prize_title")}</div>
-          <div class="prize-amount">${t.prizePool}</div>
-          <div class="prize-label">${icon("medal")}${k("prize_first")}</div>
-          <p class="muted">${k("prize_total")}</p>
-          <div class="split">
-            ${[1, 2].map(
-              (n) =>
-                html`<div class="half">
-                  <span class="half-ic">${icon("users")}</span>
-                  <span class="half-who">${k("prize_player", { n })}</span>
-                  <b>${t.prizeShare}</b>
-                </div>`,
-            )}
+          <div class="all">
+            <dt><span class="swatch"></span>${k("maps_special")}</dt>
+            <dd>
+              ${t.specialMaps.map((m) => translateText(`map.${m}`)).join(", ")}
+            </dd>
           </div>
-        </div>
-      </section>
-      ${this.section(
-        this.head("wallet", k("prize_methods_title")),
-        html`<div class="pay">
-            ${methods.map(
-              ([name, key, caveat]) =>
-                html`<div class="pay-tile ${caveat ? "cav" : ""}">
-                  <span class="pay-ic">${icon(name)}</span>
-                  <b>${k(key)}</b>
-                  ${
-                    caveat
-                      ? html`<small>${icon("info")}${k("pay_caveat")}</small>`
-                      : nothing
-                  }
-                </div>`,
-            )}
-          </div>
-          <p class="muted note">${icon("users")}${k("prize_contrib")}</p>`,
-      )}
-      <div class="duo-grid">
-        ${this.section(
-          this.head("medal", k("plut_title")),
-          html`<p class="muted">${k("plut_note")}</p>
-            <div class="podium">
-              ${(["plut_second", "plut_third", "plut_fourth"] as const).map(
-                (key, i) =>
-                  html`<div class="pod p${i + 2}">
-                    <span class="pod-amt"
-                      >${k("plut_amount", { amount: t.plutPlacements[i] })}</span
-                    >
-                    <span
-                      class="pod-bar"
-                      style="height:${30 + (t.plutPlacements[i] / max) * 70}px"
-                      ><b>${i + 2}</b></span
-                    >
-                    <span class="pod-place">${k(key)}</span>
-                  </div>`,
-              )}
-            </div>`,
-        )}
-        ${this.section(
-          this.head("sparkle", k("plut_quests")),
-          html`<div class="quest">
-            <span class="quest-ic">${icon("star")}</span>
-            <b>${k("plut_quest_reward")}</b>
-            <p class="muted">${k("plut_quests_text")}</p>
-          </div>`,
-          "quest-card",
-        )}
-      </div>`;
-  }
-
-  private renderFooter(t: Tournament) {
-    return html`<footer class="updates">
-      <span class="up-ic">${icon("chat")}</span>
-      <div>
-        <div class="card-title">${g("footer_title")}</div>
-        <p class="text">${g("footer_updates")}</p>
-        <p class="muted small">${g("footer_precedence")}</p>
-      </div>
-      ${this.discordButton(t)}
-    </footer>`;
+        </dl>`;
+      case "registration":
+        return html`<ul class="lines">
+          <li>
+            ${
+              t.registrationOpen
+                ? k("reg_open")
+                : k("reg_closed", {
+                    date: this.formatDate(isoDate(t.registrationClosedOn)),
+                    count: t.teamCount,
+                  })
+            }
+          </li>
+          <li>${k("reg_roster")}</li>
+        </ul>`;
+    }
   }
 
   render() {
@@ -2237,18 +1628,25 @@ export class TournamentsPage extends LitElement {
         role="dialog"
         aria-modal="true"
         tabindex="-1"
-        aria-label=${g("title")}
+        aria-label=${t ? this.k(t, "short_name") : g("title")}
         dir=${textDirection()}
       >
         <header>
           ${
             t
-              ? html`<button class="ghost" @click=${() => this.back()}>
-                  <span class="arw back">${icon("arrow")}</span> ${g("back")}
-                </button>`
-              : html`<span class="hdr-brand"
-                  >${icon("trophy")}${g("title")}</span
-                >`
+              ? html`<button
+                    class="icon-btn"
+                    @click=${() => this.back()}
+                    aria-label=${g("back")}
+                    title=${g("back")}
+                  >
+                    <span class="arw back">${icon("arrow")}</span>
+                  </button>
+                  <h1 class="hdr-title info">
+                    ${this.statusBadge(t.status)}
+                    <span class="hdr-name">${this.k(t, "short_name")}</span>
+                  </h1>`
+              : html`<h1 class="hdr-title">${icon("trophy")}${g("title")}</h1>`
           }
           <button
             class="icon-btn"
@@ -2268,18 +1666,19 @@ export class TournamentsPage extends LitElement {
       --aqua: #3fa9f5;
       --cyan: #7dd3fc;
       --surface: #0a1322;
-      --card: rgb(255 255 255 / 0.035);
-      --card-2: rgb(255 255 255 / 0.06);
+      --card: rgb(255 255 255 / 0.04);
+      --card-2: rgb(255 255 255 / 0.07);
       --line: rgb(255 255 255 / 0.09);
       --line-2: rgb(255 255 255 / 0.16);
+      --text: rgb(255 255 255 / 0.92);
       --muted: rgb(255 255 255 / 0.6);
       --emea: #3fa9f5;
       --na: #f97316;
       --apac: #34d399;
       --ir: #c084fc;
+      --all: #facc15;
       --live: #ef4444;
       --gold: #facc15;
-      --gold-soft: #fde68a;
       --good: #86efac;
       --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
       position: fixed;
@@ -2288,7 +1687,7 @@ export class TournamentsPage extends LitElement {
       display: grid;
       place-items: center;
       font-family: Inter, Arial, sans-serif;
-      color: #fff;
+      color: var(--text);
     }
     *,
     *::before,
@@ -2299,8 +1698,21 @@ export class TournamentsPage extends LitElement {
       font: inherit;
       color: inherit;
     }
-    p {
+    p,
+    h1,
+    h2,
+    h3,
+    h4,
+    ul,
+    ol,
+    dl,
+    dd {
       margin: 0;
+      padding: 0;
+    }
+    ul,
+    ol {
+      list-style: none;
     }
     :focus-visible {
       outline: 2px solid var(--cyan);
@@ -2317,10 +1729,38 @@ export class TournamentsPage extends LitElement {
       stroke-linejoin: round;
       vertical-align: -0.125em;
     }
+    .muted {
+      color: var(--muted);
+    }
+    .swatch {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      background: var(--c, var(--aqua));
+      flex-shrink: 0;
+    }
+    .emea {
+      --c: var(--emea);
+    }
+    .na {
+      --c: var(--na);
+    }
+    .apac {
+      --c: var(--apac);
+    }
+    .ir {
+      --c: var(--ir);
+    }
+    .all {
+      --c: var(--all);
+    }
+
+    /* Frame */
     .backdrop {
       position: absolute;
       inset: 0;
-      background: rgb(2 6 15 / 0.65);
+      background: rgb(2 6 15 / 0.7);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       animation: fade 0.3s var(--ease);
@@ -2329,22 +1769,20 @@ export class TournamentsPage extends LitElement {
       position: relative;
       display: flex;
       flex-direction: column;
-      width: min(1100px, calc(100vw - 32px));
-      height: min(900px, calc(100dvh - 32px));
+      width: min(920px, calc(100vw - 32px));
+      height: min(860px, calc(100dvh - 32px));
       background:
         radial-gradient(
           70% 40% at 50% 0%,
-          rgb(0 132 209 / 0.16),
+          rgb(0 132 209 / 0.12),
           transparent 70%
         ),
         linear-gradient(180deg, #0c172a, var(--surface) 40%);
       border: 1px solid var(--line);
       border-radius: 20px;
-      box-shadow:
-        0 30px 80px rgb(0 0 0 / 0.6),
-        0 0 0 1px rgb(63 169 245 / 0.06);
+      box-shadow: 0 30px 80px rgb(0 0 0 / 0.6);
       overflow: hidden;
-      animation: panel-in 0.4s var(--ease);
+      animation: panel-in 0.35s var(--ease);
     }
     .panel:focus {
       outline: none;
@@ -2356,21 +1794,34 @@ export class TournamentsPage extends LitElement {
       gap: 12px;
       padding: 12px 20px;
       border-bottom: 1px solid var(--line);
-      background: rgb(6 12 24 / 0.5);
     }
-    .hdr-brand {
+    .hdr-title {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      font-size: 13px;
+      gap: 10px;
+      font-size: 15px;
       font-weight: 800;
-      letter-spacing: 0.14em;
+      letter-spacing: 0.12em;
       text-transform: uppercase;
-      color: rgb(255 255 255 / 0.7);
+      color: rgb(255 255 255 / 0.8);
     }
-    .hdr-brand .ic {
+    .hdr-title .ic {
       color: var(--gold);
-      font-size: 16px;
+      font-size: 18px;
+    }
+    .hdr-title.info {
+      flex: 1;
+      min-width: 0;
+      gap: 12px;
+      font-size: 17px;
+      letter-spacing: 0;
+      text-transform: none;
+      color: #fff;
+    }
+    .hdr-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .icon-btn,
     .ghost {
@@ -2378,34 +1829,25 @@ export class TournamentsPage extends LitElement {
       align-items: center;
       justify-content: center;
       gap: 8px;
-      height: 34px;
-      min-width: 34px;
-      padding: 0 12px;
+      height: 38px;
+      min-width: 38px;
+      padding: 0 14px;
       border-radius: 10px;
       border: 1px solid var(--line);
       background: var(--card);
-      color: rgb(255 255 255 / 0.8);
-      font-size: 13px;
+      color: rgb(255 255 255 / 0.85);
+      font-size: 14px;
       font-weight: 700;
       cursor: pointer;
-      transition:
-        background 0.2s var(--ease),
-        color 0.2s var(--ease),
-        border-color 0.2s var(--ease);
+      transition: background 0.2s var(--ease);
     }
     .icon-btn {
       padding: 0;
-      font-size: 16px;
-    }
-    .ghost {
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      font-size: 12px;
+      font-size: 18px;
     }
     .icon-btn:hover,
     .ghost:hover {
       background: rgb(255 255 255 / 0.1);
-      border-color: var(--line-2);
       color: #fff;
     }
     .arw {
@@ -2420,68 +1862,84 @@ export class TournamentsPage extends LitElement {
     [dir="rtl"] .arw.back {
       transform: none;
     }
+    [dir="rtl"] .chev {
+      transform: scaleX(-1);
+    }
     .body {
       flex: 1;
       min-height: 0;
       overflow-y: auto;
       overflow-x: hidden;
-      padding: 18px 20px 24px;
+      padding: 24px 28px 32px;
       scrollbar-width: thin;
       scrollbar-color: rgb(255 255 255 / 0.15) transparent;
     }
     .pane {
       display: flex;
       flex-direction: column;
-      gap: 16px;
-      animation: pane-in 0.35s var(--ease);
+      gap: 20px;
+      max-width: 760px;
+      margin: 0 auto;
+      animation: pane-in 0.3s var(--ease);
     }
-    .pane-intro {
+    .empty {
+      padding: 20px;
+      border-radius: 14px;
+      border: 1px dashed var(--line);
       color: var(--muted);
-      font-size: 14px;
-      line-height: 1.5;
-    }
-    .center {
-      text-align: center;
-      justify-content: center;
-    }
-    .muted {
-      color: var(--muted);
-      font-size: 13px;
-      line-height: 1.5;
-    }
-    .small {
-      font-size: 12px;
-    }
-    .text,
-    .lead {
-      font-size: 14px;
-      line-height: 1.6;
-      color: rgb(255 255 255 / 0.85);
-    }
-    .lead {
       font-size: 15px;
-      font-weight: 600;
-      color: #fff;
+      text-align: center;
     }
-    .note {
-      display: flex;
-      align-items: flex-start;
-      gap: 8px;
-      margin-top: 4px;
-    }
-    .note .ic {
-      margin-top: 3px;
-      color: var(--cyan);
-    }
-    .kicker {
-      font-size: 11px;
+    .label {
+      display: block;
+      font-size: 12px;
       font-weight: 800;
-      letter-spacing: 0.2em;
+      letter-spacing: 0.14em;
       text-transform: uppercase;
+      color: var(--muted);
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      height: 48px;
+      padding: 0 26px;
+      border: 0;
+      border-radius: 12px;
+      background: linear-gradient(180deg, #1597e6, var(--blue));
+      color: #fff;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-decoration: none;
+      cursor: pointer;
+      box-shadow: 0 6px 20px rgb(0 132 209 / 0.3);
+      transition: filter 0.2s var(--ease);
+    }
+    .btn:hover {
+      filter: brightness(1.12);
+    }
+    .btn.small {
+      height: 40px;
+      padding: 0 18px;
+      font-size: 14px;
+    }
+    .ext {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      align-self: center;
       color: var(--cyan);
+      font-size: 14px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .ext:hover {
+      text-decoration: underline;
     }
 
-    /* Status badge + live dot */
+    /* Status pill */
     .dot {
       position: relative;
       display: inline-block;
@@ -2489,7 +1947,6 @@ export class TournamentsPage extends LitElement {
       height: 8px;
       border-radius: 50%;
       background: var(--live);
-      flex-shrink: 0;
     }
     .dot::after {
       content: "";
@@ -2497,52 +1954,74 @@ export class TournamentsPage extends LitElement {
       inset: 0;
       border-radius: 50%;
       background: var(--live);
-      animation: pulse 1.6s var(--ease) infinite;
+      animation: pulse 2s var(--ease) infinite;
     }
     .status {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      height: 24px;
-      padding: 0 10px;
+      height: 26px;
+      padding: 0 12px;
       border-radius: 999px;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 800;
       letter-spacing: 0.14em;
       text-transform: uppercase;
       background: rgb(255 255 255 / 0.08);
       border: 1px solid var(--line);
-      flex-shrink: 0;
     }
     .status.live {
-      background: rgb(239 68 68 / 0.16);
-      border-color: rgb(239 68 68 / 0.5);
+      background: rgb(239 68 68 / 0.14);
+      border-color: rgb(239 68 68 / 0.45);
       color: #fecaca;
-      box-shadow: 0 0 14px rgb(239 68 68 / 0.25);
-    }
-    .status.upcoming {
-      color: #bae6fd;
-      border-color: rgb(63 169 245 / 0.4);
     }
 
-    /* Glowing frame: a slowly turning gradient behind a 1.5px gap. */
+    /* Crest */
+    .crest {
+      flex-shrink: 0;
+      width: 44px;
+      height: 50px;
+      filter: drop-shadow(0 0 10px rgb(63 169 245 / 0.35));
+    }
+    .crest.lg {
+      width: 64px;
+      height: 72px;
+    }
+
+    /* List: one calm glowing card */
+    .pane.list {
+      max-width: 560px;
+      padding-top: clamp(8px, 5vh, 56px);
+    }
+    .group-title {
+      margin-top: 12px;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      text-align: center;
+      color: var(--muted);
+    }
     .glow-frame {
       position: relative;
       isolation: isolate;
       display: block;
+      width: 100%;
       overflow: hidden;
       padding: 1.5px;
       border: 0;
-      border-radius: 20px;
-      background: rgb(125 211 252 / 0.18);
-      /* Static glow: an animated box-shadow would repaint every frame. */
+      border-radius: 22px;
+      background: rgb(125 211 252 / 0.16);
       box-shadow:
-        0 0 0 1px rgb(63 169 245 / 0.18),
-        0 0 40px rgb(63 169 245 / 0.22),
-        0 0 84px rgb(250 204 21 / 0.08);
+        0 0 0 1px rgb(63 169 245 / 0.12),
+        0 0 36px rgb(63 169 245 / 0.16);
+      cursor: pointer;
+      text-align: center;
+      transition: transform 0.25s var(--ease);
     }
-    /* A size container over the frame, so the turning square inside can be
-       just big enough to cover the frame's diagonal. */
+    .glow-frame:hover {
+      transform: translateY(-2px);
+    }
     .frame-spin {
       position: absolute;
       inset: 0;
@@ -2556,533 +2035,95 @@ export class TournamentsPage extends LitElement {
       left: 50%;
       top: 50%;
       width: calc(100cqw + 100cqh);
-      width: hypot(100cqw, 100cqh);
       aspect-ratio: 1;
       background: conic-gradient(
         from 0deg,
-        transparent 0 6%,
-        rgb(63 169 245 / 0.9) 16%,
-        #a5f3fc 21%,
-        transparent 32% 50%,
-        rgb(250 204 21 / 0.9) 66%,
-        #fef3c7 70%,
+        transparent 0 10%,
+        rgb(63 169 245 / 0.75) 20%,
+        transparent 32% 58%,
+        rgb(250 204 21 / 0.6) 70%,
         transparent 80%
       );
       transform: translate(-50%, -50%);
-      animation: spin 8s linear infinite;
-    }
-    .shine {
-      position: absolute;
-      inset: 0;
-      z-index: 0;
-      pointer-events: none;
-      background: linear-gradient(
-        112deg,
-        transparent 38%,
-        rgb(255 255 255 / 0.07) 50%,
-        transparent 62%
-      );
-      transform: translateX(-100%);
-      animation: sweep 7s ease-in-out infinite;
-    }
-    .t-inner,
-    .hero-inner,
-    .trophy-inner {
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      border-radius: 18.5px;
-      background:
-        radial-gradient(
-          90% 70% at 100% 0%,
-          rgb(0 132 209 / 0.32),
-          transparent 60%
-        ),
-        radial-gradient(
-          60% 60% at 0% 100%,
-          rgb(250 204 21 / 0.07),
-          transparent 70%
-        ),
-        linear-gradient(160deg, #13243f, #0a1424 70%);
-    }
-    .t-inner > *:not(.shine),
-    .hero-inner > *:not(.shine),
-    .trophy-inner > *:not(.shine) {
-      position: relative;
-      z-index: 1;
-    }
-    .crest {
-      flex-shrink: 0;
-      width: 58px;
-      height: 66px;
-      filter: drop-shadow(0 0 14px rgb(63 169 245 / 0.45));
-    }
-    .crest.crest-xl {
-      width: 78px;
-      height: 88px;
-    }
-
-    /* List */
-    .pane.list {
-      max-width: 820px;
-      margin: 0 auto;
-      gap: 22px;
-    }
-    .list-hero {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      padding: 18px 0 4px;
-      text-align: center;
-    }
-    .list-title {
-      margin: 0;
-      font-size: 44px;
-      font-weight: 900;
-      line-height: 1;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      background: linear-gradient(180deg, #fff 30%, #9bd4ff);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-      filter: drop-shadow(0 0 22px rgb(63 169 245 / 0.35));
-    }
-    .list-hero .pane-intro {
-      max-width: 520px;
-    }
-    .group {
-      display: flex;
-      flex-direction: column;
-      align-items: stretch;
-      gap: 12px;
-    }
-    .group-title {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      font-size: 12px;
-      font-weight: 800;
-      letter-spacing: 0.16em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.65);
-    }
-    .count {
-      min-width: 20px;
-      height: 20px;
-      padding: 0 6px;
-      border-radius: 10px;
-      background: rgb(255 255 255 / 0.08);
-      font-size: 11px;
-      font-weight: 800;
-      line-height: 20px;
-      text-align: center;
-      letter-spacing: 0;
-      color: rgb(255 255 255 / 0.8);
-    }
-    .empty {
-      padding: 16px;
-      border-radius: 14px;
-      border: 1px dashed var(--line);
-      color: var(--muted);
-      font-size: 13px;
-      text-align: center;
-    }
-    .empty-row {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 8px;
-    }
-    .empty-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 12px 6px 14px;
-      border-radius: 999px;
-      border: 1px dashed var(--line-2);
-      color: var(--muted);
-      font-size: 12px;
-    }
-    .empty-pill b {
-      color: rgb(255 255 255 / 0.75);
-      font-size: 11px;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-    }
-    .t-card {
-      width: 100%;
-      text-align: start;
-      cursor: pointer;
-      transition: transform 0.3s var(--ease);
-    }
-    .t-card:hover,
-    .t-card:focus-visible {
-      transform: translateY(-3px);
-    }
-    .t-card:focus-visible {
-      outline: 2px solid var(--cyan);
-      outline-offset: 3px;
-    }
-    @media (forced-colors: active) {
-      .t-card:focus-visible {
-        outline-color: CanvasText;
-      }
+      animation: spin 14s linear infinite;
     }
     .t-inner {
-      gap: 14px;
-      padding: 20px 22px;
-    }
-    .t-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .org {
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.55);
-    }
-    .t-brand {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-    }
-    .t-titles {
       display: flex;
       flex-direction: column;
-      gap: 4px;
-      min-width: 0;
+      align-items: center;
+      gap: 18px;
+      padding: 32px 28px 30px;
+      border-radius: 20.5px;
+      background:
+        radial-gradient(
+          90% 60% at 50% 0%,
+          rgb(0 132 209 / 0.22),
+          transparent 70%
+        ),
+        linear-gradient(170deg, #13243f, #0a1424 75%);
     }
     .t-name {
       font-size: 26px;
       font-weight: 900;
-      line-height: 1.12;
-      text-shadow: 0 2px 18px rgb(0 0 0 / 0.4);
-    }
-    .t-sub {
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--aqua);
-    }
-    .chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      height: 30px;
-      padding: 0 11px;
-      border-radius: 9px;
-      border: 1px solid var(--line);
-      background: rgb(255 255 255 / 0.05);
-      font-size: 12.5px;
-      font-weight: 700;
-    }
-    .chip .ic {
-      font-size: 15px;
-      color: var(--cyan);
-    }
-    .chip.gold {
-      border-color: rgb(250 204 21 / 0.4);
-      background: rgb(250 204 21 / 0.08);
-      color: var(--gold-soft);
-    }
-    .chip.gold .ic {
-      color: var(--gold);
-    }
-    .next-up {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 8px 12px;
-      padding: 10px 14px;
-      border-radius: 12px;
-      border: 1px solid rgb(63 169 245 / 0.35);
-      background: linear-gradient(
-        90deg,
-        rgb(63 169 245 / 0.16),
-        rgb(63 169 245 / 0.03)
-      );
-    }
-    .next-label {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 11px;
-      font-weight: 900;
-      letter-spacing: 0.16em;
-      text-transform: uppercase;
-      color: var(--cyan);
-    }
-    .next-label .ic {
-      color: var(--gold);
-      font-size: 14px;
-    }
-    .next-date {
-      font-size: 15px;
-      font-weight: 900;
-    }
-    .next-stages {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px 12px;
-    }
-    .next-stage {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 13px;
-      font-weight: 700;
-      color: rgb(255 255 255 / 0.85);
-    }
-    .mini-title,
-    .card-title {
-      font-size: 12px;
-      font-weight: 800;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.55);
-    }
-    .days {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-top: -6px;
-    }
-    .day {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 5px 10px;
-      border-radius: 8px;
-      background: rgb(255 255 255 / 0.04);
-      border: 1px solid var(--line);
-      font-size: 12px;
-      color: rgb(255 255 255 / 0.75);
-    }
-    .day b {
+      line-height: 1.2;
       color: #fff;
+      text-wrap: balance;
     }
-    .day.now {
-      border-color: rgb(63 169 245 / 0.6);
-      background: rgb(63 169 245 / 0.12);
-    }
-    .swatch {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 2px;
-      background: currentColor;
-      flex-shrink: 0;
-    }
-    .emea .swatch,
-    .rtag.emea {
-      background: var(--emea);
-    }
-    .na .swatch,
-    .rtag.na {
-      background: var(--na);
-    }
-    .apac .swatch,
-    .rtag.apac {
-      background: var(--apac);
-    }
-    .rtag.ir,
-    .ir .swatch {
-      background: var(--ir);
-    }
-    .all .swatch {
-      background: var(--gold-soft);
-    }
-    .today {
-      padding: 1px 6px;
-      border-radius: 6px;
-      background: var(--blue);
-      color: #fff;
-      font-size: 10px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
-    .t-foot {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-      padding-top: 14px;
+    .facts {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      width: 100%;
       border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
     }
-    .cta {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 10px 16px;
-      border-radius: 11px;
-      background: linear-gradient(180deg, #1597e5, var(--blue));
-      color: #fff;
-      font-size: 13px;
-      font-weight: 900;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      white-space: nowrap;
-      box-shadow:
-        0 0 0 1px rgb(125 211 252 / 0.35) inset,
-        0 6px 20px rgb(0 132 209 / 0.4);
-      transition:
-        box-shadow 0.25s var(--ease),
-        transform 0.25s var(--ease);
-    }
-    .cta .arw {
-      transition: transform 0.25s var(--ease);
-    }
-    .t-card:hover .cta {
-      box-shadow:
-        0 0 0 1px rgb(125 211 252 / 0.6) inset,
-        0 8px 28px rgb(0 132 209 / 0.6);
-    }
-    .t-card:hover .cta .arw {
-      transform: translateX(3px);
-    }
-    [dir="rtl"] .t-card:hover .cta .arw {
-      transform: scaleX(-1) translateX(3px);
-    }
-
-    /* Info header */
-    .hero {
-      flex-shrink: 0;
-    }
-    .hero-inner {
-      gap: 16px;
-      padding: 22px 22px 18px;
-      background:
-        repeating-linear-gradient(
-          90deg,
-          rgb(255 255 255 / 0.025) 0 1px,
-          transparent 1px 44px
-        ),
-        radial-gradient(
-          70% 90% at 100% 0%,
-          rgb(0 132 209 / 0.38),
-          transparent 60%
-        ),
-        radial-gradient(
-          50% 70% at 0% 100%,
-          rgb(250 204 21 / 0.08),
-          transparent 70%
-        ),
-        linear-gradient(160deg, #13243f, #0a1424 70%);
-    }
-    .hero-brand {
-      display: flex;
-      align-items: center;
-      gap: 18px;
-    }
-    .hero-titles {
+    .fact {
       display: flex;
       flex-direction: column;
+      justify-content: space-between;
       gap: 6px;
-      min-width: 0;
+      padding: 16px 6px;
     }
-    .hero-top {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 10px;
+    .fact + .fact {
+      border-inline-start: 1px solid var(--line);
     }
-    h2 {
-      margin: 0;
-      font-size: 30px;
-      font-weight: 900;
-      line-height: 1.1;
-      text-shadow: 0 2px 22px rgb(0 0 0 / 0.45);
+    .lbl-short {
+      display: none;
     }
-    .stats {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      gap: 8px;
-    }
-    .stat {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 10px 12px;
-      border-radius: 12px;
-      background: rgb(4 10 20 / 0.45);
-      border: 1px solid var(--line);
-      min-width: 0;
-    }
-    .stat-ic {
-      display: grid;
-      place-items: center;
-      width: 34px;
-      height: 34px;
-      flex-shrink: 0;
-      border-radius: 10px;
-      background: rgb(63 169 245 / 0.14);
-      color: var(--cyan);
-      font-size: 18px;
-    }
-    .stat.gold .stat-ic {
-      background: rgb(250 204 21 / 0.14);
-      color: var(--gold);
-    }
-    .stat-text {
-      display: flex;
-      flex-direction: column;
-      flex: 1;
-      min-width: 0;
-    }
-    .stat-label {
-      font-size: 10px;
-      font-weight: 800;
+    .fact-label {
+      font-size: 12px;
+      font-weight: 700;
       letter-spacing: 0.1em;
       text-transform: uppercase;
-      color: rgb(255 255 255 / 0.5);
-      /* Wrap rather than cut a label off ("Current week"). */
-      overflow-wrap: anywhere;
-      line-height: 1.3;
-    }
-    .stat-value {
-      font-size: 17px;
-      font-weight: 900;
-      line-height: 1.25;
-      overflow-wrap: anywhere;
-    }
-    .stat.gold .stat-value {
-      color: var(--gold-soft);
-    }
-    .stat-sub {
-      font-size: 11px;
-      line-height: 1.3;
       color: var(--muted);
     }
+    .fact-value {
+      font-size: 20px;
+      font-weight: 800;
+      color: #fff;
+    }
+    .fact:first-child .fact-value {
+      color: var(--gold);
+    }
 
-    /* Tabs */
-    .tabs {
+    /* Info page: tabs stay on top while the page scrolls */
+    .tabs-bar {
       position: sticky;
-      top: -18px;
-      z-index: 2;
+      top: -24px;
+      z-index: 3;
+      margin: -24px -28px 20px;
+      padding: 16px 28px 12px;
+      background: #0b1628;
+      box-shadow: 0 12px 14px -12px rgb(0 0 0 / 0.7);
+    }
+    .tabs {
       display: flex;
-      gap: 2px;
-      margin: 14px -20px 16px;
-      padding: 0 14px;
-      background: rgb(10 19 34 / 0.92);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      border-bottom: 1px solid var(--line);
+      gap: 4px;
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 4px;
+      border-radius: 14px;
+      background: rgb(255 255 255 / 0.04);
+      border: 1px solid var(--line);
       overflow-x: auto;
       scrollbar-width: none;
     }
@@ -3090,1705 +2131,612 @@ export class TournamentsPage extends LitElement {
       display: none;
     }
     .tabs button {
-      position: relative;
-      flex-shrink: 0;
-      padding: 14px 12px;
+      flex: 1 0 auto;
+      height: 42px;
+      padding: 0 14px;
       border: 0;
-      background: none;
-      color: rgb(255 255 255 / 0.6);
-      font-size: 12.5px;
-      font-weight: 800;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      white-space: nowrap;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 15px;
+      font-weight: 700;
       cursor: pointer;
-      transition: color 0.2s var(--ease);
+      white-space: nowrap;
+      transition:
+        background 0.2s var(--ease),
+        color 0.2s var(--ease);
     }
-    .tabs button:focus-visible {
-      outline-offset: -4px;
-      border-radius: 8px;
-    }
-    .tabs button:hover,
-    .tabs button.active {
+    .tabs button:hover {
       color: #fff;
     }
     .tabs button.active {
-      text-shadow: 0 0 12px rgb(63 169 245 / 0.6);
-    }
-    .tabs button::after {
-      content: "";
-      position: absolute;
-      left: 10px;
-      right: 10px;
-      bottom: 0;
-      height: 3px;
-      border-radius: 3px 3px 0 0;
-      background: linear-gradient(90deg, var(--aqua), var(--cyan));
-      box-shadow: 0 0 12px rgb(63 169 245 / 0.8);
-      transform: scaleX(0);
-      transition: transform 0.25s var(--ease);
-    }
-    .tabs button.active::after {
-      transform: scaleX(1);
+      background: rgb(63 169 245 / 0.18);
+      color: #fff;
     }
 
-    /* Cards and callouts */
-    .card {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      padding: 18px 20px;
-      border-radius: 16px;
-      border: 1px solid var(--line);
-      background:
-        linear-gradient(180deg, rgb(255 255 255 / 0.045), transparent 60%),
-        rgb(255 255 255 / 0.015);
-      min-width: 0;
-    }
-    .card-title {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 8px;
+    /* Overview */
+    .lead {
+      font-size: 17px;
+      line-height: 1.55;
       color: rgb(255 255 255 / 0.85);
     }
-    .head-ic {
-      display: inline-grid;
-      place-items: center;
-      width: 26px;
-      height: 26px;
-      border-radius: 8px;
-      background: rgb(63 169 245 / 0.14);
-      color: var(--cyan);
-      font-size: 15px;
+    .next-card {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 24px;
+      border-radius: 18px;
+      border: 1px solid rgb(63 169 245 / 0.35);
+      background:
+        radial-gradient(
+          80% 80% at 100% 0%,
+          rgb(0 132 209 / 0.2),
+          transparent 70%
+        ),
+        var(--card);
+      box-shadow: 0 0 30px rgb(63 169 245 / 0.1);
     }
-    .head-ic.gold {
-      background: rgb(250 204 21 / 0.14);
-      color: var(--gold);
+    .big-date {
+      font-size: 34px;
+      font-weight: 900;
+      line-height: 1.1;
+      color: #fff;
     }
-    .card-title .fmt {
-      margin-inline-start: auto;
+    .next-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
     }
-    .rtag {
-      display: inline-block;
-      width: 10px;
-      height: 10px;
-      border-radius: 3px;
-      flex-shrink: 0;
-    }
-    .callout {
+    .next-list li {
       display: flex;
       align-items: flex-start;
       gap: 12px;
-      padding: 14px 16px;
-      border-radius: 14px;
-      border: 1px solid rgb(63 169 245 / 0.35);
-      background: rgb(63 169 245 / 0.07);
+      font-size: 17px;
     }
-    .callout.warn {
-      border-color: rgb(250 204 21 / 0.35);
-      background: rgb(250 204 21 / 0.06);
+    .next-list .swatch {
+      margin-top: 6px;
     }
-    .callout-ic {
-      display: grid;
-      place-items: center;
-      width: 32px;
-      height: 32px;
-      flex-shrink: 0;
-      border-radius: 10px;
-      background: rgb(250 204 21 / 0.14);
-      color: var(--gold);
-      font-size: 18px;
-    }
-    .callout-title {
-      margin-bottom: 4px;
-      font-size: 13px;
-      font-weight: 900;
-    }
-    .callout p {
-      font-size: 13.5px;
-      line-height: 1.55;
-      color: rgb(255 255 255 / 0.8);
-    }
-    .duo-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px;
-      align-items: start;
-    }
-
-    /* Region slot pills */
-    .qs {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .q {
-      --c: #fff;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 8px;
-      border-radius: 7px;
-      border: 1px solid color-mix(in srgb, var(--c) 55%, transparent);
-      background: color-mix(in srgb, var(--c) 14%, transparent);
-      font-size: 12px;
-      font-weight: 800;
-      white-space: nowrap;
-    }
-    .q small {
-      font-size: 9.5px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.6);
-    }
-    .q.emea {
-      --c: var(--emea);
-    }
-    .q.na {
-      --c: var(--na);
-    }
-    .q.apac {
-      --c: var(--apac);
-    }
-    .q.ir {
-      --c: var(--ir);
-    }
-
-    /* Overview: road to the title */
-    .flow {
-      display: grid;
-      grid-template-columns: minmax(0, 1.25fr) 34px minmax(0, 1fr) 34px minmax(
-          0,
-          1fr
-        );
-      align-items: center;
-      gap: 8px;
-    }
-    .flow-col {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      min-width: 0;
-    }
-    .flow-step {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 11px;
-      font-weight: 900;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.6);
-    }
-    .flow-step span {
-      display: grid;
-      place-items: center;
-      width: 20px;
-      height: 20px;
-      border-radius: 50%;
-      background: rgb(63 169 245 / 0.2);
-      color: var(--cyan);
-      font-size: 11px;
-      letter-spacing: 0;
-    }
-    .flow-step.gold {
-      color: var(--gold-soft);
-    }
-    .flow-step.gold span {
-      background: rgb(250 204 21 / 0.2);
-      color: var(--gold);
-    }
-    .flow-region,
-    .flow-box {
-      --c: var(--line-2);
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-      padding: 10px 12px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      border-inline-start: 3px solid var(--c);
-      background: rgb(0 0 0 / 0.22);
-    }
-    .flow-region.emea {
-      --c: var(--emea);
-    }
-    .flow-region.na {
-      --c: var(--na);
-    }
-    .flow-region.apac {
-      --c: var(--apac);
-    }
-    .fr-head {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-      font-size: 13px;
-    }
-    .fr-full {
-      font-size: 11px;
-      color: var(--muted);
-    }
-    .fr-cap {
-      font-size: 12px;
-      line-height: 1.4;
-      color: rgb(255 255 255 / 0.7);
-    }
-    .flow-box.ir {
-      --c: var(--ir);
-      background: rgb(192 132 252 / 0.07);
-      box-shadow: 0 0 24px rgb(192 132 252 / 0.08);
-    }
-    .flow-box.gf {
-      --c: var(--gold);
-      background: linear-gradient(
-        180deg,
-        rgb(250 204 21 / 0.08),
-        rgb(250 204 21 / 0.02)
-      );
-      box-shadow: 0 0 28px rgb(250 204 21 / 0.08);
-    }
-    .flow-out {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      color: var(--ir);
-    }
-    .flow-champ {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 12px;
-      font-weight: 800;
-      color: var(--gold-soft);
-    }
-    .flow-champ .ic {
-      font-size: 18px;
-      color: var(--gold);
-      filter: drop-shadow(0 0 6px rgb(250 204 21 / 0.6));
-    }
-    .flow-arrow {
-      display: grid;
-      place-items: center;
-      align-self: center;
-      width: 34px;
-      height: 34px;
-      border-radius: 50%;
-      border: 1px solid var(--line-2);
-      background: rgb(255 255 255 / 0.04);
-      color: var(--cyan);
-      font-size: 16px;
-    }
-    [dir="rtl"] .flow-arrow .ic,
-    [dir="rtl"] .merge-arrow .ic {
-      transform: scaleX(-1);
-    }
-    .gf-slots,
-    .field {
-      margin: 0;
-      padding: 0;
-      list-style: none;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .slot {
-      --c: #fff;
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 4px 10px;
-      padding: 8px 12px;
-      border-radius: 10px;
-      border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
-      background: linear-gradient(
-        90deg,
-        color-mix(in srgb, var(--c) 18%, transparent),
-        transparent
-      );
-    }
-    .slot.emea {
-      --c: var(--emea);
-    }
-    .slot.apac {
-      --c: var(--apac);
-    }
-    .slot.ir {
-      --c: var(--ir);
-    }
-    .slot-num {
-      font-size: 11px;
-      font-weight: 900;
-      color: var(--c);
-      font-variant-numeric: tabular-nums;
-    }
-    .slot-name {
-      font-size: 13px;
-      font-weight: 800;
-    }
-    .slot-from {
-      margin-inline-start: auto;
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    /* Facts */
-    .facts {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
-    }
-    .fact {
+    .next-text {
       display: flex;
       flex-direction: column;
       gap: 2px;
-      padding: 14px;
+    }
+    .next-text .muted {
+      font-size: 14px;
+      line-height: 1.4;
+    }
+    .next-list li.done-note {
+      font-size: 14px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+    .then {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 15px;
+      color: var(--muted);
+    }
+    .then .ic {
+      color: var(--gold);
+    }
+    .next-card .btn {
+      margin-top: 6px;
+    }
+    .prize-row {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 20px 24px;
+      border-radius: 18px;
+      border: 1px solid rgb(250 204 21 / 0.3);
+      background: rgb(250 204 21 / 0.05);
+    }
+    .prize-row > span:last-child {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      column-gap: 12px;
+      row-gap: 2px;
+      font-size: 15px;
+    }
+    .prize-row .label {
+      flex-basis: 100%;
+    }
+    .prize-ic {
+      display: grid;
+      place-items: center;
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      background: rgb(250 204 21 / 0.12);
+      color: var(--gold);
+      font-size: 24px;
+      flex-shrink: 0;
+    }
+    .prize-amount {
+      font-size: 28px;
+      font-weight: 900;
+      color: var(--gold);
+    }
+
+    /* Bracket */
+    .gf {
+      padding: 20px;
+      border-radius: 18px;
+      border: 1px solid rgb(250 204 21 / 0.3);
+      background: rgb(250 204 21 / 0.04);
+    }
+    .gf-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px 12px;
+      margin-bottom: 14px;
+      font-size: 14px;
+    }
+    .gf-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 18px;
+      font-weight: 900;
+      color: var(--gold);
+    }
+    .gf-slots {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+    .gf-slot {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px dashed var(--line-2);
+      background: rgb(0 0 0 / 0.15);
+    }
+    .gf-slot.won {
+      border: 1px solid rgb(250 204 21 / 0.6);
+      background: rgb(250 204 21 / 0.08);
+    }
+    .gf-id {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: var(--c);
+    }
+    .gf-team {
+      font-size: 20px;
+      font-weight: 900;
+      color: var(--muted);
+    }
+    .gf-slot.won .gf-team {
+      color: #fff;
+    }
+    .gf-from {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .champ {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 14px;
+      font-size: 16px;
+      color: var(--gold);
+    }
+    .res-region,
+    .team-region {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    h4 {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 16px;
+      font-weight: 800;
+      color: #fff;
+    }
+    h4 .muted {
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .done-ic {
+      display: inline-flex;
+      margin-top: 3px;
+      color: var(--good);
+    }
+    .next-chip {
+      display: inline-flex;
+      align-self: flex-start;
+      align-items: center;
+      height: 22px;
+      padding: 0 9px;
+      border-radius: 999px;
+      background: var(--cyan);
+      color: #04263d;
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: var(--card-2);
+      border: 1px solid var(--line);
+      font-size: 14px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .tag.open {
+      color: var(--muted);
+      border-style: dashed;
+    }
+    .tag.win {
+      border-color: rgb(134 239 172 / 0.6);
+      background: rgb(134 239 172 / 0.12);
+      color: var(--good);
+    }
+    .wins {
+      min-width: 18px;
+      padding: 0 5px;
+      border-radius: 5px;
+      background: rgb(0 0 0 / 0.3);
+      font-size: 12px;
+      text-align: center;
+      color: rgb(255 255 255 / 0.85);
+    }
+
+    /* Results */
+    .filters {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .filters::-webkit-scrollbar {
+      display: none;
+    }
+    .filter {
+      display: inline-flex;
+      align-items: center;
+      height: 38px;
+      padding: 0 16px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      color: var(--muted);
+      font-size: 14px;
+      font-weight: 700;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .filter[aria-pressed="true"] {
+      border-color: var(--c, var(--aqua));
+      background: rgb(255 255 255 / 0.08);
+      color: #fff;
+    }
+    details {
       border-radius: 14px;
       border: 1px solid var(--line);
       background: var(--card);
     }
-    .fact-ic {
-      display: grid;
-      place-items: center;
-      width: 32px;
-      height: 32px;
-      margin-bottom: 6px;
-      border-radius: 10px;
-      background: rgb(63 169 245 / 0.14);
-      color: var(--cyan);
-      font-size: 17px;
-    }
-    .fact.gold .fact-ic {
-      background: rgb(250 204 21 / 0.14);
-      color: var(--gold);
-    }
-    .fact-value {
-      font-size: 28px;
-      font-weight: 900;
-      line-height: 1.1;
-    }
-    .fact.gold .fact-value {
-      color: var(--gold-soft);
-    }
-    .fact-label {
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-    }
-    .fact-note {
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    /* Format */
-    .fmt {
-      display: inline-flex;
-      align-items: center;
-      height: 22px;
-      padding: 0 8px;
-      border-radius: 6px;
-      font-size: 11px;
-      font-weight: 900;
-      letter-spacing: 0.04em;
-      white-space: nowrap;
-      text-transform: none;
-      border: 1px solid rgb(125 211 252 / 0.45);
-      background: rgb(63 169 245 / 0.15);
-      color: var(--cyan);
-    }
-    .fmt.sd {
-      border-color: rgb(248 113 113 / 0.5);
-      background: rgb(239 68 68 / 0.14);
-      color: #fca5a5;
-    }
-    .fmt.ft2wp,
-    .fmt.ft2wpp {
-      border-color: rgb(192 132 252 / 0.5);
-      background: rgb(192 132 252 / 0.14);
-      color: #e9d5ff;
-    }
-    .fmt.bo3 {
-      border-color: rgb(52 211 153 / 0.5);
-      background: rgb(52 211 153 / 0.12);
-      color: #a7f3d0;
-    }
-    .fmt.match {
-      border-color: var(--line-2);
-      background: rgb(255 255 255 / 0.07);
-      color: rgb(255 255 255 / 0.85);
-    }
-    .region-card {
-      --c: var(--line-2);
-      border-top: 3px solid var(--c);
-    }
-    .region-card.emea {
-      --c: var(--emea);
-    }
-    .region-card.na {
-      --c: var(--na);
-    }
-    .region-card.apac {
-      --c: var(--apac);
-    }
-    .rc-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 6px 12px;
-    }
-    .rc-name {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 15px;
-      font-weight: 900;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-    }
-    .rc-name .swatch {
-      width: 10px;
-      height: 10px;
-    }
-    .rc-goal {
-      padding: 3px 10px;
-      border-radius: 999px;
-      border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
-      background: color-mix(in srgb, var(--c) 12%, transparent);
-      font-size: 12px;
-      font-weight: 800;
-    }
-    .steps {
-      display: grid;
-      grid-template-columns: repeat(var(--n), minmax(0, 1fr));
-      gap: 26px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-    .step {
-      position: relative;
+    .res-next {
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      padding: 12px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: rgb(0 0 0 / 0.22);
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      border: 1px solid rgb(63 169 245 / 0.35);
+      background: rgb(63 169 245 / 0.06);
+      font-size: 15px;
+      color: rgb(255 255 255 / 0.85);
     }
-    .step:not(:last-child)::after {
-      content: "";
-      position: absolute;
-      top: 50%;
-      inset-inline-end: -20px;
-      width: 14px;
-      height: 14px;
-      border-top: 2px solid color-mix(in srgb, var(--c) 80%, transparent);
-      border-inline-end: 2px solid color-mix(in srgb, var(--c) 80%, transparent);
-      transform: translateY(-50%) rotate(45deg);
+    .res-next.done {
+      flex-direction: row;
+      align-items: flex-start;
+      gap: 10px;
+      border-color: var(--line);
+      background: var(--card);
+      color: var(--muted);
     }
-    [dir="rtl"] .step:not(:last-child)::after {
-      transform: translateY(-50%) rotate(-45deg);
+    .res-next.done .done-ic {
+      margin-top: 2px;
     }
-    .step-top {
+    .res-next-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+    }
+    .res-next-head b {
+      font-size: 16px;
+      color: #fff;
+    }
+    summary {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 6px;
+      gap: 12px;
+      min-height: 56px;
+      padding: 10px 16px;
+      cursor: pointer;
+      list-style: none;
     }
-    .step-n {
+    summary::-webkit-details-marker {
+      display: none;
+    }
+    .chev {
+      display: inline-flex;
+      margin-inline-start: auto;
+      color: var(--muted);
+      transition: transform 0.2s var(--ease);
+    }
+    details[open] > summary .chev {
+      transform: rotate(90deg);
+    }
+    .res-ic {
       display: grid;
       place-items: center;
       width: 22px;
       height: 22px;
       border-radius: 50%;
-      background: color-mix(in srgb, var(--c) 22%, transparent);
-      color: var(--c);
-      font-size: 11px;
-      font-weight: 900;
-    }
-    .fmts {
-      display: inline-flex;
-      flex-wrap: wrap;
-      gap: 4px;
-    }
-    .step-name {
-      font-size: 14px;
-      font-weight: 900;
-      line-height: 1.25;
-    }
-    .step-field {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      color: rgb(255 255 255 / 0.65);
-    }
-    .step-field .ic {
-      color: var(--c);
-    }
-    .step-note {
-      font-size: 11.5px;
-      color: #e9d5ff;
-    }
-    .outs {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-      margin: 4px 0 0;
-      padding: 8px 0 0;
-      border-top: 1px solid var(--line);
-      list-style: none;
-    }
-    .outs li {
-      display: flex;
-      align-items: flex-start;
-      gap: 7px;
-      font-size: 12.5px;
-      line-height: 1.35;
-      color: rgb(255 255 255 / 0.82);
-    }
-    .out-ic {
-      display: grid;
-      place-items: center;
-      width: 18px;
-      height: 18px;
+      border: 2px solid var(--line-2);
       flex-shrink: 0;
-      border-radius: 5px;
-      font-size: 12px;
-      background: rgb(255 255 255 / 0.08);
-      color: rgb(255 255 255 / 0.7);
-    }
-    [dir="rtl"] .out-ic.adv .ic,
-    [dir="rtl"] .out-ic.po .ic,
-    [dir="rtl"] .scen-out .ic {
-      transform: scaleX(-1);
-    }
-    .out-ic.gf {
-      background: rgb(250 204 21 / 0.18);
-      color: var(--gold);
-    }
-    .outs li.gf {
-      color: var(--gold-soft);
-      font-weight: 700;
-    }
-    .out-ic.po {
-      background: rgb(192 132 252 / 0.18);
-      color: var(--ir);
-    }
-    .out-ic.adv {
-      background: rgb(63 169 245 / 0.16);
-      color: var(--cyan);
-    }
-    .out-ic.out {
-      background: rgb(239 68 68 / 0.16);
-      color: #fca5a5;
-    }
-    .outs li.out,
-    .outs li.info {
-      color: var(--muted);
-    }
-    .merge {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto minmax(0, 0.8fr);
-      align-items: center;
-      gap: 10px;
-    }
-    .merge-in {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-    .merge-in li {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .merge-in .q {
-      min-width: 58px;
-      justify-content: center;
-    }
-    .merge-arrow {
-      color: var(--ir);
-      font-size: 20px;
-    }
-    .merge-out {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 6px;
-      padding: 12px;
-      border-radius: 12px;
-      border: 1px solid rgb(192 132 252 / 0.45);
-      background: rgb(192 132 252 / 0.1);
-      box-shadow: 0 0 24px rgb(192 132 252 / 0.12);
-    }
-    .merge-out b {
-      font-size: 14px;
-      color: #e9d5ff;
-    }
-    .merge-out span:last-child {
-      font-size: 12px;
-      color: rgb(255 255 255 / 0.7);
-    }
-    .tbd {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 8px 12px;
-      border-radius: 10px;
-      border: 1px dashed rgb(250 204 21 / 0.4);
-      color: var(--gold-soft);
-      font-size: 12.5px;
-      font-weight: 700;
-    }
-    .gf-card {
-      border-color: rgb(250 204 21 / 0.22);
-    }
-    .struck {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-    .struck li {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      border: 1px solid rgb(239 68 68 / 0.3);
-      background: rgb(239 68 68 / 0.06);
-      font-size: 12.5px;
-      color: rgb(255 255 255 / 0.6);
-    }
-    .struck .ic {
-      color: #f87171;
-    }
-    .struck s {
-      text-decoration-color: rgb(248 113 113 / 0.8);
-    }
-
-    /* Rules */
-    .gloss {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 10px;
-    }
-    .gl {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      padding: 12px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: rgb(0 0 0 / 0.22);
-    }
-    .gl-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .gl b {
-      font-size: 13.5px;
-    }
-    .gl p {
-      font-size: 12.5px;
-      line-height: 1.45;
-      color: rgb(255 255 255 / 0.75);
-    }
-    .gl .gl-used {
-      font-size: 11.5px;
-      color: var(--muted);
-    }
-    .gl-used span {
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      font-size: 10px;
-      color: rgb(255 255 255 / 0.5);
-    }
-    .pips {
-      display: inline-flex;
-      gap: 4px;
-    }
-    .pips i {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: var(--cyan);
-      box-shadow: 0 0 6px rgb(125 211 252 / 0.6);
-    }
-    .pips i.off {
-      background: transparent;
-      border: 1.5px solid rgb(255 255 255 / 0.3);
-      box-shadow: none;
-    }
-    .scens {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
-    }
-    .scen {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      padding: 12px;
-      border-radius: 12px;
-      border: 1px solid rgb(192 132 252 / 0.25);
-      background: linear-gradient(
-        180deg,
-        rgb(192 132 252 / 0.08),
-        rgb(0 0 0 / 0.15)
-      );
-    }
-    .scen-top {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .scen-id {
-      display: grid;
-      place-items: center;
-      width: 26px;
-      height: 26px;
-      border-radius: 8px;
-      background: var(--ir);
-      color: #1e0b33;
-      font-size: 14px;
-      font-weight: 900;
-    }
-    .scen-when {
       font-size: 13px;
-      font-weight: 900;
     }
-    .games {
-      display: flex;
-      gap: 4px;
+    .res .res-ic {
+      border-color: var(--good);
+      color: var(--good);
     }
-    .games i {
-      display: grid;
-      place-items: center;
-      flex: 1;
-      height: 18px;
-      border-radius: 5px;
-      border: 1px solid var(--line);
-      font-size: 10px;
-      font-style: normal;
-      font-weight: 800;
-      color: rgb(255 255 255 / 0.3);
-    }
-    .games i.on {
-      border-color: rgb(192 132 252 / 0.5);
-      background: rgb(192 132 252 / 0.25);
-      color: #fff;
-    }
-    .scen-if {
-      font-size: 12.5px;
-      font-weight: 800;
-      color: #e9d5ff;
-    }
-    .scen-out,
-    .ticks,
-    .dos,
-    .checkin,
-    .rules,
-    .form-card ul {
+    .res-main {
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-    .scen-out li,
-    .ticks li,
-    .dos li {
-      display: flex;
-      align-items: flex-start;
-      gap: 8px;
-      font-size: 12.5px;
-      line-height: 1.4;
-      color: rgb(255 255 255 / 0.82);
-    }
-    .scen-out .ic {
-      margin-top: 2px;
-      color: var(--ir);
-    }
-    .ticks li {
-      font-size: 13.5px;
-    }
-    .ticks .ic {
-      margin-top: 2px;
-      color: var(--good);
+      gap: 2px;
+      min-width: 0;
       font-size: 15px;
     }
-    .ticks.plain .ic {
-      color: var(--cyan);
-    }
-    .dos li {
-      padding: 8px 10px;
-      border-radius: 10px;
-      font-size: 13px;
-      background: rgb(255 255 255 / 0.03);
-    }
-    .dos .ic {
-      margin-top: 1px;
-      font-size: 16px;
-    }
-    .dos .do .ic {
-      color: var(--good);
-    }
-    .dos .dont .ic {
-      color: #f87171;
-    }
-    .dos .warn .ic {
-      color: var(--gold);
-    }
-    .cmp {
-      display: flex;
-      flex-direction: column;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      overflow: hidden;
-    }
-    .cmp-row {
-      display: grid;
-      grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
-      align-items: center;
-    }
-    .cmp-row > span {
-      padding: 10px 12px;
+    .res-main .muted {
       font-size: 13px;
     }
-    .cmp-row:not(.cmp-head) {
-      border-top: 1px solid var(--line);
-    }
-    .cmp-head > span {
-      font-size: 10.5px;
-      font-weight: 800;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.55);
-      text-align: center;
-    }
-    .cmp-head {
-      background: rgb(255 255 255 / 0.04);
-    }
-    .cmp-label {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      color: rgb(255 255 255 / 0.82);
-    }
-    .cmp-label .ic {
-      font-size: 16px;
-      color: var(--cyan);
-    }
-    .cmp-val {
-      text-align: center;
-      font-weight: 900;
-    }
-    .cmp-row.diff .cmp-val {
-      color: var(--gold-soft);
-    }
-    .cmp-row.diff {
-      background: rgb(250 204 21 / 0.04);
-    }
-
-    /* Schedule timeline */
-    .title-week {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      margin-inline-start: auto;
-      padding: 3px 10px;
-      border-radius: 999px;
-      border: 1px solid rgb(239 68 68 / 0.45);
-      background: rgb(239 68 68 / 0.12);
-      color: #fecaca;
-      font-size: 11px;
-    }
-    .tl {
-      display: grid;
-      grid-auto-flow: column;
-      grid-auto-columns: minmax(0, 1fr);
-      margin: 6px 0 0;
-      padding: 0;
-      list-style: none;
-    }
-    .tl-node {
-      position: relative;
+    .res-body {
       display: flex;
       flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      padding: 0 4px;
-      text-align: center;
+      gap: 14px;
+      padding: 4px 16px 16px;
     }
-    /* Track segment from this node to the next. */
-    .tl-node::before {
-      content: "";
-      position: absolute;
-      top: 37px;
-      inset-inline-start: 50%;
-      width: 100%;
-      height: 2px;
-      background: repeating-linear-gradient(
-        90deg,
-        rgb(255 255 255 / 0.25) 0 6px,
-        transparent 6px 11px
-      );
-    }
-    .tl-node.done::before {
-      background: linear-gradient(90deg, var(--good), var(--aqua));
-      box-shadow: 0 0 8px rgb(63 169 245 / 0.5);
-    }
-    .tl-node:last-child::before {
-      display: none;
-    }
-    .tl-date {
-      height: 18px;
-      font-size: 12px;
-      font-weight: 900;
-      white-space: nowrap;
-    }
-    .tl-dot {
-      position: relative;
-      z-index: 1;
-      display: grid;
-      place-items: center;
-      width: 26px;
-      height: 26px;
-      border-radius: 50%;
-      border: 2px solid rgb(255 255 255 / 0.3);
-      background: #0c1729;
-      font-size: 13px;
-    }
-    .tl-node.done .tl-dot {
-      border-color: var(--good);
-      background: #0f2a22;
-      color: var(--good);
-    }
-    .tl-node.next .tl-dot {
-      border-color: var(--aqua);
-      box-shadow: 0 0 0 4px rgb(63 169 245 / 0.2);
-      animation: ring 2s ease-in-out infinite;
-    }
-    .tl-node.final .tl-dot {
-      width: 32px;
-      height: 32px;
-      margin-top: -3px;
-      border-color: var(--gold);
-      color: var(--gold);
-      box-shadow: 0 0 16px rgb(250 204 21 / 0.4);
-    }
-    .tl-node.marker .tl-dot {
-      width: 14px;
-      height: 14px;
-      margin: 6px 0;
-      border: 0;
-      background: var(--blue);
-      box-shadow: 0 0 0 5px rgb(0 132 209 / 0.3);
-    }
-    .tl-node.marker .tl-date {
-      color: var(--cyan);
-    }
-    .tl-body {
+    .match {
       display: flex;
       flex-direction: column;
-      align-items: center;
-      gap: 6px;
-    }
-    .tl-state {
-      padding: 1px 7px;
-      border-radius: 6px;
-      border: 1px solid var(--line);
-      font-size: 9.5px;
-      font-weight: 900;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    .tl-state.done {
-      color: var(--good);
-      border-color: rgb(134 239 172 / 0.35);
-    }
-    .tl-state.next {
-      color: #fff;
-      border-color: transparent;
-      background: var(--blue);
-    }
-    .tl-state.today {
-      color: #fff;
-      background: var(--blue);
-    }
-    .tl-stage {
-      display: flex;
-      align-items: flex-start;
-      gap: 6px;
-      text-align: start;
-      font-size: 12px;
-      line-height: 1.3;
-    }
-    .tl-stage .swatch {
-      margin-top: 4px;
-    }
-    .tl-stage b {
-      display: block;
-      font-weight: 800;
-    }
-    .tl-stage small {
-      display: block;
-      font-size: 11px;
-      color: var(--muted);
-    }
-    .tl-node.done .tl-stage b {
-      color: rgb(255 255 255 / 0.65);
-    }
-    .weekly {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 10px;
-    }
-    .wk {
-      --c: var(--line-2);
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      padding: 14px;
-      border-radius: 14px;
-      border: 1px solid var(--line);
-      border-top: 3px solid var(--c);
-      background: rgb(0 0 0 / 0.22);
-    }
-    .wk.emea {
-      --c: var(--emea);
-    }
-    .wk.na {
-      --c: var(--na);
-    }
-    .wk.apac {
-      --c: var(--apac);
-    }
-    .wk.now {
-      border-color: rgb(63 169 245 / 0.55);
-      border-top-color: var(--c);
-      box-shadow: 0 0 24px rgb(63 169 245 / 0.18);
-    }
-    .wk .today {
-      position: absolute;
-      top: 12px;
-      inset-inline-end: 12px;
-    }
-    .wk-day {
-      font-size: 11px;
-      font-weight: 900;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.6);
-    }
-    .wk-time {
-      display: flex;
-      align-items: center;
       gap: 8px;
-      font-size: 26px;
-      font-weight: 900;
-      font-variant-numeric: tabular-nums;
     }
-    .wk-time .ic {
-      font-size: 18px;
-      color: var(--c);
-    }
-    .wk-region {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
+    .match-name {
       font-size: 13px;
       font-weight: 700;
+      color: var(--muted);
     }
-    .checkin {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
-      counter-reset: ci;
-    }
-    .checkin li {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 8px;
-      padding: 12px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: rgb(0 0 0 / 0.2);
+    .note {
       font-size: 13px;
-      font-weight: 700;
-      line-height: 1.35;
+      line-height: 1.5;
+      color: var(--muted);
     }
-    .ci-ic {
-      display: grid;
-      place-items: center;
-      width: 32px;
-      height: 32px;
-      border-radius: 10px;
-      background: rgb(63 169 245 / 0.14);
-      color: var(--cyan);
-      font-size: 17px;
-    }
-    .checkin li.bad .ci-ic {
-      background: rgb(239 68 68 / 0.16);
-      color: #fca5a5;
+    .note.center {
+      text-align: center;
     }
 
-    /* Maps */
-    .pane-title {
-      margin: 0 0 12px;
-    }
-    .sr-only {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-    .map-grid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+    /* Teams */
+    .team-tools {
+      display: flex;
+      flex-direction: column;
       gap: 12px;
     }
-    .map-col {
-      --c: var(--line-2);
-      border-top: 3px solid var(--c);
+    .search {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 48px;
+      padding: 0 16px;
+      border-radius: 12px;
+      border: 1px solid var(--line-2);
+      background: rgb(0 0 0 / 0.2);
+      color: var(--muted);
+      font-size: 18px;
     }
-    .map-col.emea {
-      --c: var(--emea);
+    .search input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      color: #fff;
+      font: inherit;
+      font-size: 16px;
+      outline: none;
     }
-    .map-col.na {
-      --c: var(--na);
+    .search:focus-within {
+      border-color: var(--cyan);
     }
-    .map-col.apac {
-      --c: var(--apac);
+    .team-list {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
     }
-    .map-head {
+    .team-list li {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-    }
-    .map-count {
-      font-size: 11px;
-      font-weight: 800;
-      color: var(--muted);
-    }
-    .map-chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .map-chip {
-      --c: var(--line-2);
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 10px;
-      border-radius: 9px;
-      border: 1px solid color-mix(in srgb, var(--c) 40%, transparent);
-      background: color-mix(in srgb, var(--c) 9%, transparent);
-      font-size: 12.5px;
-      font-weight: 700;
-    }
-    .map-col .map-chip {
-      --c: inherit;
-    }
-    .map-col.emea .map-chip {
-      --c: var(--emea);
-    }
-    .map-col.na .map-chip {
-      --c: var(--na);
-    }
-    .map-col.apac .map-chip {
-      --c: var(--apac);
-    }
-    .map-chip .ic {
-      color: var(--c);
-    }
-    .map-chip.special {
-      --c: var(--gold);
-      color: var(--gold-soft);
-      box-shadow: 0 0 14px rgb(250 204 21 / 0.1);
-    }
-    .special {
-      border-color: rgb(250 204 21 / 0.28);
-      background:
-        radial-gradient(
-          70% 100% at 0% 0%,
-          rgb(250 204 21 / 0.08),
-          transparent 70%
-        ),
-        var(--card);
-    }
-
-    /* Registration */
-    .closed-banner {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      padding: 16px 18px;
-      border-radius: 16px;
-      border: 1px solid rgb(239 68 68 / 0.4);
-      background: linear-gradient(
-        90deg,
-        rgb(239 68 68 / 0.14),
-        rgb(239 68 68 / 0.03)
-      );
-    }
-    .cb-ic {
-      display: grid;
-      place-items: center;
-      width: 42px;
-      height: 42px;
-      flex-shrink: 0;
+      gap: 10px;
+      min-height: 48px;
+      padding: 8px 14px;
       border-radius: 12px;
-      background: rgb(239 68 68 / 0.2);
-      color: #fca5a5;
-      font-size: 22px;
+      border: 1px solid var(--line);
+      background: var(--card);
     }
-    .cb-title {
-      font-size: 16px;
-      font-weight: 900;
+    .team-list li.out {
+      background: transparent;
     }
-    .closed-banner p {
+    .team-list li.out .team-name b {
+      color: rgb(255 255 255 / 0.6);
+    }
+    .team-name {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+      font-size: 15px;
+    }
+    .team-name .muted {
+      overflow: hidden;
       font-size: 13px;
-      color: rgb(255 255 255 / 0.75);
-    }
-    .cb-count {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      margin-inline-start: auto;
-      padding: 6px 12px;
-      border-radius: 999px;
-      background: rgb(0 0 0 / 0.25);
-      font-size: 12px;
-      font-weight: 800;
+      text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .rules {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-    }
-    .rules li {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 10px 12px;
-      border-radius: 12px;
-      background: rgb(0 0 0 / 0.2);
-      border: 1px solid var(--line);
-    }
-    .rule-ic {
-      display: grid;
-      place-items: center;
-      width: 30px;
-      height: 30px;
-      flex-shrink: 0;
-      border-radius: 9px;
-      background: rgb(63 169 245 / 0.14);
-      color: var(--cyan);
-      font-size: 16px;
-    }
-    .rules li > span:last-child {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      font-size: 12.5px;
-      line-height: 1.4;
-      color: rgb(255 255 255 / 0.72);
-    }
-    .rules b {
-      font-size: 13px;
-      color: #fff;
-    }
-    .forms {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 10px;
-    }
-    .form-card {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      padding: 12px;
-      border-radius: 12px;
-      border: 1px dashed var(--line-2);
-      background: rgb(0 0 0 / 0.18);
-    }
-    .fc-head {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 13px;
-      font-weight: 900;
-    }
-    .fc-head .ic {
-      color: var(--cyan);
-      font-size: 16px;
-    }
-    .form-card li {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12.5px;
-      color: rgb(255 255 255 / 0.75);
-    }
-    .form-card li .ic {
-      color: var(--good);
-    }
-    .email {
+    .st {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      align-self: flex-start;
-      max-width: 100%;
-      overflow-wrap: anywhere;
-      padding: 10px 14px;
-      border-radius: 12px;
-      border: 1px solid rgb(63 169 245 / 0.4);
-      background: rgb(63 169 245 / 0.1);
-      color: var(--cyan);
-      font-size: 14px;
-      font-weight: 800;
-      text-decoration: none;
-      transition: background 0.2s var(--ease);
+      gap: 5px;
+      flex-shrink: 0;
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
     }
-    .email:hover {
-      background: rgb(63 169 245 / 0.18);
+    .st-gf {
+      color: var(--gold);
+    }
+    .st-go {
+      color: var(--cyan);
+    }
+    .st-out {
+      color: rgb(255 255 255 / 0.45);
+      font-weight: 600;
     }
 
-    /* Prizes */
-    .trophy-card {
-      gap: 0;
-      padding: 1.5px;
-      background: rgb(250 204 21 / 0.2);
-    }
-    .gold-frame {
-      box-shadow:
-        0 0 0 1px rgb(250 204 21 / 0.15),
-        0 0 40px rgb(250 204 21 / 0.16);
-    }
-    .gold-frame .frame-spin {
-      background: conic-gradient(
-        from 0deg,
-        transparent 0 10%,
-        rgb(250 204 21 / 0.95) 22%,
-        #fff7d6 26%,
-        transparent 36% 55%,
-        rgb(63 169 245 / 0.8) 70%,
-        transparent 82%
-      );
-    }
-    .trophy-inner {
-      align-items: center;
-      gap: 8px;
-      padding: 26px 18px 22px;
-      text-align: center;
-      background:
-        radial-gradient(
-          60% 70% at 50% 0%,
-          rgb(250 204 21 / 0.2),
-          transparent 70%
-        ),
-        linear-gradient(180deg, #1a1d2a, #0b1424);
-    }
-    .trophy-art {
-      font-size: 58px;
-      color: var(--gold);
-      filter: drop-shadow(0 0 18px rgb(250 204 21 / 0.6));
-      animation: shine 2.8s ease-in-out infinite;
-    }
-    .trophy-art .ic {
-      stroke-width: 1.4;
-    }
-    .prize-amount {
-      font-size: 64px;
-      font-weight: 900;
-      line-height: 1;
-      background: linear-gradient(180deg, #fff7d6, #facc15 70%, #ca8a04);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-      filter: drop-shadow(0 0 24px rgb(250 204 21 / 0.35));
-    }
-    .prize-label {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 13px;
-      font-weight: 900;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: var(--gold-soft);
-    }
-    .split {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 3px;
-      width: min(360px, 100%);
-      margin-top: 8px;
-      border-radius: 14px;
-      overflow: hidden;
-    }
-    .half {
+    /* Info tab */
+    .sections {
       display: flex;
       flex-direction: column;
-      align-items: center;
-      gap: 2px;
-      padding: 12px 8px;
-      background: rgb(250 204 21 / 0.1);
-      border: 1px solid rgb(250 204 21 / 0.3);
+      gap: 10px;
     }
-    .half:first-child {
-      border-radius: 14px 4px 4px 14px;
-    }
-    .half:last-child {
-      border-radius: 4px 14px 14px 4px;
-    }
-    .half-ic {
-      color: var(--gold);
+    .sec summary {
       font-size: 16px;
     }
-    .half-who {
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.65);
-    }
-    .half b {
-      font-size: 22px;
-      color: var(--gold-soft);
-    }
-    .pay {
-      display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 8px;
-    }
-    .pay-tile {
+    .sec-body {
       display: flex;
       flex-direction: column;
-      align-items: center;
-      gap: 6px;
-      padding: 14px 8px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: rgb(0 0 0 / 0.2);
-      text-align: center;
+      gap: 12px;
+      padding: 0 18px 18px;
+      font-size: 15px;
+      line-height: 1.55;
     }
-    .pay-tile b {
-      font-size: 12.5px;
-      line-height: 1.3;
+    .lines {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
-    .pay-ic {
+    .lines li {
+      position: relative;
+      padding-inline-start: 18px;
+    }
+    .lines li::before {
+      content: "";
+      position: absolute;
+      top: 0.65em;
+      inset-inline-start: 2px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--aqua);
+    }
+    .kv {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .kv > div {
       display: grid;
-      place-items: center;
-      width: 38px;
-      height: 38px;
-      border-radius: 12px;
-      background: rgb(63 169 245 / 0.14);
-      color: var(--cyan);
-      font-size: 20px;
+      grid-template-columns: 170px 1fr;
+      gap: 12px;
     }
-    .pay-tile.cav .pay-ic {
-      background: rgb(192 132 252 / 0.14);
-      color: var(--ir);
+    .kv dt {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      align-self: start;
+      font-weight: 700;
+      line-height: 1.55;
     }
-    .pay-tile small {
-      display: inline-flex;
-      align-items: flex-start;
-      gap: 4px;
-      font-size: 10.5px;
-      line-height: 1.3;
-      color: var(--muted);
-    }
-    .pay-tile small .ic {
+    .kv dt .swatch {
       margin-top: 1px;
     }
-    .podium {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      align-items: end;
-      gap: 8px;
-      padding-top: 6px;
+    .kv dd {
+      color: rgb(255 255 255 / 0.8);
     }
-    .pod {
-      display: flex;
-      flex-direction: column;
-      align-items: stretch;
-      gap: 6px;
-      text-align: center;
+    .cmp {
+      border-collapse: collapse;
+      font-size: 14px;
     }
-    .pod-amt {
-      font-size: 13px;
-      font-weight: 900;
-      color: var(--cyan);
+    .cmp th,
+    .cmp td {
+      padding: 8px 14px 8px 0;
+      text-align: start;
+      border-bottom: 1px solid var(--line);
     }
-    .pod-bar {
-      display: grid;
-      place-items: center;
-      border-radius: 10px 10px 4px 4px;
-      border: 1px solid rgb(125 211 252 / 0.4);
-      background: linear-gradient(
-        180deg,
-        rgb(63 169 245 / 0.4),
-        rgb(63 169 245 / 0.08)
-      );
-      font-size: 22px;
-      font-weight: 900;
-      color: rgb(255 255 255 / 0.9);
-    }
-    .pod.p2 .pod-bar {
-      border-color: rgb(226 232 240 / 0.55);
-      background: linear-gradient(
-        180deg,
-        rgb(226 232 240 / 0.35),
-        rgb(226 232 240 / 0.06)
-      );
-    }
-    .pod.p3 .pod-bar {
-      border-color: rgb(217 119 6 / 0.6);
-      background: linear-gradient(
-        180deg,
-        rgb(217 119 6 / 0.4),
-        rgb(217 119 6 / 0.06)
-      );
-    }
-    .pod-place {
-      font-size: 11px;
-      font-weight: 800;
+    .cmp thead th {
+      font-size: 12px;
       letter-spacing: 0.08em;
       text-transform: uppercase;
       color: var(--muted);
     }
-    .quest {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 8px;
-    }
-    .quest-ic {
-      display: grid;
-      place-items: center;
-      width: 44px;
-      height: 44px;
-      border-radius: 14px;
-      background: rgb(192 132 252 / 0.16);
-      color: var(--ir);
-      font-size: 22px;
-      box-shadow: 0 0 20px rgb(192 132 252 / 0.2);
-    }
-    .quest b {
-      font-size: 20px;
-      font-weight: 900;
-    }
-    .quest-card {
-      border-color: rgb(192 132 252 / 0.25);
-    }
-
-    /* Footer */
     .updates {
       display: flex;
-      align-items: center;
-      gap: 16px;
-      margin-top: 18px;
-      padding: 16px 18px;
-      border-radius: 16px;
-      border: 1px solid rgb(63 169 245 / 0.25);
-      background: linear-gradient(
-        90deg,
-        rgb(0 132 209 / 0.14),
-        rgb(0 132 209 / 0.04)
-      );
-    }
-    .updates > div {
-      display: flex;
       flex-direction: column;
-      gap: 4px;
-      flex: 1;
-      min-width: 0;
+      align-items: center;
+      gap: 12px;
+      margin-top: 8px;
+      text-align: center;
+      font-size: 14px;
+      line-height: 1.5;
     }
-    .up-ic {
-      display: grid;
-      place-items: center;
-      width: 42px;
-      height: 42px;
-      flex-shrink: 0;
-      border-radius: 12px;
-      background: rgb(63 169 245 / 0.16);
-      color: var(--cyan);
-      font-size: 22px;
-    }
-    .primary {
-      display: inline-flex;
+    .links {
+      display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: center;
-      gap: 8px;
-      flex-shrink: 0;
-      padding: 11px 18px;
-      border: 0;
-      border-radius: 11px;
-      background: var(--blue);
-      color: #fff;
-      font-size: 13px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      text-decoration: none;
-      white-space: nowrap;
-      cursor: pointer;
-      box-shadow: 0 0 15px rgb(0 132 209 / 0.25);
-      transition:
-        background 0.2s var(--ease),
-        transform 0.2s var(--ease),
-        box-shadow 0.2s var(--ease);
-    }
-    .primary:hover:not(:disabled) {
-      background: #0a95e8;
-      transform: translateY(-1px);
-      box-shadow: 0 0 20px rgb(0 132 209 / 0.45);
-    }
-    .primary:disabled {
-      cursor: default;
-      background: rgb(255 255 255 / 0.08);
-      color: rgb(255 255 255 / 0.6);
-      box-shadow: none;
+      gap: 16px;
     }
 
-    /* Bracket */
-    .title-date {
-      margin-inline-start: auto;
-      color: #fde68a;
-      letter-spacing: 0.08em;
+    /* Bracket tree */
+    .pane.tree-pane {
+      max-width: 960px;
+    }
+    .tree-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
     }
     .legend {
       display: flex;
       flex-wrap: wrap;
-      gap: 14px;
+      gap: 6px 14px;
       font-size: 12px;
       color: var(--muted);
     }
@@ -4808,41 +2756,28 @@ export class TournamentsPage extends LitElement {
     .lg.gold {
       border-top-color: var(--gold);
     }
-    .scroll-hint {
-      display: none;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--aqua);
-    }
-    .arw {
-      display: inline-block;
-    }
-    [dir="rtl"] .arw {
-      transform: scaleX(-1);
-    }
-    .bk-scroll:focus-visible {
-      outline: 2px solid var(--aqua);
-      outline-offset: 2px;
-    }
-    .bk-scroll {
+    .tree {
       overflow-x: auto;
-      margin: 0 -18px -16px;
-      padding: 4px 18px 16px;
+      margin: 0 -8px;
+      padding: 8px;
       scrollbar-width: thin;
       scrollbar-color: rgb(255 255 255 / 0.2) transparent;
     }
     .bk-grid {
+      --phone: 0;
       position: relative;
       display: grid;
       grid-template-columns:
-        minmax(150px, 0.85fr) minmax(180px, 1fr) minmax(196px, 1.1fr)
-        minmax(168px, 0.95fr) minmax(116px, 0.62fr);
-      column-gap: 34px;
+        minmax(0, 0.85fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 0.95fr)
+        minmax(0, 0.62fr);
+      column-gap: 30px;
       row-gap: 14px;
       align-items: center;
-      min-width: 960px;
+      min-width: 780px;
+    }
+    .bk-grid > :not(.wires) {
+      grid-column: var(--c);
+      grid-row: var(--r) / span var(--s, 1);
     }
     .wires {
       position: absolute;
@@ -4858,17 +2793,14 @@ export class TournamentsPage extends LitElement {
       stroke-linecap: round;
       transition:
         stroke 0.25s var(--ease),
-        opacity 0.25s var(--ease),
-        stroke-width 0.25s var(--ease);
+        opacity 0.25s var(--ease);
     }
     .w.pending {
       stroke: rgb(255 255 255 / 0.24);
       stroke-dasharray: 5 6;
-      animation: flow 1.2s linear infinite;
     }
     .w.gold {
       stroke: var(--gold);
-      filter: drop-shadow(0 0 4px rgb(250 204 21 / 0.45));
     }
     .wd {
       fill: rgb(255 255 255 / 0.55);
@@ -4888,30 +2820,22 @@ export class TournamentsPage extends LitElement {
     .wires.focus .wd.hl {
       opacity: 1;
     }
-    .wires.focus .w.hl {
-      stroke-width: 3;
-    }
     .wires.focus .w.hl:not(.gold) {
       stroke: var(--aqua);
     }
     .bk-head {
       display: flex;
       flex-direction: column;
-      align-items: flex-start;
-      gap: 4px;
-      align-self: end;
-      padding-bottom: 4px;
+      gap: 3px;
+      align-self: stretch;
+      padding-bottom: 6px;
       border-bottom: 1px solid var(--line);
       font-size: 11px;
       font-weight: 800;
       letter-spacing: 0.12em;
       text-transform: uppercase;
-      color: rgb(255 255 255 / 0.5);
-    }
-    .head-row {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
+      color: rgb(255 255 255 / 0.55);
+      --r: 1;
     }
     .bk-head small {
       font-size: 11px;
@@ -4920,7 +2844,9 @@ export class TournamentsPage extends LitElement {
       text-transform: none;
       color: rgb(255 255 255 / 0.4);
     }
-    .gf-bg {
+    .bk-grid > .gf-bg {
+      grid-column: 4;
+      grid-row: 2 / span 5;
       align-self: stretch;
       margin: -10px -12px;
       border-radius: 16px;
@@ -4931,28 +2857,54 @@ export class TournamentsPage extends LitElement {
         rgb(250 204 21 / 0.02)
       );
     }
+    .bk-grid > .gf-ph {
+      display: none;
+    }
     .lane {
+      --c: 1;
       display: flex;
-      flex-direction: column;
-      gap: 4px;
+      align-items: center;
+      gap: 8px;
       padding: 10px 12px;
       border-radius: 12px;
       border: 1px dashed var(--line);
       font-size: 12px;
-      line-height: 1.4;
-      color: var(--muted);
-    }
-    .lane b {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      color: #fff;
-      font-size: 12px;
+      font-weight: 800;
       letter-spacing: 0.08em;
       text-transform: uppercase;
     }
+    .lane.na,
+    .lane.apac {
+      grid-column: 1;
+    }
+    .lane .swatch,
+    .bm-date .swatch,
+    .gfs-id .swatch {
+      background: var(--c-region);
+    }
+    .bm,
+    .gfs,
+    .lane {
+      --c-region: var(--aqua);
+    }
+    .bm.emea,
+    .gfs.emea {
+      --c-region: var(--emea);
+    }
+    .bm.na,
+    .lane.na {
+      --c-region: var(--na);
+    }
+    .bm.apac,
+    .gfs.apac,
+    .lane.apac {
+      --c-region: var(--apac);
+    }
+    .bm.ir,
+    .gfs.ir {
+      --c-region: var(--ir);
+    }
     .bm {
-      --c: var(--line);
       position: relative;
       z-index: 1;
       display: flex;
@@ -4962,70 +2914,57 @@ export class TournamentsPage extends LitElement {
       padding: 10px 12px;
       border-radius: 12px;
       border: 1px solid var(--line);
-      border-inline-start: 3px solid var(--c);
+      border-inline-start: 3px solid var(--c-region);
       background: #101c31;
       transition:
-        transform 0.25s var(--ease),
         border-color 0.25s var(--ease),
         box-shadow 0.25s var(--ease);
     }
-    .bm.emea {
-      --c: var(--emea);
-    }
-    .bm.na {
-      --c: var(--na);
-    }
-    .bm.apac {
-      --c: var(--apac);
-    }
-    .bm.ir {
-      --c: var(--ir);
-    }
     .bm:hover {
-      transform: translateY(-2px);
-      border-color: color-mix(in srgb, var(--c) 60%, transparent);
-      border-inline-start-color: var(--c);
-      box-shadow: 0 10px 24px rgb(0 0 0 / 0.35);
+      border-color: color-mix(in srgb, var(--c-region) 60%, transparent);
+      border-inline-start-color: var(--c-region);
     }
     .bm.done {
       background: #0d1729;
     }
     .bm.next {
+      border-color: rgb(125 211 252 / 0.55);
+      border-inline-start-color: var(--c-region);
       box-shadow:
         0 0 0 1px rgb(63 169 245 / 0.35),
-        0 0 22px rgb(63 169 245 / 0.12);
+        0 0 22px rgb(63 169 245 / 0.16);
     }
     .bm-top {
       display: flex;
       align-items: flex-start;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px;
     }
     .bm-name {
+      min-width: 0;
       font-size: 13px;
       font-weight: 800;
       line-height: 1.25;
+      overflow-wrap: anywhere;
     }
     .bm-date {
       display: flex;
       align-items: center;
       gap: 6px;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
       color: rgb(255 255 255 / 0.6);
     }
-    .bm-date .rtag {
+    .bm-date .swatch {
       width: 8px;
       height: 8px;
     }
-    .bm-note {
-      font-size: 11.5px;
-      line-height: 1.45;
-      color: var(--muted);
-    }
-    .st {
+    .bst {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
       flex-shrink: 0;
-      padding: 2px 7px;
+      padding: 2px 6px;
       border-radius: 6px;
       border: 1px solid var(--line);
       font-size: 9.5px;
@@ -5035,18 +2974,15 @@ export class TournamentsPage extends LitElement {
       white-space: nowrap;
       color: rgb(255 255 255 / 0.55);
     }
-    .st.done {
-      color: #86efac;
+    .bst.done {
+      color: var(--good);
       border-color: rgb(134 239 172 / 0.35);
       background: rgb(134 239 172 / 0.08);
     }
-    .st.next {
-      color: #fff;
+    .bst.next {
+      color: #04263d;
       border-color: transparent;
-      background: var(--blue);
-    }
-    .bk-head .st {
-      letter-spacing: 0.08em;
+      background: var(--cyan);
     }
     .teams,
     .sps {
@@ -5061,55 +2997,53 @@ export class TournamentsPage extends LitElement {
       border: 1px solid var(--line);
       font-size: 11px;
       font-weight: 800;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.02em;
     }
     .sp {
-      --c: #fff;
+      --c-region: #fff;
       display: inline-flex;
       align-items: stretch;
+      max-width: 100%;
       overflow: hidden;
       border-radius: 6px;
-      border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+      border: 1px solid color-mix(in srgb, var(--c-region) 45%, transparent);
       font-size: 11px;
       font-weight: 800;
       white-space: nowrap;
     }
     .sp.emea {
-      --c: var(--emea);
+      --c-region: var(--emea);
     }
     .sp.na {
-      --c: var(--na);
+      --c-region: var(--na);
     }
     .sp.apac {
-      --c: var(--apac);
+      --c-region: var(--apac);
     }
     .sp.ir {
-      --c: var(--ir);
+      --c-region: var(--ir);
     }
     .sp-id {
       padding: 2px 6px;
-      background: color-mix(in srgb, var(--c) 20%, transparent);
+      background: color-mix(in srgb, var(--c-region) 20%, transparent);
     }
     .sp-team {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
       padding: 2px 6px;
       color: rgb(255 255 255 / 0.55);
-      font-weight: 700;
     }
     .sp.won {
       border-color: rgb(250 204 21 / 0.6);
     }
     .sp.won .sp-team {
       color: #fde68a;
-      font-weight: 800;
-    }
-    .sp.tbc .sp-team {
-      font-style: italic;
     }
     .tick {
       color: var(--gold);
     }
     .gfs {
-      --c: #fff;
       position: relative;
       z-index: 1;
       display: flex;
@@ -5120,22 +3054,6 @@ export class TournamentsPage extends LitElement {
       border-radius: 12px;
       border: 1px dashed rgb(255 255 255 / 0.22);
       background: #111b2c;
-      transition:
-        transform 0.25s var(--ease),
-        box-shadow 0.25s var(--ease);
-    }
-    .gfs:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 10px 24px rgb(0 0 0 / 0.35);
-    }
-    .gfs.emea {
-      --c: var(--emea);
-    }
-    .gfs.apac {
-      --c: var(--apac);
-    }
-    .gfs.ir {
-      --c: var(--ir);
     }
     .gfs.won {
       border: 1px solid rgb(250 204 21 / 0.65);
@@ -5154,25 +3072,19 @@ export class TournamentsPage extends LitElement {
       gap: 6px;
       font-size: 10.5px;
       font-weight: 800;
-      letter-spacing: 0.1em;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: color-mix(in srgb, var(--c) 80%, white);
-    }
-    .gfs-id .swatch {
-      background: var(--c);
+      color: color-mix(in srgb, var(--c-region) 80%, white);
     }
     .gfs-team {
       font-size: 17px;
       font-weight: 900;
       line-height: 1.2;
+      color: rgb(255 255 255 / 0.7);
       overflow-wrap: anywhere;
     }
     .gfs.won .gfs-team {
       color: #fde68a;
-    }
-    .gfs-team.muted-team {
-      font-size: 14px;
-      color: rgb(255 255 255 / 0.75);
     }
     .gfs-from {
       font-size: 11.5px;
@@ -5180,6 +3092,9 @@ export class TournamentsPage extends LitElement {
       color: var(--muted);
     }
     .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       align-self: flex-start;
       margin-top: 2px;
       padding: 2px 7px;
@@ -5191,7 +3106,7 @@ export class TournamentsPage extends LitElement {
       letter-spacing: 0.08em;
       text-transform: uppercase;
     }
-    .champ {
+    .chp {
       position: relative;
       z-index: 1;
       display: flex;
@@ -5204,81 +3119,237 @@ export class TournamentsPage extends LitElement {
       background:
         radial-gradient(
           90% 80% at 50% 0%,
-          rgb(250 204 21 / 0.22),
+          rgb(250 204 21 / 0.2),
           transparent 75%
         ),
         #15192a;
       text-align: center;
-      box-shadow: 0 0 30px rgb(250 204 21 / 0.12);
     }
-    .crown {
-      width: 38px;
-      height: 38px;
-      fill: var(--gold);
-      filter: drop-shadow(0 0 10px rgb(250 204 21 / 0.55));
-      animation: shine 2.8s ease-in-out infinite;
+    .chp-crown {
+      font-size: 32px;
+      color: var(--gold);
     }
-    .champ-label {
+    .chp-label {
       font-size: 11px;
       font-weight: 800;
-      letter-spacing: 0.14em;
+      letter-spacing: 0.12em;
       text-transform: uppercase;
       color: #fde68a;
     }
-    .champ-team {
+    .chp-team {
       font-size: 14px;
       font-weight: 800;
       color: rgb(255 255 255 / 0.8);
     }
-    .champ.won .champ-team {
+    .chp.won .chp-team {
       font-size: 18px;
       color: #fde68a;
     }
-    .champ-date {
+    .chp-date {
       font-size: 11px;
       color: var(--muted);
     }
-
-    /* Overview: Grand Final pyramid */
-    .pyr {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-    }
-    .pyr .champ {
-      flex-direction: row;
-      gap: 10px;
-      padding: 10px 18px;
-      text-align: start;
-    }
-    .pyr .crown {
-      width: 30px;
-      height: 30px;
-    }
-    .pyr-lines {
-      display: block;
-      width: 100%;
-      height: 26px;
-    }
-    .pyr-lines path {
-      fill: none;
-      stroke: rgb(255 255 255 / 0.25);
-      stroke-width: 2;
-      stroke-dasharray: 5 6;
-      vector-effect: non-scaling-stroke;
-    }
-    .pyr-lines path.won {
-      stroke: var(--gold);
-      stroke-dasharray: none;
-    }
-    .pyr-base {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 10px;
-      width: 100%;
-    }
-    .view-bracket {
+    .tree-more {
       align-self: flex-start;
+    }
+
+    /* Wide screens: a wider panel. */
+    @media (min-width: 1200px) {
+      .panel {
+        width: min(1080px, calc(100vw - 32px));
+      }
+      .pane:not(.list),
+      .tabs {
+        max-width: 960px;
+      }
+    }
+
+    /* Phones: full screen, one column. */
+    @media (max-width: 640px) {
+      .panel {
+        width: 100vw;
+        height: 100dvh;
+        border: 0;
+        border-radius: 0;
+      }
+      header {
+        padding: 10px 16px;
+      }
+      .body {
+        padding: 18px 16px 28px;
+      }
+      .pane {
+        gap: 16px;
+      }
+      .t-inner {
+        padding: 26px 18px 22px;
+        gap: 16px;
+      }
+      .t-name {
+        font-size: 22px;
+      }
+      .fact-label {
+        font-size: 11px;
+        letter-spacing: 0.06em;
+      }
+      .lbl-long {
+        display: none;
+      }
+      .lbl-short {
+        display: inline;
+      }
+      .fact-value {
+        font-size: 17px;
+      }
+      .btn {
+        width: 100%;
+      }
+      .links .btn {
+        width: auto;
+      }
+      header {
+        gap: 8px;
+      }
+      .hdr-title.info {
+        gap: 8px;
+        font-size: 15px;
+      }
+      .hdr-title.info .status {
+        height: 22px;
+        padding: 0 8px;
+        gap: 5px;
+        font-size: 11px;
+        letter-spacing: 0.08em;
+      }
+      .tabs-bar {
+        top: -18px;
+        margin: -18px -16px 16px;
+        padding: 12px 16px 10px;
+      }
+      .tabs {
+        gap: 2px;
+      }
+      .tabs button {
+        flex: 1 1 auto;
+        padding: 0 4px;
+        font-size: 13.5px;
+      }
+      .lead {
+        font-size: 16px;
+      }
+      .next-card {
+        padding: 20px;
+      }
+      .big-date {
+        font-size: 30px;
+      }
+      .next-list li {
+        font-size: 16px;
+      }
+      .prize-row {
+        padding: 18px;
+      }
+      .gf-slots {
+        grid-template-columns: 1fr 1fr;
+      }
+      .team-list {
+        grid-template-columns: 1fr;
+      }
+      .filter {
+        padding: 0 12px;
+      }
+      .kv > div {
+        grid-template-columns: 1fr;
+        gap: 2px;
+      }
+      .cmp th,
+      .cmp td {
+        padding-inline-end: 10px;
+      }
+    }
+
+    /* Bracket tree, stacked: rows flow top to bottom into the Grand Final. */
+    @media (max-width: 899px) {
+      .tree {
+        overflow: visible;
+        margin: 0;
+        padding: 0;
+      }
+      .bk-grid {
+        --phone: 1;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        column-gap: 10px;
+        row-gap: 26px;
+        align-items: stretch;
+        min-width: 0;
+      }
+      .bk-grid > :not(.wires) {
+        grid-column: var(--pc) / span var(--ps);
+        grid-row: var(--pr);
+      }
+      .bk-grid > .bk-head,
+      .bk-grid > .lane {
+        display: none;
+      }
+      .bk-grid > .gf-bg {
+        grid-column: 1 / -1;
+        grid-row: 6 / span 3;
+        margin: -10px -6px -10px;
+      }
+      .bk-grid > .gf-ph {
+        grid-column: 1 / -1;
+        grid-row: 6;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 8px;
+        margin-bottom: -14px;
+        font-size: 14px;
+        font-weight: 900;
+        color: var(--gold);
+      }
+      .gf-ph small {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+      .gfs {
+        padding: 8px 6px;
+        align-items: center;
+        text-align: center;
+      }
+      .gfs-id {
+        font-size: 9px;
+        letter-spacing: 0.04em;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 4px;
+      }
+      .gfs-id .swatch {
+        display: none;
+      }
+      .gfs-team {
+        font-size: 15px;
+      }
+      .gfs-from {
+        font-size: 10px;
+      }
+      .badge {
+        align-self: center;
+        padding: 2px 5px;
+        font-size: 8.5px;
+        letter-spacing: 0.04em;
+      }
+      .chp {
+        flex-direction: row;
+        flex-wrap: wrap;
+        justify-content: center;
+        column-gap: 10px;
+        padding: 12px;
+      }
+      .chp-crown {
+        font-size: 26px;
+      }
     }
 
     @keyframes fade {
@@ -5289,51 +3360,18 @@ export class TournamentsPage extends LitElement {
     @keyframes panel-in {
       from {
         opacity: 0;
-        transform: translateY(12px) scale(0.98);
+        transform: translateY(10px) scale(0.985);
       }
     }
     @keyframes pane-in {
       from {
         opacity: 0;
-        transform: translateY(6px);
-      }
-    }
-    @keyframes flow {
-      to {
-        stroke-dashoffset: -22;
+        transform: translateY(4px);
       }
     }
     @keyframes spin {
       to {
         transform: translate(-50%, -50%) rotate(1turn);
-      }
-    }
-    @keyframes sweep {
-      0% {
-        transform: translateX(-100%);
-      }
-      45%,
-      100% {
-        transform: translateX(100%);
-      }
-    }
-    @keyframes ring {
-      0%,
-      100% {
-        box-shadow: 0 0 0 3px rgb(63 169 245 / 0.25);
-      }
-      50% {
-        box-shadow: 0 0 0 7px rgb(63 169 245 / 0.08);
-      }
-    }
-    /* Opacity only: animating the drop-shadow filter would repaint. */
-    @keyframes shine {
-      0%,
-      100% {
-        opacity: 0.8;
-      }
-      50% {
-        opacity: 1;
       }
     }
     @keyframes pulse {
@@ -5347,863 +3385,26 @@ export class TournamentsPage extends LitElement {
       }
     }
 
-    /* Bracket card extras */
-    .bm-src {
-      align-self: flex-start;
-      padding: 1px 6px;
-      border-radius: 5px;
-      border: 1px dashed rgb(250 204 21 / 0.45);
-      font-size: 10px;
-      font-weight: 800;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: var(--gold-soft);
-    }
-    .bm-link {
-      display: inline-flex;
-      align-items: center;
-      align-self: flex-start;
-      gap: 6px;
-      padding: 3px 8px;
-      border-radius: 7px;
-      border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
-      background: color-mix(in srgb, var(--c) 12%, transparent);
-      font-size: 11px;
-      font-weight: 800;
-      cursor: pointer;
-      transition: background 0.2s var(--ease);
-    }
-    .bm-link:hover {
-      background: color-mix(in srgb, var(--c) 26%, transparent);
-    }
-    .bm-link .arw {
-      display: inline-flex;
-      transition: transform 0.2s var(--ease);
-    }
-    .bm-link:hover .arw {
-      transform: translateX(2px);
-    }
-    [dir="rtl"] .bm-link .arw,
-    [dir="rtl"] .tm-chev {
-      transform: scaleX(-1);
-    }
-
-    /* Results */
-    .res-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px 14px;
-    }
-    .res-live {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 5px 11px;
-      border-radius: 999px;
-      border: 1px solid rgb(239 68 68 / 0.4);
-      background: rgb(239 68 68 / 0.08);
-      color: #fecaca;
-      font-size: 12px;
-      font-weight: 700;
-      text-decoration: none;
-    }
-    .res-live:hover {
-      background: rgb(239 68 68 / 0.16);
-    }
-    .filters {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .filter {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      height: 32px;
-      padding: 0 13px;
-      border-radius: 999px;
-      border: 1px solid var(--line-2);
-      background: rgb(255 255 255 / 0.04);
-      font-size: 12.5px;
-      font-weight: 800;
-      color: rgb(255 255 255 / 0.75);
-      cursor: pointer;
-      transition:
-        background 0.2s var(--ease),
-        border-color 0.2s var(--ease);
-    }
-    .filter:hover {
-      background: rgb(255 255 255 / 0.08);
-    }
-    .filter[aria-pressed="true"] {
-      color: #fff;
-      border-color: rgb(125 211 252 / 0.7);
-      background: rgb(63 169 245 / 0.2);
-      box-shadow: 0 0 18px rgb(63 169 245 / 0.25);
-    }
-    .res-region,
-    .tm-region {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      margin-top: 6px;
-    }
-    .res-rh {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 12px;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-    }
-    .res-rh .swatch {
-      width: 10px;
-      height: 10px;
-    }
-    .res-count {
-      margin-inline-start: auto;
-      letter-spacing: 0.04em;
-      text-transform: none;
-      color: var(--muted);
-      font-weight: 600;
-    }
-    .res-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
-    .res {
-      --c: var(--line-2);
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      min-width: 0;
-      padding: 12px 14px;
-      border-radius: 14px;
-      border: 1px solid var(--line);
-      border-inline-start: 3px solid var(--c);
-      background: #0f1a2e;
-      scroll-margin-top: 64px;
-      transition:
-        box-shadow 0.3s var(--ease),
-        border-color 0.3s var(--ease);
-    }
-    .res.emea {
-      --c: var(--emea);
-    }
-    .res.na {
-      --c: var(--na);
-    }
-    .res.apac {
-      --c: var(--apac);
-    }
-    .res.ir {
-      --c: var(--ir);
-    }
-    .res.upcoming {
-      border-style: dashed;
-      border-inline-start-style: solid;
-      background: rgb(255 255 255 / 0.02);
-    }
-    .res.hl {
-      border-color: color-mix(in srgb, var(--c) 65%, transparent);
-      box-shadow:
-        0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent),
-        0 0 26px color-mix(in srgb, var(--c) 28%, transparent);
-    }
-    .res-top {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .res-titles {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      min-width: 0;
-    }
-    .res-name {
-      font-size: 14px;
-      font-weight: 800;
-      line-height: 1.25;
-    }
-    .res-round {
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    .res-badges {
-      display: inline-flex;
-      flex-wrap: wrap;
-      justify-content: flex-end;
-      gap: 5px;
-      flex-shrink: 0;
-    }
-    .res-badges .st {
-      display: inline-flex;
-      align-items: center;
-      height: 22px;
-    }
-    .res-teams {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 5px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-    .res-teams li {
-      display: inline-flex;
-      align-items: stretch;
-      overflow: hidden;
-      border-radius: 7px;
-      border: 1px solid var(--line-2);
-      background: rgb(255 255 255 / 0.05);
-      font-size: 12px;
-      font-weight: 800;
-    }
-    .res-tag {
-      padding: 3px 8px;
-    }
-    .res-wins {
-      display: grid;
-      place-items: center;
-      min-width: 24px;
-      padding: 0 6px;
-      border-inline-start: 1px solid var(--line-2);
-      background: rgb(0 0 0 / 0.25);
-      color: rgb(255 255 255 / 0.5);
-      font-variant-numeric: tabular-nums;
-    }
-    .res-wins.has {
-      color: #fff;
-    }
-    .res-teams li.q-won {
-      border-color: rgb(250 204 21 / 0.65);
-      background: rgb(250 204 21 / 0.14);
-      color: var(--gold-soft);
-      box-shadow: 0 0 14px rgb(250 204 21 / 0.18);
-    }
-    .res-teams li.q-won .res-wins {
-      border-color: rgb(250 204 21 / 0.5);
-      background: rgb(250 204 21 / 0.25);
-      color: #fff;
-    }
-    .res-teams li.res-slot {
-      border-style: dashed;
-      color: var(--muted);
-    }
-    .res-await {
-      padding: 3px 8px 3px 0;
-      font-size: 10px;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      align-self: center;
-    }
-    .res-out {
-      display: inline-flex;
-      align-items: center;
-      align-self: flex-start;
-      gap: 7px;
-      padding: 5px 10px;
-      border-radius: 8px;
-      border: 1px solid rgb(250 204 21 / 0.45);
-      background: linear-gradient(
-        90deg,
-        rgb(250 204 21 / 0.18),
-        rgb(250 204 21 / 0.05)
-      );
-      color: var(--gold-soft);
-      font-size: 12.5px;
-      font-weight: 800;
-    }
-    .res-out .ic {
-      color: var(--gold);
-    }
-    .res-note {
-      display: flex;
-      gap: 6px;
-      font-size: 11.5px;
-      line-height: 1.45;
-      color: var(--muted);
-    }
-    .res-note .ic {
-      margin-top: 2px;
-    }
-
-    /* Teams */
-    .tm-search {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .tm-search label {
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.6);
-    }
-    .tm-input {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      max-width: 420px;
-      height: 42px;
-      padding: 0 14px;
-      border-radius: 12px;
-      border: 1px solid var(--line-2);
-      background: rgb(4 10 20 / 0.5);
-      color: var(--cyan);
-      font-size: 16px;
-    }
-    .tm-input:focus-within {
-      border-color: rgb(125 211 252 / 0.7);
-      box-shadow: 0 0 0 3px rgb(63 169 245 / 0.2);
-    }
-    .tm-input input {
-      flex: 1;
-      min-width: 0;
-      height: 100%;
-      border: 0;
-      outline: none;
-      background: transparent;
-      color: #fff;
-      font: inherit;
-      font-size: 15px;
-    }
-    .tm-input input::placeholder {
-      color: rgb(255 255 255 / 0.4);
-    }
-    .tm-empty {
-      padding: 16px;
-      border-radius: 12px;
-      border: 1px dashed var(--line-2);
-      text-align: center;
-      color: var(--muted);
-    }
-    .tm-grid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 8px;
-      align-items: start;
-    }
-    .tm {
-      --c: var(--line-2);
-      min-width: 0;
-      border-radius: 13px;
-      border: 1px solid var(--line);
-      border-inline-start: 3px solid var(--c);
-      background: #0f1a2e;
-      overflow: hidden;
-      transition:
-        border-color 0.2s var(--ease),
-        box-shadow 0.2s var(--ease);
-    }
-    .tm.emea {
-      --c: var(--emea);
-    }
-    .tm.na {
-      --c: var(--na);
-    }
-    .tm.apac {
-      --c: var(--apac);
-    }
-    .tm:hover,
-    .tm.open {
-      border-color: color-mix(in srgb, var(--c) 55%, transparent);
-      border-inline-start-color: var(--c);
-      box-shadow: 0 0 22px color-mix(in srgb, var(--c) 18%, transparent);
-    }
-    .tm-head {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      grid-template-areas: "tag meta" "name meta";
-      align-items: center;
-      gap: 2px 10px;
-      width: 100%;
-      padding: 10px 12px;
-      border: 0;
-      background: none;
-      text-align: start;
-      cursor: pointer;
-    }
-    .tm-tag {
-      grid-area: tag;
-      font-size: 19px;
-      font-weight: 900;
-      letter-spacing: 0.02em;
-      line-height: 1.15;
-      overflow-wrap: anywhere;
-    }
-    .tm-name {
-      grid-area: name;
-      font-size: 12px;
-      color: var(--muted);
-      overflow-wrap: anywhere;
-    }
-    .tm-meta {
-      grid-area: meta;
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .tm-chev {
-      display: inline-flex;
-      color: var(--muted);
-      transition: transform 0.2s var(--ease);
-    }
-    .tm-chev .ic {
-      transform: rotate(90deg);
-      transition: transform 0.2s var(--ease);
-    }
-    .tm.open .tm-chev .ic {
-      transform: rotate(-90deg);
-    }
-    .tm-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 3px 7px;
-      border-radius: 6px;
-      border: 1px solid var(--line-2);
-      font-size: 10px;
-      font-weight: 800;
-      letter-spacing: 0.04em;
-      white-space: nowrap;
-      color: rgb(255 255 255 / 0.8);
-    }
-    .tm-badge.gf {
-      border-color: rgb(250 204 21 / 0.6);
-      background: rgb(250 204 21 / 0.15);
-      color: var(--gold-soft);
-      box-shadow: 0 0 14px rgb(250 204 21 / 0.2);
-    }
-    .tm-badge.ir {
-      border-color: rgb(192 132 252 / 0.55);
-      background: rgb(192 132 252 / 0.14);
-      color: #e9d5ff;
-    }
-    .tm-badge.match {
-      border-color: rgb(125 211 252 / 0.5);
-      background: rgb(63 169 245 / 0.14);
-      color: var(--cyan);
-    }
-    .tm-badge.out {
-      color: rgb(255 255 255 / 0.45);
-      background: rgb(255 255 255 / 0.03);
-    }
-    .tm-body {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      padding: 10px 12px 12px;
-      border-top: 1px solid var(--line);
-      background: rgb(0 0 0 / 0.18);
-      animation: fade 0.25s var(--ease);
-    }
-    .tm-label {
-      font-size: 10px;
-      font-weight: 800;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.5);
-    }
-    .tm-people {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      margin: 0 0 4px;
-      padding: 0;
-      list-style: none;
-    }
-    .tm-people li {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 13.5px;
-      font-weight: 700;
-      overflow-wrap: anywhere;
-    }
-    .tm-people .ic {
-      color: var(--c);
-    }
-    .tm-people.subs li {
-      font-weight: 600;
-      color: rgb(255 255 255 / 0.75);
-    }
-    @media (max-width: 960px) {
-      .tm-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-    }
-    @media (max-width: 760px) {
-      .res-grid {
-        grid-template-columns: minmax(0, 1fr);
-      }
-    }
-    @media (max-width: 520px) {
-      .tm-grid {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      .res-top {
-        flex-direction: column;
-        gap: 6px;
-      }
-      .res-badges {
-        justify-content: flex-start;
-      }
-    }
-
-    @media (max-width: 1070px) {
-      .scroll-hint {
-        display: block;
-      }
-    }
-    @media (max-width: 960px) {
-      .flow {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      .flow-arrow {
-        justify-self: center;
-        transform: rotate(90deg);
-      }
-      [dir="rtl"] .flow-arrow .ic {
-        transform: none;
-      }
-      .facts {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-      .steps {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 22px;
-      }
-      .step:not(:last-child)::after,
-      [dir="rtl"] .step:not(:last-child)::after {
-        top: auto;
-        bottom: -17px;
-        inset-inline-end: auto;
-        left: 50%;
-        transform: translateX(-50%) rotate(135deg);
-      }
-      .scens {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-      .pay {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-      }
-      .checkin {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-      .map-grid {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      .forms {
-        grid-template-columns: minmax(0, 1fr);
-      }
-    }
-    @media (max-width: 860px) {
-      .duo-grid {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      /* The timeline runs top to bottom. */
-      .tl {
-        grid-auto-flow: row;
-        grid-auto-columns: auto;
-        gap: 0;
-      }
-      .tl-node {
-        display: grid;
-        grid-template-columns: 26px minmax(0, 1fr);
-        grid-template-areas:
-          "dot date"
-          "dot body";
-        align-items: start;
-        column-gap: 12px;
-        row-gap: 4px;
-        padding: 0 0 16px;
-        text-align: start;
-      }
-      .tl-node::before {
-        top: 13px;
-        inset-inline-start: 12px;
-        width: 2px;
-        height: 100%;
-        background: repeating-linear-gradient(
-          180deg,
-          rgb(255 255 255 / 0.25) 0 6px,
-          transparent 6px 11px
-        );
-      }
-      .tl-node.done::before {
-        background: linear-gradient(180deg, var(--good), var(--aqua));
-      }
-      .tl-date {
-        grid-area: date;
-        height: auto;
-        padding-top: 4px;
-      }
-      .tl-dot {
-        grid-area: dot;
-        grid-row: 1 / span 2;
-        justify-self: center;
-      }
-      .tl-node.final .tl-dot {
-        margin-top: 0;
-      }
-      .tl-node.marker .tl-dot {
-        margin: 6px 0;
-      }
-      .tl-body {
-        grid-area: body;
-        flex-direction: row;
-        flex-wrap: wrap;
-        align-items: flex-start;
-        gap: 6px 12px;
-      }
-      .tl-state {
-        order: -1;
-      }
-      .tl-body .tl-stage {
-        flex-basis: 100%;
-      }
-    }
-    @media (max-width: 760px) {
-      /* Off the Overview tab, a phone gets a compact header so the tab's
-         own content starts near the top of the screen. */
-      .hero.compact .stats {
-        display: none;
-      }
-      .bk-grid {
-        min-width: 880px;
-        column-gap: 26px;
-        grid-template-columns:
-          minmax(140px, 0.85fr) minmax(170px, 1fr) minmax(184px, 1.1fr)
-          minmax(156px, 0.95fr) minmax(108px, 0.62fr);
-      }
-      .bk-scroll {
-        margin: 0 -18px -16px;
-        mask-image: linear-gradient(90deg, #000 88%, transparent);
-        -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent);
-      }
-      [dir="rtl"] .bk-scroll {
-        mask-image: linear-gradient(270deg, #000 88%, transparent);
-        -webkit-mask-image: linear-gradient(270deg, #000 88%, transparent);
-      }
-      .bk-scroll.at-end {
-        mask-image: none;
-        -webkit-mask-image: none;
-      }
-      .panel {
-        width: 100vw;
-        height: 100dvh;
-        border-radius: 0;
-        border: 0;
-      }
-      header {
-        padding: 10px 14px;
-      }
-      .body {
-        padding: 14px 14px 20px;
-      }
-      .tabs {
-        top: -14px;
-        margin: 12px -14px 14px;
-        padding: 0 4px;
-      }
-      .card {
-        padding: 16px 14px;
-      }
-      .list-title {
-        font-size: 34px;
-      }
-      .list-hero {
-        padding-top: 8px;
-      }
-      .t-inner {
-        padding: 16px 14px;
-      }
-      .t-brand,
-      .hero-brand {
-        gap: 12px;
-      }
-      .crest {
-        width: 44px;
-        height: 50px;
-      }
-      .crest.crest-xl {
-        width: 52px;
-        height: 59px;
-      }
-      .t-name {
-        font-size: 20px;
-      }
-      .hero-inner {
-        padding: 16px 14px 14px;
-      }
-      h2 {
-        font-size: 21px;
-      }
-      .stats {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-      .stat {
-        padding: 8px 10px;
-        gap: 8px;
-      }
-      .stat-ic {
-        width: 30px;
-        height: 30px;
-        font-size: 16px;
-      }
-      .stat-value {
-        font-size: 15px;
-      }
-      .t-foot .cta {
-        flex: 1;
-        justify-content: center;
-      }
-      .updates {
-        flex-direction: column;
-        align-items: stretch;
-      }
-      .up-ic {
-        display: none;
-      }
-      .primary {
-        white-space: normal;
-      }
-      .closed-banner {
-        flex-wrap: wrap;
-      }
-      .closed-banner > div {
-        flex: 1;
-        min-width: 0;
-      }
-      .cb-count {
-        margin-inline-start: 56px;
-      }
-      .rules {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      .merge {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      .merge-arrow {
-        justify-self: center;
-        transform: rotate(90deg);
-      }
-      [dir="rtl"] .merge-arrow .ic {
-        transform: none;
-      }
-      .weekly {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      .wk {
-        display: grid;
-        grid-template-columns: auto 1fr;
-        grid-template-areas:
-          "time day"
-          "time region";
-        column-gap: 14px;
-        align-items: center;
-      }
-      .wk-time {
-        grid-area: time;
-        font-size: 24px;
-      }
-      .wk-day {
-        grid-area: day;
-      }
-      .wk-region {
-        grid-area: region;
-      }
-      .wk .today {
-        top: 50%;
-        transform: translateY(-50%);
-      }
-      .cmp-row > span {
-        padding: 9px 8px;
-        font-size: 12.5px;
-      }
-      .cmp-label {
-        gap: 7px;
-      }
-      .cmp-head > span {
-        font-size: 9.5px;
-        letter-spacing: 0.06em;
-      }
-      .prize-amount {
-        font-size: 54px;
-      }
-      .slot-from {
-        margin-inline-start: 0;
-        flex-basis: 100%;
-      }
-    }
-    @media (max-width: 640px) {
-      .pyr-lines {
-        display: none;
-      }
-      .pyr .champ {
-        flex-direction: column;
-        gap: 4px;
-        margin-bottom: 12px;
-        text-align: center;
-      }
-      .race .card-title {
-        flex-wrap: wrap;
-      }
-      .title-date {
-        margin-inline-start: 0;
-      }
-      .pyr-base {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-      .scens {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      .pay {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-      .pay-tile.cav:last-child {
-        grid-column: 1 / -1;
-      }
-      .checkin {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      .checkin li {
-        flex-direction: row;
-        align-items: center;
-      }
-      .gloss {
-        grid-template-columns: minmax(0, 1fr);
-      }
-    }
     @media (prefers-reduced-motion: reduce) {
-      *,
-      *::before,
-      *::after {
-        animation-duration: 0.01s !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01s !important;
-      }
-      .frame-spin::before,
-      .shine,
-      .trophy-art,
-      .crown {
+      .backdrop,
+      .panel,
+      .pane,
+      .dot::after,
+      .frame-spin::before {
         animation: none !important;
       }
       .frame-spin::before {
         transform: translate(-50%, -50%) rotate(35deg);
       }
-      .shine {
-        display: none;
+      .glow-frame:hover {
+        transform: none;
+      }
+    }
+
+    @media (forced-colors: active) {
+      .res-ic,
+      .swatch {
+        forced-color-adjust: none;
       }
     }
   `;

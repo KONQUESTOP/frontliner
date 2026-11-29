@@ -19,3 +19,13 @@ src/server/gatekeeper/tests/
 src/server/gatekeeper/.git
 scripts/replay/
 scripts/split-packages/
+
+# Frontliner: Cloudflare/Wrangler local state and secrets (security audit #18)
+.dev.vars*
+**/.dev.vars*
+.wrangler/
+**/.wrangler/
+*.key
+*.sqlite
+*.sqlite-*
+frontliner-backup.key

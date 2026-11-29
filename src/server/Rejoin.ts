@@ -1,15 +1,26 @@
 import { GameID } from "@openfront/engine-api/Schemas";
 import { CloseCode, CloseReason } from "@openfront/shared/CloseCodes";
-import { Logger } from "winston";
-import WebSocket from "ws";
-import { GameManager } from "./GameManager";
+import type { Logger } from "winston";
+import type WebSocket from "ws";
+
+/** What a rejoin needs from the games (GameManager, or one edge room). */
+export interface RejoinGames {
+  rejoinClient(
+    ws: WebSocket,
+    persistentID: string,
+    gameID: GameID,
+    lastTurn?: number,
+    identityUpdate?: { username: string; clanTag: string | null },
+  ): boolean;
+  game(id: GameID): { hasEnded(): boolean } | null;
+}
 
 // Hands a "rejoin" message's socket to the client's game, or closes it with
 // GameNotFound. A miss is routine — most are a tab rejoining after its game
 // ended, which the client already handles — so it logs at info like the join
 // path's not-found, and names which of the two cases it was.
 export function rejoinOrClose(
-  gm: GameManager,
+  gm: RejoinGames,
   log: Logger,
   workerId: number,
   ws: WebSocket,
