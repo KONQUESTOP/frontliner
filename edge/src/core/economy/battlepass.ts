@@ -84,12 +84,15 @@ interface ClaimItem {
   caps: number;
   common: number;
   rare: number;
+  /** The skin this level grants (the premium level 100 legendary), or null. */
+  skin: string | null;
 }
 
 /**
  * Claims battle-pass levels. Every item must be reached (level <= derived
  * level) and premium items need the premium pass, else 400 for the whole
- * request. A repeated or racing claim credits each level once.
+ * request. A repeated or racing claim credits each level once, skins
+ * included (owned_skins source 'pass').
  */
 export async function claimBattlePass(
   db: D1Database,
@@ -129,6 +132,7 @@ export async function claimBattlePass(
                         json_extract(j.value, '$.caps') AS caps,
                         json_extract(j.value, '$.common') AS common,
                         json_extract(j.value, '$.rare') AS rare,
+                        json_extract(j.value, '$.skin') AS skin,
                         json_extract(j.value, '$.track') AS track,
                         json_extract(j.value, '$.level') AS level
                    FROM json_each(?1) j
@@ -153,6 +157,14 @@ export async function claimBattlePass(
          ON CONFLICT DO NOTHING`,
       )
       .bind(rows, userId, season.id, now),
+    // Before the ledger insert below, which closes `fresh` for these items.
+    db
+      .prepare(
+        `INSERT INTO owned_skins (user_id, skin_id, count, source, first_at)
+         SELECT ?2, skin, 1, 'pass', ?3 FROM (${fresh}) WHERE skin IS NOT NULL
+         ON CONFLICT (user_id, skin_id) DO UPDATE SET count = count + 1`,
+      )
+      .bind(rows, userId, now),
     db
       .prepare(
         `INSERT INTO ledger (user_id, d_caps, d_common, d_rare, reason, ref, at)
@@ -166,14 +178,16 @@ export async function claimBattlePass(
     caps: number;
     common: number;
     rare: number;
+    skin: string | null;
   }[];
   return {
     granted: {
       caps: credited.reduce((s, r) => s + r.caps, 0),
       commonTickets: credited.reduce((s, r) => s + r.common, 0),
       rareTickets: credited.reduce((s, r) => s + r.rare, 0),
+      skins: credited.flatMap((r) => (r.skin ? [r.skin] : [])),
     },
-    wallet: walletFromResult(results[4]),
+    wallet: walletFromResult(results[5]),
   };
 }
 

@@ -1,8 +1,4 @@
-import type {
-  NewsItem,
-  StorePlacement,
-  StreamsFeed,
-} from "@openfront/shared/ApiSchemas";
+import type { NewsItem, StorePlacement } from "@openfront/shared/ApiSchemas";
 import {
   ClaimAllRewardsResponse,
   ClaimAllRewardsResponseSchema,
@@ -47,7 +43,6 @@ import {
   RankedLeaderboardResponseSchema,
   SteamFinalizeResponseSchema,
   SteamOrderResolution,
-  StreamsFeedSchema,
   TribeStatsResponse,
   TribeStatsResponseSchema,
   UserMeResponse,
@@ -60,7 +55,6 @@ import {
   GameInfo,
 } from "@openfront/shared/WireSchemas";
 import newsItemsFallback from "resources/news.json";
-import streamsFallback from "resources/streams.json";
 import { z } from "zod";
 import { getApiBase, getAudience } from "./ApiBase";
 import {
@@ -2509,6 +2503,18 @@ export { getApiBase, getAudience };
 export async function fetchGameById(
   gameId: string,
 ): Promise<AnalyticsRecord | false> {
+  const res = await fetchArchivedGame(gameId);
+  return res === false ? false : res.record;
+}
+
+/**
+ * The archived game's stats record, and whether the archive also holds its
+ * turns (a replay). Frontliner serves an expired game's stats summary
+ * without turns.
+ */
+export async function fetchArchivedGame(
+  gameId: string,
+): Promise<{ record: AnalyticsRecord; hasTurns: boolean } | false> {
   try {
     const url = `${getApiBase()}/game/${encodeURIComponent(gameId)}`;
     const res = await fetch(url, {
@@ -2535,7 +2541,12 @@ export async function fetchGameById(
       return false;
     }
 
-    return parsed.data;
+    return {
+      record: parsed.data,
+      hasTurns:
+        Array.isArray((json as { turns?: unknown }).turns) &&
+        (json as { turns: unknown[] }).turns.length > 0,
+    };
   } catch (err) {
     console.warn("fetchGameById: request failed", err);
     return false;
@@ -2719,8 +2730,8 @@ export async function getNews(): Promise<NewsItem[]> {
 
 // Fetch an API-served JSON config (news.json-style: served file + bundled fallback).
 // Any error, non-200, or invalid payload falls back, parsed through the same schema so
-// the fallback is validated too. The timeout guards recurring callers (StreamsFeed polls
-// every 60s) from a fetch that never settles.
+// the fallback is validated too. The timeout guards
+// against a fetch that never settles.
 async function getServedConfig<T>(
   name: string,
   schema: z.ZodType<T>,
@@ -2748,13 +2759,4 @@ async function getServedConfig<T>(
     console.warn(`${name}: request failed, using fallback`, err);
     return schema.parse(fallback);
   }
-}
-
-// The single verified-live feed behind both homepage streaming features (API-hosted JSON
-// + bundled fallback). Every entry has already been confirmed live server-side, so
-// callers render what this returns without probing Twitch or YouTube themselves.
-//
-// Fails closed: any error, non-200, or legacy payload lands on the bundled empty feed.
-export async function getStreams(): Promise<StreamsFeed> {
-  return getServedConfig("streams.json", StreamsFeedSchema, streamsFallback);
 }

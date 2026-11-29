@@ -470,9 +470,7 @@ export class AccountSettingsPanel extends LitElement {
         translateText("account_modal.delete_account_rate_limited"),
       );
     } else {
-      await showInGameAlert(
-        translateText("account_modal.delete_account_failed"),
-      );
+      await showInGameAlert(translateText("account_modal.delete_failed_retry"));
     }
   };
 

@@ -18,6 +18,7 @@ import {
   clanFundsAvailable,
   isClanTestMode,
 } from "../../clans/test/ClanTestMode";
+import { isFrontlinerApi } from "../../FrontlinerFlag";
 import { translateText } from "../../Utils";
 import "../ConfirmDialog";
 import "./ClanFundCard";
@@ -397,7 +398,7 @@ export class ClanManageView extends LitElement {
             ></textarea>
           </div>
           ${
-            this.myRole === "leader" && !isClanTestMode()
+            this.myRole === "leader" && !isClanTestMode() && !isFrontlinerApi()
               ? html`
                   <div>
                     <label

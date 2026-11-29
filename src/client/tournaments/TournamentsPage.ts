@@ -20,6 +20,7 @@ import {
   teamStanding,
   tournamentById,
 } from "./Tournaments";
+import "./Signups";
 
 type Tab = "overview" | "bracket" | "results" | "teams" | "info";
 
@@ -554,6 +555,7 @@ export class TournamentsPage extends LitElement {
     if (all.length === 0) {
       return html`<div class="pane list">
         <p class="empty">${g("empty")}</p>
+        <tournament-signups></tournament-signups>
       </div>`;
     }
     return html`<div class="pane list">
@@ -565,6 +567,7 @@ export class TournamentsPage extends LitElement {
             html`<h2 class="group-title">${g(`group_${s}`)}</h2>
               ${groups[s].map((t) => this.renderCard(t))}`,
         )}
+      <tournament-signups></tournament-signups>
     </div>`;
   }
 

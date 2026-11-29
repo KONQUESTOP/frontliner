@@ -198,7 +198,7 @@ export class Roster {
   // majority without anyone able to meet it: five spectators watching four
   // players make a strict majority of nine unreachable, and the game would
   // never reach consensus, never archive, and never be scored.
-  votingUniqueIPs(): number {
-    return new Set(this.players().map((c) => c.ip)).size;
+  votingUniqueIPs(identity: (c: Client) => string = (c) => c.ip): number {
+    return new Set(this.players().map(identity)).size;
   }
 }

@@ -37,6 +37,8 @@ export async function createUser(
     caps?: number;
     common?: number;
     rare?: number;
+    /** Seed a Verified account_verification row (ranked, clan create, ladder). */
+    verified?: boolean;
   } = {},
 ): Promise<TestUser> {
   const now = Date.now();
@@ -62,8 +64,31 @@ export async function createUser(
       ).bind(opts.caps ?? 0, opts.common ?? 0, opts.rare ?? 0, u.id),
     );
   }
+  if (opts.verified) stmts.push(seedVerifiedStatement(env.DB, u.id, now));
   await env.DB.batch(stmts);
   return u;
+}
+
+function seedVerifiedStatement(
+  db: D1Database,
+  userId: string,
+  now = Date.now(),
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO account_verification (user_id, status, source, games, email_verified, evaluated_at, verified_at)
+       VALUES (?1, 'verified', 'admin', 10, 1, ?2, ?2)
+       ON CONFLICT (user_id) DO UPDATE SET status = 'verified', source = 'admin', verified_at = ?2`,
+    )
+    .bind(userId, now);
+}
+
+/** Marks an existing account Verified (as an admin would). */
+export async function seedVerified(
+  db: D1Database,
+  userId: string,
+): Promise<void> {
+  await seedVerifiedStatement(db, userId).run();
 }
 
 /** A valid access token for the user, signed with the test key. */

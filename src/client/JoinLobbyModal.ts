@@ -718,7 +718,14 @@ export class JoinLobbyModal extends BaseModal {
         case "version_mismatch":
           this.resetTrackingState();
           this.showMessage(
-            translateText("private_lobby.version_mismatch"),
+            translateText("private_lobby.replay_other_version"),
+            "red",
+          );
+          return;
+        case "no_replay":
+          this.resetTrackingState();
+          this.showMessage(
+            translateText("private_lobby.replay_unavailable"),
             "red",
           );
           return;
@@ -1171,7 +1178,14 @@ export class JoinLobbyModal extends BaseModal {
         case "version_mismatch":
           this.resetTrackingState();
           this.showMessage(
-            translateText("private_lobby.version_mismatch"),
+            translateText("private_lobby.replay_other_version"),
+            "red",
+          );
+          return;
+        case "no_replay":
+          this.resetTrackingState();
+          this.showMessage(
+            translateText("private_lobby.replay_unavailable"),
             "red",
           );
           return;
@@ -1277,7 +1291,12 @@ export class JoinLobbyModal extends BaseModal {
   private async checkArchivedGame(
     lobbyId: string,
   ): Promise<
-    "success" | "redirected" | "not_found" | "version_mismatch" | "error"
+    | "success"
+    | "redirected"
+    | "not_found"
+    | "version_mismatch"
+    | "no_replay"
+    | "error"
   > {
     const archiveResponse = await fetch(`${getApiBase()}/game/${lobbyId}`, {
       method: "GET",
@@ -1294,6 +1313,15 @@ export class JoinLobbyModal extends BaseModal {
     }
 
     const archiveData = await archiveResponse.json();
+    // Frontliner: a game whose full record has expired is still served as a
+    // stats summary, without turns. There is nothing to replay.
+    if (
+      archiveData !== null &&
+      typeof archiveData === "object" &&
+      !Array.isArray((archiveData as { turns?: unknown }).turns)
+    ) {
+      return "no_replay";
+    }
     const parsed = GameRecordSchema.safeParse(archiveData);
     if (!parsed.success) {
       return "version_mismatch";

@@ -5,8 +5,15 @@
 // Ported 1:1 from the dev sandboxes:
 //   passReward   <- src/client/battlepass/TestState.ts passReward
 //   rankedReward <- src/client/ranked/RankedProgress.ts rankedReward
-// edge/test/rewardsParity.test.ts checks both against the client at levels
-// 1..100, and the crate odds over 10^6 seeded rolls.
+// edge/test/node/rewardsParity.test.ts checks both against the client at
+// levels 1..100, and the crate odds over 10^6 seeded rolls.
+//
+// Skin sources (edge/test/node/skinSources.test.ts enumerates them):
+//   epic      ONLY rankedReward(RANKED_MAX_LEVEL)
+//   legendary ONLY passReward("premium", PASS_LEGENDARY_LEVEL) and the
+//             LEGENDARY_PPM band of rollCrateOutcome
+// Crates otherwise drop only their own rarity (common or rare). The admin
+// grant tool is an operator tool outside these rules.
 
 import {
   type CatalogSkin,
@@ -23,22 +30,29 @@ import {
 export type PassTrack = "free" | "premium";
 export const PASS_TRACKS = ["free", "premium"] as const;
 
-export const BP_MAX_LEVEL = 50;
+export const BP_MAX_LEVEL = 100;
+/** The Frontliner Pass (premium track) level that pays the legendary skin. */
+export const PASS_LEGENDARY_LEVEL = 100;
 export const BP_XP_PER_LEVEL = 1000;
 /** Battle-pass XP one account can earn per UTC day. */
 export const BP_DAILY_XP_CAP = 1500;
 
 export type PassReward =
   | { type: "caps"; amount: number }
-  | { type: "ticket"; crate: CrateKind; count: number };
+  | { type: "ticket"; crate: CrateKind; count: number }
+  | { type: "skin"; skinId: string };
 
 /**
  * What each level pays on each track: CAPS on normal levels, a common ticket
- * every 10th level and a rare ticket every 25th (25 and 50 are rare, not
- * common). Premium pays 150 CAPS instead of 50 and two tickets instead of one.
+ * every 10th level and a rare ticket every 25th (25, 50, 75 and 100 are rare,
+ * not common). Premium pays 150 CAPS instead of 50 and two tickets instead of
+ * one, and its level 100 pays the legendary skin. The free track never pays
+ * a skin.
  */
 export function passReward(track: PassTrack, level: number): PassReward {
   const premium = track === "premium";
+  if (premium && level === PASS_LEGENDARY_LEVEL)
+    return { type: "skin", skinId: LEGENDARY_SKIN_ID };
   const tickets = premium ? 2 : 1;
   if (level % 25 === 0)
     return { type: "ticket", crate: "rare", count: tickets };
@@ -47,16 +61,18 @@ export function passReward(track: PassTrack, level: number): PassReward {
   return { type: "caps", amount: premium ? 150 : 50 };
 }
 
-/** The same reward as wallet deltas. */
+/** The same reward as wallet deltas plus the skin it grants (or null). */
 export function passRewardDelta(
   track: PassTrack,
   level: number,
-): { caps: number; common: number; rare: number } {
+): { caps: number; common: number; rare: number; skin: string | null } {
   const r = passReward(track, level);
-  if (r.type === "caps") return { caps: r.amount, common: 0, rare: 0 };
+  if (r.type === "caps")
+    return { caps: r.amount, common: 0, rare: 0, skin: null };
+  if (r.type === "skin") return { caps: 0, common: 0, rare: 0, skin: r.skinId };
   return r.crate === "rare"
-    ? { caps: 0, common: 0, rare: r.count }
-    : { caps: 0, common: r.count, rare: 0 };
+    ? { caps: 0, common: 0, rare: r.count, skin: null }
+    : { caps: 0, common: r.count, rare: 0, skin: null };
 }
 
 /**

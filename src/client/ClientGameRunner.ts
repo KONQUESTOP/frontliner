@@ -1845,7 +1845,7 @@ function showErrorModal(
   gameID: GameID,
   clientID: ClientID | undefined,
   closable = false,
-  showDiscord = true,
+  showReportHint = true,
   heading = "error_modal.crashed",
 ) {
   if (document.querySelector("#error-modal")) {
@@ -1861,7 +1861,7 @@ function showErrorModal(
   modal.id = "error-modal";
 
   const content = [
-    showDiscord ? translateText("error_modal.paste_discord") : null,
+    showReportHint ? translateText("error_modal.report_hint") : null,
     translateText(heading),
     `game id: ${gameID}`,
     `client id: ${clientID}`,

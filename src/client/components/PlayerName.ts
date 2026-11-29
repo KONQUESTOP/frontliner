@@ -1,6 +1,7 @@
-import { html, LitElement } from "lit";
+import { html, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { translateText } from "../Utils";
+import { verifiedBadge } from "../Verification";
 import "./CopyButton";
 import { usernameText } from "./ui/UsernameText";
 
@@ -24,6 +25,8 @@ export class PlayerName extends LitElement {
   // Styling override for the clickable name (e.g. leaderboard rows keep
   // their original bold look instead of the publicId-chip look).
   @property({ type: String }) nameClass = "";
+  // A ✓ after the name for a verified account.
+  @property({ type: Boolean }) verified = false;
 
   createRenderRoot() {
     return this;
@@ -72,6 +75,7 @@ export class PlayerName extends LitElement {
                 .showCopyIcon=${false}
               ></copy-button>`
         }
+        ${this.verified ? verifiedBadge() : nothing}
       </span>
     `;
   }

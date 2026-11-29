@@ -152,7 +152,8 @@ describe("GET /auth/login/:provider", () => {
     );
     const q = s.location.searchParams;
     expect(q.get("client_id")).toBe(env.DISCORD_CLIENT_ID);
-    expect(q.get("scope")).toBe("identify");
+    // `email` only to read Discord's verified flag (account verification).
+    expect(q.get("scope")).toBe("identify email");
     expect(q.get("redirect_uri")).toBe(`${ORIGIN}/papi/auth/callback/discord`);
     expect(q.get("code_challenge_method")).toBe("S256");
     expect(q.get("prompt")).toBe("none");

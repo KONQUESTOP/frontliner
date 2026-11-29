@@ -4,6 +4,7 @@ import "../../components/card/ClanWinCard";
 import type { ClanWinMember } from "../../components/card/ClanWinCard";
 import "../../components/card/PlayerCard";
 import type { PlayerCardView } from "../../components/card/PlayerCardModel";
+import { PLAYER_CARD_ENABLED } from "../../PlayerCardFlag";
 import { translateText } from "../../Utils";
 
 // The card section at the top of the end screen, above the XP panel:
@@ -56,7 +57,8 @@ export class EndCardSection extends LitElement {
         ></clan-win-card>
       </div>`;
     }
-    if (this.view === null) return nothing;
+    // The player card is held back (PlayerCardFlag): no card strip.
+    if (this.view === null || !PLAYER_CARD_ENABLED) return nothing;
     const eliminated = this.mode === "eliminatedBy";
     return html`<div data-end-card class="mb-3">
       <div class="mb-1.5 flex items-center justify-between gap-3">

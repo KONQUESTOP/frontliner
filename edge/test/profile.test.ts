@@ -3,6 +3,10 @@
 import { UserMeResponseSchema } from "@openfront/shared/ApiSchemas";
 import { CosmeticsSchema } from "@openfront/shared/CosmeticSchemas";
 import { FRONTLINER_SKINS } from "@openfront/shared/FrontlinerCatalog";
+import {
+  extraFlare,
+  FRONTLINER_EXTRAS,
+} from "@openfront/shared/FrontlinerCosmetics";
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { buildCosmeticsJson } from "../src/core/cosmeticsJson";
@@ -11,6 +15,10 @@ import { buildUserMe, userMeJson } from "../src/core/userMe";
 import { DELETED_USERNAME } from "../src/routes/profile";
 import { authHeaders, createUser, tokenFor } from "./helpers";
 import { call } from "./oauthStubs";
+
+const FREE_EXTRA_FLARES = FRONTLINER_EXTRAS.filter(
+  (e) => e.source.type === "free",
+).map(extraFlare);
 
 const db = () => env.DB;
 
@@ -74,7 +82,8 @@ describe("buildUserMe", () => {
       adfree: true,
       canCreatePublicLobbies: false,
       username: "Fresh",
-      flares: [],
+      // Only the free prototype flags, crown and effect.
+      flares: FREE_EXTRA_FLARES,
       friends: [],
       subscription: null,
       currency: { soft: 0, hard: 0 },
@@ -89,6 +98,41 @@ describe("buildUserMe", () => {
       },
     });
     expect(parsed.ban).toBeUndefined();
+    // A Member until every verification check passes.
+    expect(parsed.player.trustTier).toBe("untrusted");
+    expect(parsed.player.verification).toMatchObject({
+      level: "member",
+      verified: false,
+      status: "none",
+      checks: {
+        discordLinked: true,
+        // "d-<uuid>" is not a snowflake: no age.
+        discordAgeDays: null,
+        discordAgeOk: false,
+        emailVerified: null,
+        games: 0,
+        gamesRequired: 4,
+        notLinked: true,
+        goodStanding: true,
+      },
+      requirements: { discordAgeDays: 30, games: 4 },
+    });
+  });
+
+  it("a Verified account is trustTier trusted with the verified level", async () => {
+    const u = await createUser({ verified: true });
+    const parsed = parseWire(userMeJson((await buildUserMe(db(), u.id))!));
+    expect(parsed.player.trustTier).toBe("trusted");
+    expect(parsed.player.verification).toMatchObject({
+      level: "verified",
+      verified: true,
+      status: "verified",
+    });
+    // A flag overrides a stored 'verified'.
+    await run(`UPDATE users SET role = 'flagged' WHERE id = ?`, u.id);
+    const flagged = parseWire(userMeJson((await buildUserMe(db(), u.id))!));
+    expect(flagged.player.trustTier).toBe("untrusted");
+    expect(flagged.player.verification?.checks.goodStanding).toBe(false);
   });
 
   it("fixture 2: a Google-only account with no username", async () => {
@@ -172,6 +216,13 @@ describe("buildUserMe", () => {
     expect(parsed.player.flares).toEqual([
       "skin:field_olive",
       "skin:sovereign_aurum",
+      // Derived from progress: the free items, and pass level 13 unlocks the
+      // level 10 flag (nothing at ranked level 3).
+      "flag:flag_frontline",
+      "flag:flag_outpost",
+      "flag:flag_vanguard",
+      "crown:crown_bronze",
+      "effect:effect_spark",
     ]);
     expect(parsed.player.currency).toEqual({ soft: 1234, hard: 0 });
     expect(parsed.player.clans).toEqual([
@@ -467,6 +518,17 @@ describe("/cosmetics.json", () => {
       expect(entry.priceHard).toBeUndefined();
     }
     expect(raw).toEqual(buildCosmeticsJson());
+    // The prototype flags and crowns (effects are not drawn in game yet).
+    expect(Object.keys(parsed.flags).sort()).toEqual(
+      FRONTLINER_EXTRAS.filter((e) => e.kind === "flag")
+        .map((e) => e.id)
+        .sort(),
+    );
+    expect(Object.keys(parsed.crowns ?? {}).sort()).toEqual(
+      FRONTLINER_EXTRAS.filter((e) => e.kind === "crown")
+        .map((e) => e.id)
+        .sort(),
+    );
   });
 
   it("404s the upstream-only catalog routes", async () => {

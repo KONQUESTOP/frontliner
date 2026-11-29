@@ -1,6 +1,5 @@
 import type { FriendEntry, UserMeResponse } from "@openfront/shared/ApiSchemas";
 import { ReactiveController, ReactiveControllerHost } from "lit";
-import version from "resources/version.txt?raw";
 import { responseHasLinkedIdentity } from "../AccountIdentity";
 import { getCosmeticsHash } from "../Cosmetics";
 import { crazyGamesSDK } from "../CrazyGamesSDK";
@@ -12,17 +11,17 @@ import {
   publishFriendRequests,
 } from "../FriendsApi";
 import { latestUserMeResponse } from "../NavAccountButton";
+import {
+  signupApi,
+  type SignupInvite,
+  signupsAvailable,
+  SIGNUPS_CHANGED_EVENT,
+} from "../tournaments/SignupsApi";
 import { getGamesPlayed } from "../Utils";
 
 const HELP_SEEN_KEY = "helpSeen";
 const STORE_SEEN_HASH_KEY = "storeSeenHash";
-const NEWS_SEEN_VERSION_KEY = "newsSeenVersion";
 const FRIEND_REQUEST_POLL_MS = 60_000;
-
-function normalizedVersion(): string {
-  const trimmed = version.trim();
-  return trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
-}
 
 /**
  * Shared notification state for the nav.
@@ -38,8 +37,9 @@ class NavNotificationsStore {
 
   private _helpSeen = false;
   private _hasNewCosmetics = false;
-  private _hasNewVersion = false;
   private _friendRequests: FriendEntry[] = [];
+  private _tournamentInvites: SignupInvite[] = [];
+  private tournamentInvitesEnabled = false;
 
   private friendRequestsEnabled = false;
   private friendRequestPollingPaused = false;
@@ -85,19 +85,12 @@ class NavNotificationsStore {
       })
       .catch(() => {});
 
-    const currentVersion = normalizedVersion();
-    const seenVersion = localStorage.getItem(NEWS_SEEN_VERSION_KEY);
-    this._hasNewVersion =
-      seenVersion !== null && seenVersion !== currentVersion;
-    if (seenVersion === null) {
-      localStorage.setItem(NEWS_SEEN_VERSION_KEY, currentVersion);
-    }
-
     document.addEventListener("userMeResponse", this.handleUserMeResponse);
     document.addEventListener(
       FRIEND_REQUESTS_UPDATED_EVENT,
       this.handleFriendRequestsUpdated,
     );
+    document.addEventListener(SIGNUPS_CHANGED_EVENT, this.handleSignupsChanged);
     document.addEventListener("game-starting", this.handleGameStarting);
     document.addEventListener("menu-restored", this.handleMenuRestored);
     document.addEventListener("visibilitychange", this.handleVisibilityChange);
@@ -121,6 +114,10 @@ class NavNotificationsStore {
     this.stopFriendRequestPolling();
     this.friendRequestsEnabled = false;
     this.setFriendRequests([]);
+    this._tournamentInvites = [];
+    this.tournamentInvitesEnabled =
+      signupsAvailable() && responseHasLinkedIdentity(response);
+    void this.refreshTournamentInvites();
 
     if (responseHasLinkedIdentity(response)) {
       this.startFriendRequestPolling(generation);
@@ -150,10 +147,10 @@ class NavNotificationsStore {
 
   private beginFriendRequestPolling(): void {
     if (this.friendRequestPoll !== null) return;
-    this.friendRequestPoll = window.setInterval(
-      () => void this.refreshFriendRequests(),
-      FRIEND_REQUEST_POLL_MS,
-    );
+    this.friendRequestPoll = window.setInterval(() => {
+      void this.refreshFriendRequests();
+      void this.refreshTournamentInvites();
+    }, FRIEND_REQUEST_POLL_MS);
     void this.refreshFriendRequests();
   }
 
@@ -188,7 +185,26 @@ class NavNotificationsStore {
 
   private handleFocus = (): void => {
     void this.refreshFriendRequests();
+    void this.refreshTournamentInvites();
   };
+
+  private handleSignupsChanged = (): void => {
+    void this.refreshTournamentInvites();
+  };
+
+  /** Pending tournament invites (Frontliner edge only), for the bell. */
+  private async refreshTournamentInvites(): Promise<void> {
+    if (!this.tournamentInvitesEnabled) return;
+    const generation = this.authGeneration;
+    try {
+      const me = await signupApi.me();
+      if (generation !== this.authGeneration) return;
+      this._tournamentInvites = me.invites;
+      this.notify();
+    } catch {
+      // Keep what we had: the bell is best effort.
+    }
+  }
 
   private handleFriendRequestsUpdated = (event: Event): void => {
     if (!this.friendRequestsEnabled) return;
@@ -263,22 +279,20 @@ class NavNotificationsStore {
     }
   }
 
-  currentVersion(): string {
-    return normalizedVersion();
-  }
-
-  hasNewVersion(): boolean {
-    return this._hasNewVersion;
-  }
-
   friendRequests(): readonly FriendEntry[] {
     return this._friendRequests;
   }
 
+  tournamentInvites(): readonly SignupInvite[] {
+    return this._tournamentInvites;
+  }
+
   // Only show one nav dot at a time to prevent overwhelming users. The bell
-  // represents both release and friend notifications and wins the priority.
+  // represents friend notifications and wins the priority.
   showBellDot(): boolean {
-    return this._hasNewVersion || this._friendRequests.length > 0;
+    return (
+      this._friendRequests.length > 0 || this._tournamentInvites.length > 0
+    );
   }
 
   showStoreDot(): boolean {
@@ -292,12 +306,6 @@ class NavNotificationsStore {
       !this.showBellDot() &&
       !this.showStoreDot()
     );
-  }
-
-  markVersionSeen(): void {
-    this._hasNewVersion = false;
-    localStorage.setItem(NEWS_SEEN_VERSION_KEY, normalizedVersion());
-    this.notify();
   }
 
   onStoreClick = (): void => {
@@ -326,6 +334,10 @@ class NavNotificationsStore {
         FRIEND_REQUESTS_UPDATED_EVENT,
         this.handleFriendRequestsUpdated,
       );
+      document.removeEventListener(
+        SIGNUPS_CHANGED_EVENT,
+        this.handleSignupsChanged,
+      );
       document.removeEventListener("game-starting", this.handleGameStarting);
       document.removeEventListener("menu-restored", this.handleMenuRestored);
       document.removeEventListener(
@@ -340,8 +352,9 @@ class NavNotificationsStore {
     this.loaded = false;
     this._helpSeen = false;
     this._hasNewCosmetics = false;
-    this._hasNewVersion = false;
     this._friendRequests = [];
+    this._tournamentInvites = [];
+    this.tournamentInvitesEnabled = false;
     this.friendRequestsEnabled = false;
     this.friendRequestPollingPaused = false;
     this.friendRequestPollingGeneration++;
@@ -372,16 +385,12 @@ export class NavNotificationsController implements ReactiveController {
     navNotifications.unsubscribe(this.host);
   }
 
-  currentVersion(): string {
-    return navNotifications.currentVersion();
-  }
-
-  hasNewVersion(): boolean {
-    return navNotifications.hasNewVersion();
-  }
-
   friendRequests(): readonly FriendEntry[] {
     return navNotifications.friendRequests();
+  }
+
+  tournamentInvites(): readonly SignupInvite[] {
+    return navNotifications.tournamentInvites();
   }
 
   showBellDot(): boolean {
@@ -394,10 +403,6 @@ export class NavNotificationsController implements ReactiveController {
 
   showHelpDot(): boolean {
     return navNotifications.showHelpDot();
-  }
-
-  markVersionSeen(): void {
-    navNotifications.markVersionSeen();
   }
 
   onStoreClick = (): void => navNotifications.onStoreClick();

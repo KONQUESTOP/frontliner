@@ -1,0 +1,247 @@
+// Every way to earn a skin, enumerated: epic skins come ONLY from the ranked
+// track's level 100, legendary skins ONLY from the Frontliner Pass (premium)
+// level 100 reward or a crate's 1% legendary band, and crates otherwise drop
+// only their own rarity. Also checks every catalog skin has its territory
+// texture (1024x1024 RGBA PNG, as SkinAtlasArray expects).
+
+import {
+  catalogSkin,
+  CRATE_KINDS,
+  cratePoolSkins,
+  FRONTLINER_SKINS,
+  LEGENDARY_SKIN_ID,
+  RANKED_EPIC_SKIN_ID,
+  type SkinRarity,
+} from "@openfront/shared/FrontlinerCatalog";
+import {
+  EXTRA_KINDS,
+  extraFlare,
+  extrasOfKind,
+  extraUnlocked,
+  FRONTLINER_EXTRAS,
+  isFreeExtra,
+  ownedExtraFlares,
+} from "@openfront/shared/FrontlinerCosmetics";
+import {
+  BP_MAX_LEVEL,
+  LEGENDARY_PPM,
+  NOTHING_PPM,
+  PASS_LEGENDARY_LEVEL,
+  PASS_TRACKS,
+  passReward,
+  passRewardDelta,
+  RANKED_MAX_LEVEL,
+  rankedReward,
+  ROLL_RANGE,
+  rollCrateOutcome,
+  RANKED_COMMON_SKINS,
+} from "@openfront/shared/FrontlinerRewards";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "../../..");
+
+/** "source -> skin id" for every grant table entry that pays a skin. */
+function allSkinSources(): { source: string; skinId: string }[] {
+  const out: { source: string; skinId: string }[] = [];
+  for (const track of PASS_TRACKS) {
+    for (let level = 1; level <= BP_MAX_LEVEL; level++) {
+      const r = passReward(track, level);
+      if (r.type === "skin")
+        out.push({ source: `pass:${track}:${level}`, skinId: r.skinId });
+    }
+  }
+  for (let level = 1; level <= RANKED_MAX_LEVEL; level++) {
+    const r = rankedReward(level);
+    if (r.type === "skin")
+      out.push({ source: `ranked:${level}`, skinId: r.skinId });
+  }
+  // Every outcome class boundary of the roll, against every pool position.
+  const rolls = [
+    0,
+    NOTHING_PPM - 1,
+    NOTHING_PPM,
+    NOTHING_PPM + LEGENDARY_PPM - 1,
+    NOTHING_PPM + LEGENDARY_PPM,
+    ROLL_RANGE - 1,
+  ];
+  for (const kind of CRATE_KINDS) {
+    const n = cratePoolSkins(kind).length;
+    for (const ppm of rolls) {
+      for (let pick = 0; pick < n * 2; pick++) {
+        const o = rollCrateOutcome(kind, ppm, pick);
+        if (o.kind !== "skin") continue;
+        const band =
+          ppm < NOTHING_PPM + LEGENDARY_PPM ? "legendary-band" : "pool";
+        out.push({ source: `crate:${kind}:${band}`, skinId: o.skinId });
+      }
+    }
+  }
+  return out;
+}
+
+const rarityOf = (id: string): SkinRarity | undefined =>
+  catalogSkin(id)?.rarity;
+
+describe("skin sources", () => {
+  const sources = allSkinSources();
+  const sourcesOf = (rarity: SkinRarity) => [
+    ...new Set(
+      sources.filter((s) => rarityOf(s.skinId) === rarity).map((s) => s.source),
+    ),
+  ];
+
+  it("every granted skin is in the catalog", () => {
+    for (const s of sources) expect(rarityOf(s.skinId), s.source).toBeDefined();
+  });
+
+  it("epic skins come only from ranked level 100", () => {
+    expect(sourcesOf("epic")).toEqual([`ranked:${RANKED_MAX_LEVEL}`]);
+    expect(rankedReward(RANKED_MAX_LEVEL)).toEqual({
+      type: "skin",
+      skinId: RANKED_EPIC_SKIN_ID,
+    });
+    expect(rarityOf(RANKED_EPIC_SKIN_ID)).toBe("epic");
+  });
+
+  it("legendary skins come only from Frontliner Pass level 100 or the 1% roll", () => {
+    expect(sourcesOf("legendary").sort()).toEqual(
+      [
+        `pass:premium:${PASS_LEGENDARY_LEVEL}`,
+        "crate:common:legendary-band",
+        "crate:rare:legendary-band",
+      ].sort(),
+    );
+    expect(passReward("premium", PASS_LEGENDARY_LEVEL)).toEqual({
+      type: "skin",
+      skinId: LEGENDARY_SKIN_ID,
+    });
+    expect(passRewardDelta("premium", PASS_LEGENDARY_LEVEL)).toEqual({
+      caps: 0,
+      common: 0,
+      rare: 0,
+      skin: LEGENDARY_SKIN_ID,
+    });
+    expect(PASS_LEGENDARY_LEVEL).toBe(BP_MAX_LEVEL);
+  });
+
+  it("the free pass never pays a skin; premium only at level 100", () => {
+    const pass = sources.filter((s) => s.source.startsWith("pass:"));
+    expect(pass.map((s) => s.source)).toEqual([
+      `pass:premium:${PASS_LEGENDARY_LEVEL}`,
+    ]);
+  });
+
+  it("crate pools hold only their own rarity, never epic or legendary", () => {
+    for (const kind of CRATE_KINDS) {
+      const pool = cratePoolSkins(kind);
+      expect(pool.length).toBeGreaterThan(0);
+      for (const s of pool) {
+        expect(s.rarity, s.id).toBe(kind);
+        expect(s.rankedOnly, s.id).toBe(false);
+      }
+      for (const s of sources.filter((x) => x.source === `crate:${kind}:pool`))
+        expect(rarityOf(s.skinId), s.skinId).toBe(kind);
+    }
+    for (const s of FRONTLINER_SKINS) {
+      if (s.rarity === "epic" || s.rarity === "legendary")
+        expect(s.cratePool, s.id).toBeNull();
+    }
+  });
+
+  it("ranked pays commons every 10 levels and nothing legendary", () => {
+    const ranked = sources.filter((s) => s.source.startsWith("ranked:"));
+    expect(ranked.map((s) => s.source)).toEqual(
+      Array.from({ length: 10 }, (_, i) => `ranked:${(i + 1) * 10}`),
+    );
+    for (const s of ranked.slice(0, 9))
+      expect(rarityOf(s.skinId), s.source).toBe("common");
+  });
+});
+
+describe("skin textures", () => {
+  it("every catalog skin has a 1024x1024 RGBA PNG at its url", () => {
+    for (const s of FRONTLINER_SKINS) {
+      const png = readFileSync(join(root, "resources", s.url));
+      // Signature, then the IHDR chunk: width, height, bit depth, colour type.
+      expect(png.subarray(0, 8).toString("hex"), s.id).toBe("89504e470d0a1a0a");
+      expect(png.toString("ascii", 12, 16), s.id).toBe("IHDR");
+      expect(png.readUInt32BE(16), s.id).toBe(1024);
+      expect(png.readUInt32BE(20), s.id).toBe(1024);
+      expect(png[24], `${s.id} bit depth`).toBe(8);
+      expect(png[25], `${s.id} colour type`).toBe(6);
+    }
+  });
+});
+
+describe("catalog size", () => {
+  it("is exactly 10 common, 10 rare, 1 epic and 1 legendary", () => {
+    const count = (r: SkinRarity) =>
+      FRONTLINER_SKINS.filter((s) => s.active && s.rarity === r).length;
+    expect(count("common")).toBe(10);
+    expect(count("rare")).toBe(10);
+    expect(count("epic")).toBe(1);
+    expect(count("legendary")).toBe(1);
+    expect(new Set(FRONTLINER_SKINS.map((s) => s.id)).size).toBe(22);
+  });
+
+  it("maps the 9 ranked commons onto distinct catalog commons", () => {
+    expect(new Set(RANKED_COMMON_SKINS).size).toBe(9);
+    for (const id of RANKED_COMMON_SKINS)
+      expect(catalogSkin(id)?.rarity, id).toBe("common");
+  });
+});
+
+describe("prototype flags, crowns and effects", () => {
+  const none = { passLevel: 0, passPremium: false, rankedLevel: 0 };
+  const max = { passLevel: 100, passPremium: true, rankedLevel: 100 };
+
+  it("has 6 flags, 4 crowns and 3 effects with art on disk", () => {
+    expect(extrasOfKind("flag")).toHaveLength(6);
+    expect(extrasOfKind("crown")).toHaveLength(4);
+    expect(extrasOfKind("effect")).toHaveLength(3);
+    for (const kind of EXTRA_KINDS) {
+      // At least one free common per kind, so equipping can be tried.
+      expect(
+        extrasOfKind(kind).some(
+          (e) => e.rarity === "common" && e.source.type === "free",
+        ),
+        kind,
+      ).toBe(true);
+    }
+    for (const e of FRONTLINER_EXTRAS) {
+      const svg = readFileSync(join(root, "resources", e.url), "utf8");
+      expect(svg.startsWith("<svg"), e.id).toBe(true);
+    }
+  });
+
+  it("follows the skin tier rules", () => {
+    for (const e of FRONTLINER_EXTRAS) {
+      const s = e.source;
+      if (s.type === "soon") continue;
+      if (e.rarity === "epic")
+        expect(s, e.id).toEqual({ type: "ranked", level: 100 });
+      if (e.rarity === "legendary")
+        expect(s, e.id).toEqual({ type: "pass", level: 100, premium: true });
+    }
+  });
+
+  it("derives flares from progress", () => {
+    const free = FRONTLINER_EXTRAS.filter((e) => e.source.type === "free");
+    expect(ownedExtraFlares(none)).toEqual(free.map(extraFlare));
+    for (const e of free) expect(isFreeExtra(e.kind, e.id)).toBe(true);
+    // Everything obtainable at max progress; "soon" items never.
+    expect(ownedExtraFlares(max)).toEqual(
+      FRONTLINER_EXTRAS.filter((e) => e.source.type !== "soon").map(extraFlare),
+    );
+    const sovereign = FRONTLINER_EXTRAS.find((e) => e.id === "flag_sovereign")!;
+    // The legendary needs the premium pass at level 100.
+    expect(extraUnlocked(sovereign, { ...max, passPremium: false })).toBe(
+      false,
+    );
+    expect(extraUnlocked(sovereign, { ...max, passLevel: 99 })).toBe(false);
+  });
+});

@@ -3,6 +3,7 @@ import { css, html, LitElement, nothing, PropertyValues } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import { battlePassLabAvailable } from "../battlepass/OpenLab";
 import { skinById } from "../battlepass/Skins";
+import { skinSwatch } from "../battlepass/SkinSwatch";
 import { TEST_STATE_CHANGED, testState } from "../battlepass/TestState";
 import { translateText } from "../Translate";
 import {
@@ -303,7 +304,7 @@ export class RankedProgression extends LitElement {
     return html`<span
       class="ri-skin ${s?.rarity ?? ""} ${big ? "big" : ""}"
       style="--accent:${s?.accent ?? "#fff"}"
-      >${s?.art()}</span
+      >${skinSwatch(r.skinId, { scale: 384, border: big ? 3 : 2 })}</span
     >`;
   }
 
@@ -1008,11 +1009,6 @@ export class RankedProgression extends LitElement {
       width: 58px;
       height: 58px;
       border-radius: 10px;
-    }
-    .ri-skin svg {
-      display: block;
-      width: 100%;
-      height: 100%;
     }
     .ri-skin.epic {
       border-color: var(--ember);

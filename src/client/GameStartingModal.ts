@@ -31,13 +31,6 @@ export class GameStartingModal extends LitElement {
         >
           ${translateText("main.copyright")}
         </div>
-        <a
-          href="https://github.com/openfrontio/OpenFrontIO/blob/main/CREDITS.md"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="block mb-4 text-lg font-medium tracking-wider uppercase text-malibu-blue no-underline transition-colors duration-200 hover:text-aquarius"
-          >${translateText("game_starting_modal.credits")}</a
-        >
         <p class="text-base text-white/40 mb-4">
           ${translateText("game_starting_modal.code_license")}
         </p>

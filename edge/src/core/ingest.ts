@@ -24,6 +24,7 @@ import {
   winnerClientIds,
   type GameFacts,
 } from "./economy/gameCredit";
+import { evaluateAfterGame } from "./verification";
 
 export function bucketFor(record: GameRecord): GameBucket {
   const c = record.info.config;
@@ -69,6 +70,8 @@ export function factsFromRecord(
   record: GameRecord,
   opts: IngestOptions,
   liveUserIds: ReadonlySet<string>,
+  /** Bot accounts (users.is_bot): no ip group, so each counts as its own network. */
+  botUserIds: ReadonlySet<string> = new Set(),
 ): GameFacts {
   const info = record.info;
   const authed = new Set(opts.authedClientIds);
@@ -98,7 +101,10 @@ export function factsFromRecord(
       clanTag: p.clanTag ? normalizeTag(p.clanTag) : null,
       team: p.team !== undefined ? teamNames.indexOf(p.team) : null,
       won: winners.has(p.clientID),
-      ipGroup: opts.ipGroupByClient[p.clientID] ?? null,
+      ipGroup:
+        userId !== null && botUserIds.has(userId)
+          ? null
+          : (opts.ipGroupByClient[p.clientID] ?? null),
       vote: opts.votesByClient?.[p.clientID] ?? null,
     };
   });
@@ -137,20 +143,19 @@ export const ingestGameRecord: IngestGameRecord = async (db, record, opts) => {
       ? [p.persistentID]
       : [],
   );
-  const live = new Set(
+  const liveRows =
     candidates.length === 0
       ? []
-      : (
-          await all<{ id: string }>(
-            db,
-            `SELECT id FROM users WHERE id IN (SELECT value FROM json_each(?))
-               AND deleted_at IS NULL AND role <> 'banned'`,
-            JSON.stringify(candidates),
-          )
-        ).map((r) => r.id),
-  );
+      : await all<{ id: string; is_bot: number }>(
+          db,
+          `SELECT id, is_bot FROM users WHERE id IN (SELECT value FROM json_each(?))
+             AND deleted_at IS NULL AND role <> 'banned'`,
+          JSON.stringify(candidates),
+        );
+  const live = new Set(liveRows.map((r) => r.id));
+  const bots = new Set(liveRows.filter((r) => r.is_bot === 1).map((r) => r.id));
 
-  const facts = factsFromRecord(record, opts, live);
+  const facts = factsFromRecord(record, opts, live, bots);
   const ineligible = ineligibleReason(facts);
   // A matchmade ranked game waits for the offline verifier even when every
   // vote agreed (audit #4): two colluding accounts can agree on anything.
@@ -228,6 +233,11 @@ export const ingestGameRecord: IngestGameRecord = async (db, record, opts) => {
           (r) => r.u,
         )
       : [];
+  // Account verification counts credited games: re-check the accounts this
+  // game credited that are not settled yet, and record every signed-in
+  // player's game connection ip group as an anti-alt signal (never fails the
+  // ingest).
+  await evaluateAfterGame(db, credited, now, facts.players);
   return {
     status: "stored",
     bucket: facts.bucket,

@@ -11,6 +11,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { levelFraction } from "../Progression";
 import { prefersReducedMotion } from "../utilities/ReducedMotion";
 import { translateText } from "../Utils";
+import { verifiedBadge } from "../Verification";
 import "./ffaRating/FfaRatingSummary";
 import {
   clanTemplate,
@@ -93,6 +94,8 @@ export class ProfileCard extends LitElement {
   private readonly patternId = `profile-card-hex-${nextPatternId++}`;
   @property({ type: String }) variant: "full" | "compact" = "full";
   @property({ type: String }) username = "";
+  // A ✓ after the name for a verified account.
+  @property({ type: Boolean }) verified = false;
   @property({ attribute: false }) clanTag: string | null = null;
   // Null when progression is off: nothing renders.
   @property({ attribute: false }) progress: ProfileCardProgress | null = null;
@@ -373,10 +376,21 @@ export class ProfileCard extends LitElement {
     if (progress === null) return nothing;
     const accent = levelBadgeAccent(progress.prestige, progress.legend);
     const clan = clanTemplate(this.clanTag, this.compact);
-    const name = nameTemplate(
+    const plainName = nameTemplate(
       this.username,
       this.compact ? "text-2xl" : "block text-3xl sm:text-4xl",
     );
+    // A verified account gets a ✓ after the name, on the name's line.
+    const name = !this.verified
+      ? plainName
+      : this.compact
+        ? html`${plainName} ${verifiedBadge()}`
+        : html`<div
+            class="flex min-w-0 items-center justify-center gap-2 sm:justify-start"
+          >
+            ${nameTemplate(this.username, "text-3xl sm:text-4xl")}
+            ${verifiedBadge()}
+          </div>`;
 
     if (this.compact) {
       // One row: the badge and who you are on the left, the level's progress

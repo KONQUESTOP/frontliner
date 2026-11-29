@@ -46,6 +46,7 @@ import type {
   UserRole,
 } from "./db";
 import { all, changes, first, isConstraintError, normalizeTag } from "./db";
+import { isVerified } from "./verification";
 
 // --- Rules -----------------------------------------------------------------------
 
@@ -85,6 +86,8 @@ export const CLAN_ERRORS = {
   not_allowed: [403, "Not allowed"],
   not_member: [403, "Not a member of this clan"],
   BANNED: [403, "Banned from this clan"],
+  not_verified: [403, "Only Verified accounts can create a clan"],
+  target_not_verified: [403, "Only a Verified account can lead a clan"],
   not_found: [404, "Clan not found"],
   player_not_found: [404, "Player not found"],
   target_not_member: [404, "Player is not a member of this clan"],
@@ -111,6 +114,8 @@ export const CLAN_ERROR_I18N: Record<ClanErrorCode, string> = {
   not_allowed: "test_clans.error_not_allowed",
   not_member: "test_clans.error_not_member",
   BANNED: "clan_modal.error_banned",
+  not_verified: "verification.locked_clan_create",
+  target_not_verified: "verification.locked_clan_transfer",
   not_found: "test_clans.error_not_found",
   player_not_found: "test_clans.error_not_found",
   target_not_member: "test_clans.error_not_member",
@@ -879,23 +884,29 @@ export async function transferLeadership(
   tag: string,
   targetId: string,
 ): Promise<void> {
+  // Only a Verified account may lead a clan, like creating one: otherwise a
+  // single Verified account could create clans and hand each to an alt.
+  const targetVerified = await isVerified(db, targetId);
   // ?1 tag ?2 caller ?3 target
   await mutate(
     db,
     { tag, callerId, targetId },
-    RULES.transfer,
+    (s, self) =>
+      RULES.transfer(s, self) ??
+      (targetVerified ? null : "target_not_verified"),
     () => [
       db
         .prepare(
           `UPDATE clan_members SET role = 'officer'
             WHERE user_id = ?2 AND tag = ?1 AND role = 'leader' AND ?3 <> ?2
-              AND EXISTS (SELECT 1 FROM clan_members WHERE user_id = ?3 AND tag = ?1)`,
+              AND EXISTS (SELECT 1 FROM clan_members WHERE user_id = ?3 AND tag = ?1)
+              AND ${TARGET_VERIFIED}`,
         )
         .bind(tag, callerId, targetId),
       db
         .prepare(
           `UPDATE clan_members SET role = 'leader'
-            WHERE user_id = ?3 AND tag = ?1 AND ?3 <> ?2
+            WHERE user_id = ?3 AND tag = ?1 AND ?3 <> ?2 AND ${TARGET_VERIFIED}
               AND NOT EXISTS (SELECT 1 FROM clan_members WHERE tag = ?1 AND role = 'leader')`,
         )
         .bind(tag, callerId, targetId),
@@ -903,6 +914,11 @@ export async function transferLeadership(
     (r) => changes(r[0]) > 0 && changes(r[1]) > 0,
   );
 }
+
+/** SQL: ?3 is Verified now (verification.ts isVerified). */
+const TARGET_VERIFIED = `EXISTS (SELECT 1 FROM account_verification v JOIN users u ON u.id = v.user_id
+     WHERE v.user_id = ?3 AND v.status = 'verified'
+       AND u.deleted_at IS NULL AND u.role NOT IN ('banned', 'flagged'))`;
 
 export interface ClanPatch {
   name?: string;

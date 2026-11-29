@@ -8,9 +8,11 @@ import {
   Skin,
   Subscription,
 } from "@openfront/shared/CosmeticSchemas";
+import { isTestSkin } from "@openfront/shared/TestSkins";
 import { PlayerPattern } from "@openfront/shared/WireSchemas";
 import { html, LitElement, nothing, TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { skinSwatch } from "../battlepass/SkinSwatch";
 import { ResolvedCosmetic } from "../Cosmetics";
 import { sellsOnlyThroughPlay } from "../Payments";
 import { translateText } from "../Utils";
@@ -110,6 +112,20 @@ export class CosmeticPreview extends LitElement {
       const cosmetic = this.resolved.cosmetic as Skin | null;
       if (cosmetic === null) {
         return this.renderDefaultPreview();
+      }
+      // Frontliner skins are territory patterns: show the pattern tiled, as
+      // in game, not the whole 1024 px texture shrunk into the card.
+      if (isTestSkin(cosmetic.name)) {
+        return html`<div
+          class="w-full h-full pointer-events-none rounded-[inherit] overflow-hidden"
+          role="img"
+          aria-label=${cosmeticDisplayName(this.resolved)}
+        >
+          ${skinSwatch(cosmetic.name, {
+            scale: this.size === "detail" ? 512 : 384,
+            border: this.size === "detail" ? 4 : 3,
+          })}
+        </div>`;
       }
       return html`<img
         src=${cosmetic.url}

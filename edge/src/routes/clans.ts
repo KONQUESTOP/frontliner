@@ -39,6 +39,7 @@ import {
   updateClan,
   withdrawRequest,
 } from "../core/clans";
+import { isVerified } from "../core/verification";
 import {
   json,
   noContent,
@@ -97,7 +98,10 @@ const ok = () => json({ ok: true });
 // --- Handlers -----------------------------------------------------------------------
 
 const create: Handler = async (c) => {
-  const me = await mutatingCaller(c);
+  const me = await caller(c);
+  // Creating a clan is a Verified feature (joining stays open to Members).
+  if (!(await isVerified(c.env.DB, me.id))) throw clanError("not_verified");
+  await takeMutation(c.env, me.id);
   const body = await readJson(c.req, CreateBody);
   return json(await createClan(c.env.DB, me.id, body), 201);
 };

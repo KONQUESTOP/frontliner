@@ -66,8 +66,6 @@ export function shownPrices(entry: LoadoutItem): ShownPrices {
 }
 
 export interface PromoInput {
-  isWin: boolean;
-  gamesPlayed: number;
   inIframe: boolean;
   rand: number;
   // There is a look to get (the killer's or a saved one).
@@ -78,15 +76,14 @@ export interface PromoInput {
   canSell: boolean;
 }
 
-export type PromoChoice = "tutorial" | "loadout" | "skins";
+export type PromoChoice = "none" | "loadout" | "skins";
 
 // The end screen's promo box: a look to get (the "Get the look" block) takes
-// it from every other promo. An iframe gets no shopping, so the tutorial.
+// it from every other promo. An iframe gets no shopping, so nothing.
 export function promoChoice(p: PromoInput): PromoChoice {
-  if (p.inIframe) return "tutorial";
+  if (p.inIframe) return "none";
   if (p.canSell && p.hasLooks) return "loadout";
-  if (!p.isWin && p.gamesPlayed < 3) return "tutorial";
-  if (!p.canSell) return "tutorial";
+  if (!p.canSell) return "none";
   return "skins";
 }
 

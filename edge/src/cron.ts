@@ -6,6 +6,10 @@
 import { refreshBoards } from "./core/economy/boards";
 import { refreshCrateOdds } from "./core/economy/crates";
 import { expirePending, VERIFY_PENDING_TTL_MS } from "./core/economy/verify";
+import {
+  pruneDeletedVerificationStatement,
+  pruneSignalsStatement,
+} from "./core/verification";
 import type { Env } from "./env";
 
 /** Per-game XP records (board_cache 'gxp:*') kept this long for /users/@me/xp/:gameId. */
@@ -21,6 +25,10 @@ export async function cleanup(db: D1Database, now: number): Promise<void> {
         `DELETE FROM board_cache WHERE key >= 'gxp:' AND key < 'gxp;' AND at < ?`,
       )
       .bind(now - GAME_XP_RECORD_TTL_MS),
+    // Anti-alt signals not seen for 90 days (verification.ts).
+    pruneSignalsStatement(db, now),
+    // ...and the verification row a held deleted account kept with them.
+    pruneDeletedVerificationStatement(db),
   ]);
 }
 

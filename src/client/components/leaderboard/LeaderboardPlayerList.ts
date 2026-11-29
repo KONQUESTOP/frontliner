@@ -27,7 +27,6 @@ import { samplePlayers } from "../../leaderboard/SampleData";
 import "../ffaRating/FfaTierBadge";
 import { leaderboardSamplesAllowed } from "../../leaderboard/SampleMode";
 import { isRealAccount } from "../../ProgressionAccount";
-import "../ffaRating/OfstatsCredit";
 import { translateText } from "../../Utils";
 import { formatSeasonDate, seasonTiming } from "../ffaRating/FfaSeason";
 import {
@@ -47,6 +46,8 @@ type LadderRow = PlayerLeaderboardEntry & {
   uncertainty?: number;
   tier?: string;
   globalPosition?: number;
+  /** The ✓ badge: only when the API says so (a row without the field is not verified). */
+  verified?: boolean;
 };
 
 /** The signed-in player's FFA progress while they have no tier yet. */
@@ -107,6 +108,7 @@ const toPlayerEntry = (entry: RankedLeaderboardEntry): LadderRow => ({
   legend: entry.legend,
   uncertainty: entry.uncertainty,
   tier: entry.tier,
+  verified: entry.verified === true,
 });
 
 @customElement("leaderboard-player-list")
@@ -224,7 +226,7 @@ export class LeaderboardPlayerList extends LitElement {
       : null;
   }
 
-  // The FFA tab shows ratings (badge, rating ± uncertainty, OFstats credit)
+  // The FFA tab shows ratings (badge, rating ± uncertainty)
   // only once the API sends them. Until then it is the plain Elo ladder.
   // The modal relabels its tab on "ffa-rating-live" (see updated()).
   private get ffaRatingLive(): boolean {
@@ -847,6 +849,7 @@ export class LeaderboardPlayerList extends LitElement {
                   class="min-w-0 flex-1"
                   .username=${entry.accountUsername}
                   .publicId=${entry.playerId}
+                  .verified=${!this.sample && entry.verified === true}
                   .nameClass=${this.sample ? "font-bold text-white truncate text-base" : "font-bold text-white truncate text-base hover:underline"}
                   .onNameClick=${this.sample ? null : () => this.openProfile(entry.playerId)}
                 ></player-name>
@@ -1269,6 +1272,7 @@ export class LeaderboardPlayerList extends LitElement {
               class="min-w-0 flex-1"
               .username=${player.accountUsername}
               .publicId=${player.playerId}
+              .verified=${!this.sample && player.verified === true}
               .nameClass=${
                 this.sample
                   ? "font-bold text-white/90 truncate text-sm sm:text-base"
@@ -1562,13 +1566,6 @@ export class LeaderboardPlayerList extends LitElement {
             </table>
             ${this.renderPlayerFooter()}
           </div>
-          ${
-            ratingLive
-              ? html`<ofstats-credit
-                  class="block shrink-0 py-2 text-center"
-                ></ofstats-credit>`
-              : nothing
-          }
         </div>
       </div>
     `;

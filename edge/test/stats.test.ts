@@ -59,15 +59,17 @@ beforeEach(async () => {
 
 describe("/leaderboard/ranked", () => {
   it("parses with its schema, ranks by elo, applies the minimum games", async () => {
-    const [hi, mid, few, ffa, ffaFew] = await Promise.all(
-      Array.from({ length: 5 }, () => createUser()),
-    );
+    const [hi, mid, few, ffa, ffaFew, unverified] = await Promise.all([
+      ...Array.from({ length: 5 }, () => createUser({ verified: true })),
+      createUser(),
+    ]);
+    await setStats(unverified, "1v1", 9, 0, 1600); // a Member: not placed
     await setStats(hi, "1v1", 6, 0, 1210.4);
     await setStats(mid, "1v1", 3, 2, 1005);
     await setStats(few, "1v1", 3, 1, 1300); // 4 games: hidden
     await setStats(ffa, "ffa", 4, 6, 1040); // 10 games: shown
     await setStats(ffaFew, "ffa", 4, 5, 1100); // 9: hidden
-    const deleted = await createUser();
+    const deleted = await createUser({ verified: true });
     await setStats(deleted, "1v1", 9, 9, 1500);
     await env.DB.prepare(`UPDATE users SET deleted_at = 1 WHERE id = ?`)
       .bind(deleted.id)
@@ -80,6 +82,10 @@ describe("/leaderboard/ranked", () => {
     expect(ids.indexOf(hi.publicId)).toBeLessThan(ids.indexOf(mid.publicId));
     expect(ids).not.toContain(few.publicId);
     expect(ids).not.toContain(deleted.publicId);
+    expect(ids).not.toContain(unverified.publicId);
+    expect(board[RankedType.OneVOne].every((e) => e.verified === true)).toBe(
+      true,
+    );
     const top = board[RankedType.OneVOne].find(
       (e) => e.public_id === hi.publicId,
     )!;
@@ -108,7 +114,7 @@ describe("/leaderboard/ranked", () => {
   });
 
   it("ingested matchmade games reach the board", async () => {
-    const a = await createUser();
+    const a = await createUser({ verified: true });
     // A different opponent each game: one pair earns ranked credit only
     // RANKED_PAIR_DAILY_GAMES times a day (audit #4, #17).
     const opponents = await Promise.all(
@@ -132,7 +138,10 @@ describe("/leaderboard/ranked", () => {
 
 describe("/public/clans/skill", () => {
   it("feeds rankClansBySkill to the hand-computed median", async () => {
-    const m = await Promise.all(Array.from({ length: 8 }, () => createUser()));
+    // Only Verified members are placed on the clan boards.
+    const m = await Promise.all(
+      Array.from({ length: 8 }, () => createUser({ verified: true })),
+    );
     await makeClan("SKA", "Skill A", [m[0], m[1], m[2], m[3]]);
     await makeClan("SKB", "Skill B", [m[4], m[5]]);
     await clanStat("SKA", m[0], "ffa", 5, 10); // 0.5
@@ -340,17 +349,17 @@ describe("cron", () => {
     const k = keys.results.map((r) => r.key);
     expect(k).toEqual(
       expect.arrayContaining([
-        "clanskill:1v1",
-        "clanskill:2v2",
-        "clanskill:all",
-        "clanskill:ffa",
+        "clanskill2:1v1",
+        "clanskill2:2v2",
+        "clanskill2:all",
+        "clanskill2:ffa",
         "gxp:new:x",
-        "ladder:1v1",
-        "ladder:2v2",
-        "ladder:ffa",
+        "ladder2:1v1",
+        "ladder2:2v2",
+        "ladder2:ffa",
       ]),
     );
     expect(k).not.toContain("gxp:old:x");
-    expect(keys.results.find((r) => r.key === "ladder:1v1")!.at).toBe(now);
+    expect(keys.results.find((r) => r.key === "ladder2:1v1")!.at).toBe(now);
   });
 });

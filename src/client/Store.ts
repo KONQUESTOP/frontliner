@@ -71,6 +71,7 @@ import {
   reportPendingSteamAuthorizations,
   sellsOnlyThroughPlay,
 } from "./Payments";
+import { PLAYER_CARD_ENABLED } from "./PlayerCardFlag";
 import { type PricedItem, shownPrice } from "./ShownPrice";
 import {
   playPrice,
@@ -170,7 +171,8 @@ export function subTabForItem(itemKey: string): CosmeticsSubTab {
   const type = itemKey.split(":")[0];
   // Held-back taunts aren't card item types here: their links open the
   // default.
-  if (isCardItemType(type)) return "card";
+  // While the player card is held back (PlayerCardFlag), the default.
+  if (isCardItemType(type)) return PLAYER_CARD_ENABLED ? "card" : "patterns";
   return "patterns";
 }
 
@@ -924,12 +926,15 @@ export class StoreModal extends BaseModal {
     const hasCard = cardStoreItems(this.cosmetics).length > 0;
     return COSMETICS_SUB_TABS.filter(
       (tab) =>
+        // No Card tab at all while the player card is held back
+        // (PlayerCardFlag).
+        (tab !== "card" || PLAYER_CARD_ENABLED) &&
         // The selected one stays while groupsForTab holds it for a pending
         // catalog fetch, so the bar still shows where the player is.
-        tab === this.cosmeticsSubTab ||
-        ((tab !== "new" || hasNew) &&
-          (tab !== "sale" || hasSale) &&
-          (tab !== "card" || hasCard)),
+        (tab === this.cosmeticsSubTab ||
+          ((tab !== "new" || hasNew) &&
+            (tab !== "sale" || hasSale) &&
+            (tab !== "card" || hasCard))),
     );
   }
 
@@ -1969,7 +1974,9 @@ export class StoreModal extends BaseModal {
       this.cosmeticsSubTab = args.sub;
     }
     // `sub=card`: the Inventory's Player card tab ("More … in the Store").
-    if (args?.sub === "card") this.cosmeticsSubTab = "card";
+    if (args?.sub === "card" && PLAYER_CARD_ENABLED) {
+      this.cosmeticsSubTab = "card";
+    }
     this.chooseOpeningTab(args, affiliate);
     // Prices change when a sale starts or ends, so a catalog fetched more than
     // a minute ago is refetched rather than shown with stale prices. In the

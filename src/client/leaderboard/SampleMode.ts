@@ -1,6 +1,3 @@
-import { GameEnv } from "@openfront/shared/configuration/Env";
-import { ClientEnv } from "../ClientEnv";
-import { isFrontlinerApi } from "../FrontlinerFlag";
 
 /**
  * Dev builds without the Frontliner API only: the leaderboards fall back to
@@ -8,10 +5,6 @@ import { isFrontlinerApi } from "../FrontlinerFlag";
  * pill). Any other build shows real data or an empty state, never samples.
  */
 export function leaderboardSamplesAllowed(): boolean {
-  if (isFrontlinerApi()) return false;
-  try {
-    return ClientEnv.env() === GameEnv.Dev;
-  } catch {
-    return false;
-  }
+  // Owner decision (2026-11-29): no made-up boards anywhere, dev included.
+  return false;
 }

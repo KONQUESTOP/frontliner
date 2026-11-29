@@ -34,6 +34,7 @@ import {
   TouchEvent,
 } from "../../InputHandler";
 import { Platform } from "../../Platform";
+import { PLAYER_CARD_ENABLED } from "../../PlayerCardFlag";
 import { themeProvider } from "../../theme/ThemeProvider";
 import { TransformHandler } from "../../TransformHandler";
 import { UserSettings } from "../../UserSettings";
@@ -831,6 +832,8 @@ export class PlayerInfoOverlay extends LitElement implements Controller {
   // 2800×400 art; a phone's full-width strip shows today's plain panel. Still
   // only: no effect layers here, beside a running game.
   private cardBackdropFor(player: PlayerView): string | undefined {
+    // The player card is held back (PlayerCardFlag): no card art.
+    if (!PLAYER_CARD_ENABLED) return undefined;
     const visible = visiblePlayerCard(
       this.game,
       player,

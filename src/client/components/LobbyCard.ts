@@ -5,8 +5,10 @@ import { html, nothing, svg, TemplateResult } from "lit";
 import { responseHasLinkedIdentity } from "../AccountIdentity";
 import { gamePortal } from "../GamePortal";
 import { terrainMapFileLoader } from "../TerrainMapFileLoader";
+import { lastUserMeResponse } from "../UserMeBroadcast";
 import { notableLobbySettings } from "../utilities/LobbySettingsSummary";
 import { getMapName, getModifierLabels, translateText } from "../Utils";
+import { verificationChecklistText, verificationOf } from "../Verification";
 import "./ConfirmDialog";
 import { hideFloatingTooltip, showFloatingTooltip } from "./FloatingTooltip";
 
@@ -89,9 +91,19 @@ export function trustRequiredDialog(
     : signedIn
       ? keys.body
       : keys.bodySignedOut;
+  // Ranked is gated on verification: a signed-in Member also sees which of
+  // its checks are still missing.
+  const verification =
+    context === "ranked" && signedIn
+      ? verificationOf(lastUserMeResponse()?.response)
+      : null;
+  const message =
+    verification !== null
+      ? `${translateText("verification.locked_ranked_body")}\n\n${verificationChecklistText(verification)}`
+      : translateText(body);
   return html`<confirm-dialog
     .heading=${translateText(keys.title)}
-    .message=${translateText(body)}
+    .message=${message}
     variant="warning"
     .showClose=${true}
     .buttons=${"confirmOnly"}

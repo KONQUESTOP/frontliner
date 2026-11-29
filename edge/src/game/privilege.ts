@@ -6,6 +6,7 @@
 
 import type { Cosmetics } from "@openfront/shared/CosmeticSchemas";
 import { FRONTLINER_SKINS } from "@openfront/shared/FrontlinerCatalog";
+import { extraCosmeticEntries } from "@openfront/shared/FrontlinerCosmetics";
 import { base64url } from "jose";
 import { PrivilegeCheckerImpl } from "src/server/Privilege";
 import type { EdgePrivilegeChecker, PrivilegeFor } from "../core/contracts";
@@ -23,7 +24,7 @@ export function edgeCosmetics(): Cosmetics {
   for (const s of FRONTLINER_SKINS) {
     skins[s.id] = { name: s.id, product: null, rarity: s.rarity, url: s.url };
   }
-  catalog = { patterns: {}, flags: {}, skins };
+  catalog = { patterns: {}, ...extraCosmeticEntries(), skins };
   return catalog;
 }
 

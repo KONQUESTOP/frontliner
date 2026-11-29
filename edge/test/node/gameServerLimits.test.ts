@@ -213,6 +213,40 @@ describe("GameServer injected limits", () => {
     }
   });
 
+  it("seatExempt clients (bot accounts) are neither capped nor counted", () => {
+    const pid = (n: number) =>
+      `${n}${n}${n}${n}${n}${n}${n}${n}-1111-4111-8111-111111111111`;
+    const join = (gs: GameServer, n: number) =>
+      gs.joinClient(
+        new Client(
+          `client0${n}`,
+          pid(n),
+          null,
+          null,
+          undefined,
+          "198.51.100.9",
+          `player${n}`,
+          null,
+          new FakeWs() as never,
+          undefined,
+          undefined,
+          [],
+        ),
+      );
+    // Seats 1-5 are bots, 6-9 humans, all on one IP.
+    const bots = new Set([1, 2, 3, 4, 5].map(pid));
+    const gs = makeGame({
+      env: () => GameEnv.Prod,
+      maxSeatsPerIp: MAX_SEATS_PER_IP,
+      seatExempt: (c) => bots.has(c.persistentID),
+    });
+    for (let n = 1; n <= 5; n++) expect(join(gs, n)).toBe("joined");
+    for (let n = 6; n < 6 + MAX_SEATS_PER_IP; n++) {
+      expect(join(gs, n)).toBe("joined");
+    }
+    expect(join(gs, 6 + MAX_SEATS_PER_IP)).toBe("rejected");
+  });
+
   it("without injected limits keeps the Node behaviour (pings are not limited)", () => {
     const gs = makeGame();
     const { ws } = seat(gs, 1);

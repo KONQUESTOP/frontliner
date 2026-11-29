@@ -11,6 +11,10 @@ import { buildCosmeticsJson } from "../core/cosmeticsJson";
 import { changes, first } from "../core/db";
 import { buildUserMe, userMeJson } from "../core/userMe";
 import {
+  deleteVerificationStatements,
+  discordBlockHash,
+} from "../core/verification";
+import {
   HttpError,
   json,
   limitMutationRate,
@@ -92,6 +96,16 @@ async function deleteMe(c: RequestContext): Promise<Response> {
   const now = Date.now();
   const id = user.userId;
   const done = `EXISTS (SELECT 1 FROM users WHERE id = ? AND deleted_at = ?)`;
+  // Read before the identities go: a revoked or banned account leaves its
+  // Discord id hash in verification_blocks.
+  const discord = await first<{ provider_user_id: string }>(
+    db,
+    `SELECT provider_user_id FROM identities WHERE user_id = ? AND provider = 'discord'`,
+    id,
+  );
+  const block = discord
+    ? await discordBlockHash(c.env, discord.provider_user_id)
+    : null;
   const results = await db.batch([
     db
       .prepare(
@@ -100,6 +114,7 @@ async function deleteMe(c: RequestContext): Promise<Response> {
             AND NOT EXISTS (SELECT 1 FROM clan_members WHERE user_id = ? AND role = 'leader')`,
       )
       .bind(now, id, id),
+    ...deleteVerificationStatements(db, id, block, done, [id, now], now),
     db
       .prepare(`DELETE FROM identities WHERE user_id = ? AND ${done}`)
       .bind(id, id, now),

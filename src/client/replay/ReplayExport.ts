@@ -48,15 +48,15 @@ export function exportFilename(
   const safeId = gameID.replace(/[^a-zA-Z0-9_-]/g, "") || "replay";
   switch (format) {
     case "png":
-      return `openfront-${safeId}-t${Math.max(0, Math.floor(tick))}.png`;
+      return `frontliner-${safeId}-t${Math.max(0, Math.floor(tick))}.png`;
     case "mp4":
-      return `openfront-${safeId}-full.${extensionOverride ?? "mp4"}`;
+      return `frontliner-${safeId}-full.${extensionOverride ?? "mp4"}`;
     case "webm":
-      return `openfront-${safeId}-timelapse.${extensionOverride ?? "webm"}`;
+      return `frontliner-${safeId}-timelapse.${extensionOverride ?? "webm"}`;
     case "json":
-      return `openfront-${safeId}-replay.json`;
+      return `frontliner-${safeId}-replay.json`;
     case "csv":
-      return `openfront-${safeId}-stats.csv`;
+      return `frontliner-${safeId}-stats.csv`;
   }
 }
 

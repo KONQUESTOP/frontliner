@@ -56,6 +56,10 @@ export interface DiscordUserFixture {
   global_name?: string | null;
   avatar?: string | null;
   discriminator?: string;
+  /** Discord's email-verified flag (scope `email`). */
+  verified?: boolean;
+  /** Discord sends the address with scope `email`; the edge must drop it. */
+  email?: string;
 }
 
 export const providerState: {
@@ -167,6 +171,10 @@ export function cookieMap(
   return out;
 }
 
+function cookieHeader(pairs: string[]): Record<string, string> {
+  return pairs.length > 0 ? { cookie: pairs.join("; ") } : {};
+}
+
 // --- The round trip ------------------------------------------------------------------------
 
 export interface LoginStart {
@@ -184,6 +192,8 @@ export async function startLogin(
     link?: string;
     sessionCookie?: string;
     ip?: string;
+    /** Extra Cookie header pairs, e.g. `fl_did=...`. */
+    cookies?: string[];
   } = {},
 ): Promise<LoginStart> {
   const q = new URLSearchParams();
@@ -191,9 +201,10 @@ export async function startLogin(
   if (opts.link !== undefined) q.set("link", opts.link);
   const res = await call(`/papi/auth/login/${provider}?${q.toString()}`, {
     ip: opts.ip,
-    headers: opts.sessionCookie
-      ? { cookie: `fl_rt=${opts.sessionCookie}` }
-      : {},
+    headers: cookieHeader([
+      ...(opts.sessionCookie ? [`fl_rt=${opts.sessionCookie}`] : []),
+      ...(opts.cookies ?? []),
+    ]),
   });
   const location = new URL(res.headers.get("location") ?? "about:blank");
   const stateCookie = cookieMap(res).fl_oauth?.value ?? "";
@@ -216,6 +227,7 @@ export async function callback(
     code?: string;
     error?: string;
     ip?: string;
+    cookies?: string[];
   },
 ): Promise<{ res: Response; location: URL; fragment: URLSearchParams }> {
   const q = new URLSearchParams();
@@ -224,7 +236,10 @@ export async function callback(
   if (opts.error !== undefined) q.set("error", opts.error);
   const res = await call(`/papi/auth/callback/${provider}?${q.toString()}`, {
     ip: opts.ip,
-    headers: opts.stateCookie ? { cookie: `fl_oauth=${opts.stateCookie}` } : {},
+    headers: cookieHeader([
+      ...(opts.stateCookie ? [`fl_oauth=${opts.stateCookie}`] : []),
+      ...(opts.cookies ?? []),
+    ]),
   });
   const location = new URL(res.headers.get("location") ?? "about:blank");
   return {
@@ -237,18 +252,20 @@ export async function callback(
 /** A full successful sign-in; returns the fl_rt cookie value and the redirect. */
 export async function signIn(
   provider: "discord" | "google",
-  opts: { redirectUri?: string; ip?: string } = {},
+  opts: { redirectUri?: string; ip?: string; cookies?: string[] } = {},
 ): Promise<{ session: string; location: URL; res: Response }> {
   const ip = opts.ip ?? freshIp();
   const start = await startLogin(provider, {
     redirectUri: opts.redirectUri ?? `${ORIGIN}/`,
     ip,
+    cookies: opts.cookies,
   });
   const cb = await callback(provider, {
     stateCookie: start.stateCookie,
     state: start.state,
     code: "the-code",
     ip,
+    cookies: opts.cookies,
   });
   return {
     session: cookieMap(cb.res).fl_rt?.value ?? "",

@@ -2,6 +2,7 @@ import type { GameType } from "@openfront/engine-api/game/GameTypes";
 import { html } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import "./components/baseComponents/stats/GameInfoView";
+import { ClientEnv } from "./ClientEnv";
 import type { GameInfoLoadedDetail } from "./components/baseComponents/stats/GameInfoView";
 import { BaseModal } from "./components/BaseModal";
 import "./components/CopyButton";
@@ -9,7 +10,7 @@ import type { PastGameXpView } from "./components/PastGameXpCard";
 import { modalHeader } from "./components/ui/ModalHeader";
 import { resolveXpAccount } from "./ProgressionAccount";
 import { fetchMyGameXp, pollGameXp } from "./ProgressionApi";
-import { translateText } from "./Utils";
+import { currentPagePath, translateText } from "./Utils";
 
 // How long after a game ends a missing XP record still reads as "being
 // scored" rather than "not yours": the server scores a game within moments,
@@ -39,6 +40,8 @@ export class GameStatsModal extends BaseModal {
   @state() private xpView: PastGameXpView = { kind: "hidden" };
   // The open game's type, once GameInfoView has loaded its record.
   @state() private gameType: GameType | null = null;
+  // Whether the open game's archive holds its turns (Watch replay).
+  @state() private hasReplay = false;
   // Cancels the current XP lookup (and its polling) on close or a new game.
   private xpAbort: AbortController | null = null;
   private openedFrom: "account" | "clan" | "profile" | null = null;
@@ -61,6 +64,18 @@ export class GameStatsModal extends BaseModal {
       ariaLabel: translateText("common.back"),
       rightContent: this.gameId
         ? html`
+            ${
+              this.hasReplay
+                ? html`<button
+                    type="button"
+                    data-watch-replay
+                    @click=${() => this.watchReplay()}
+                    class="shrink-0 rounded-lg border border-malibu-blue/40 bg-malibu-blue/20 px-3 py-2 text-xs font-bold uppercase tracking-widest text-aquarius transition-colors hover:border-malibu-blue/60 hover:bg-malibu-blue/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aquarius/70"
+                  >
+                    ${translateText("clan_modal.history_watch_replay")}
+                  </button>`
+                : ""
+            }
             <copy-button
               compact
               class="shrink-0"
@@ -94,6 +109,7 @@ export class GameStatsModal extends BaseModal {
         ? args.gameID
         : null;
     this.gameType = null;
+    this.hasReplay = false;
     this.resetXp();
     if (this.gameId !== null) {
       this.xpAbort = new AbortController();
@@ -105,6 +121,7 @@ export class GameStatsModal extends BaseModal {
     this.gameEnd = { gameId: e.detail.gameId, end: e.detail.info?.end ?? null };
     if (e.detail.gameId === this.gameId) {
       this.gameType = e.detail.info?.config.gameType ?? null;
+      this.hasReplay = e.detail.hasReplay;
     }
     const waiters = this.gameEndWaiters;
     this.gameEndWaiters = [];
@@ -216,6 +233,24 @@ export class GameStatsModal extends BaseModal {
     this.openedFrom = "profile";
     this.profilePublicId = profilePublicId ?? null;
     this.open({ gameID: gameId });
+  }
+
+  // The same navigation as the history rows' Watch Replay (the game's page:
+  // JoinLobbyModal finds the archived record and opens the replay).
+  private watchReplay(): void {
+    const gameId = this.gameId;
+    if (gameId === null) return;
+    this.close();
+    history.pushState(
+      { join: gameId },
+      "",
+      currentPagePath(ClientEnv.gamePath(gameId)),
+    );
+    window.dispatchEvent(
+      new CustomEvent("join-changed", {
+        detail: { gameId: encodeURIComponent(gameId) },
+      }),
+    );
   }
 
   private back(): void {

@@ -89,6 +89,7 @@ const CREATE_CLAN_ERRORS: Record<string, string> = {
   create_limit: "clan_modal.error_rate_limited_generic",
   rate_limited: "clan_modal.error_rate_limited_generic",
   unauthorized: "clan_modal.sign_in_for_clans",
+  not_verified: "verification.locked_clan_create",
 };
 
 /**
@@ -643,6 +644,13 @@ async function memberAction(
       body: JSON.stringify({ targetPublicId }),
     });
     if (!res.ok) {
+      // Leadership goes only to a Verified member (403 target_not_verified).
+      const body = (await res.json().catch(() => null)) as {
+        code?: unknown;
+      } | null;
+      if (body?.code === "target_not_verified") {
+        return { error: "verification.locked_clan_transfer" };
+      }
       return { error: "clan_modal.error_failed" };
     }
     return true;

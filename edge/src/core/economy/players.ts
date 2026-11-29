@@ -17,7 +17,11 @@ import type {
   PublicPlayerGamesResponse,
 } from "@openfront/shared/ApiSchemas";
 import { PENDING_VERIFICATION_REASON } from "@openfront/shared/FrontlinerApiSchemas";
-import { levelForXp, xpIntoLevel } from "@openfront/shared/FrontlinerRewards";
+import {
+  BP_MAX_LEVEL,
+  levelForXp,
+  xpIntoLevel,
+} from "@openfront/shared/FrontlinerRewards";
 import type { z } from "zod";
 import {
   all,
@@ -57,7 +61,7 @@ export async function playerProfile(
     publicId,
   );
   if (!user) return null;
-  const [stats, recent, member, lastTag] = await Promise.all([
+  const [stats, recent, member, lastTag, verification] = await Promise.all([
     all<PlayerStatsRow>(
       db,
       `SELECT * FROM player_stats WHERE user_id = ?`,
@@ -84,12 +88,21 @@ export async function playerProfile(
         ORDER BY g.ingested_at DESC LIMIT 1`,
       user.id,
     ),
+    first<{ status: string }>(
+      db,
+      `SELECT status FROM account_verification WHERE user_id = ?`,
+      user.id,
+    ),
   ]);
   const ranked: Record<string, PlayerStatsLeaf> = {};
   for (const s of stats) ranked[s.mode] = leaf(s.wins, s.losses);
   return {
     createdAt: iso(user.created_at),
     username: user.username,
+    verified:
+      verification?.status === "verified" &&
+      user.role !== "banned" &&
+      user.role !== "flagged",
     stats: {
       ...(stats.length > 0 ? { Ranked: ranked } : {}),
       recent: { all: { games: recent?.games ?? 0, wins: recent?.wins ?? 0 } },
@@ -342,7 +355,7 @@ export async function myGameXp(
     xp.s,
   );
   const perLevel = season?.xp_per_level ?? 1000;
-  const maxLevel = season?.max_level ?? 50;
+  const maxLevel = season?.max_level ?? BP_MAX_LEVEL;
   const position = (total: number) => {
     const level = levelForXp(total, perLevel, maxLevel);
     const inLevel = xpIntoLevel(total, perLevel, maxLevel);

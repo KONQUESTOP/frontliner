@@ -12,6 +12,7 @@
 // strike; at 3 strikes a plain user becomes 'flagged'.
 
 import type { Winner } from "@openfront/engine-api/Schemas";
+import { evaluateAfterGame } from "../verification";
 import { BOARDS_DIRTY_KEY } from "./boards";
 import type { GameFacts } from "./gameCredit";
 import {
@@ -181,6 +182,8 @@ export async function applyVerdict(
           (r) => r.u,
         )
       : [];
+  // A verified game is a credited game for account verification.
+  await evaluateAfterGame(db, credited, now);
   return {
     status: match ? "verified" : "rejected",
     credited,

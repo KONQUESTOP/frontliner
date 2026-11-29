@@ -14,6 +14,7 @@ import { register as game } from "./routes/game";
 import { register as lobby } from "./routes/lobby";
 import { register as profile } from "./routes/profile";
 import { register as stats } from "./routes/stats";
+import { register as tournaments } from "./routes/tournaments";
 import { register as verifier } from "./routes/verifier";
 
 export { GameRoom } from "./game/GameRoom";
@@ -30,6 +31,7 @@ for (const mount of [
   admin,
   verifier,
   clans,
+  tournaments,
   lobby,
   game,
 ]) {

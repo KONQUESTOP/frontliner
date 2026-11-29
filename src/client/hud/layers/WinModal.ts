@@ -11,15 +11,12 @@ import { EventBus } from "@openfront/shared/EventBus";
 import { html, LitElement, nothing, PropertyValues, TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import {
-  DESKTOP_TUTORIAL_VIDEO_URL,
   exitGame,
   formatPercentage,
-  getGamesPlayed,
   getTranslatedPlayerTeamLabel,
   isInIframe,
   renderDuration,
   translateText,
-  TUTORIAL_VIDEO_URL,
 } from "../../../client/Utils";
 import { fetchUserMeUncached, getUserMe, invalidateUserMe } from "../../Api";
 import { knownSignedOut, sessionUncertain, userAuth } from "../../Auth";
@@ -40,9 +37,9 @@ import {
   onSavedLooksChanged,
   savedLooks,
 } from "../../components/card/SavedLooks";
+import { cosmeticSelectionLabel } from "../../components/CosmeticPresentation";
 import "../../components/OfIcon";
 import "./EndCardSection";
-import { cosmeticSelectionLabel } from "../../components/CosmeticPresentation";
 import {
   ffaRatingGameOf,
   type FfaRatingGame,
@@ -62,9 +59,9 @@ import {
 import { isDesktopShell } from "../../DesktopShell";
 import { COSMETICS_CHANGED } from "../../Experiments";
 import { gamePortal } from "../../GamePortal";
+import { lobbyPublicGameType } from "../../LobbyPublicGameType";
 import "../../components/ProfileShare";
 import "../../components/PurchaseButton";
-import { lobbyPublicGameType } from "../../LobbyPublicGameType";
 import { lobbyLevelBadge } from "../../LobbyRosterLevels";
 import type { MatchmakingMode } from "../../Matchmaking";
 import {
@@ -74,7 +71,7 @@ import {
   momentShareUrl,
 } from "../../MomentShare";
 import { fetchNemesisCount, nemesisLine } from "../../NemesisApi";
-import { Platform } from "../../Platform";
+import { PLAYER_CARD_ENABLED } from "../../PlayerCardFlag";
 import { resolveXpAccount } from "../../ProgressionAccount";
 import { fetchProgressionConfig, pollGameXp } from "../../ProgressionApi";
 import { promotionsHidden } from "../../Promotions";
@@ -563,6 +560,7 @@ export class WinModal extends LitElement implements Controller {
   // players left with nothing to buy dropped. "pending" while the killer's
   // items or the viewer's are still loading.
   private lookRows(): LookRow[] | "pending" {
+    if (!PLAYER_CARD_ENABLED) return [];
     const candidates = this.lookCandidates();
     if (candidates === null) return [];
     const { visible, couldShow } = candidates;
@@ -623,8 +621,6 @@ export class WinModal extends LitElement implements Controller {
     }
     if (looks === "pending") return "pending";
     return promoChoice({
-      isWin: this.isWin,
-      gamesPlayed: getGamesPlayed(),
       inIframe,
       rand: this.rand,
       hasLooks: looks.length > 0,
@@ -634,8 +630,7 @@ export class WinModal extends LitElement implements Controller {
 
   innerHtml() {
     switch (this.promo()) {
-      case "tutorial":
-        return this.renderYoutubeTutorial();
+      case "none":
       case "pending":
         return nothing;
       case "loadout": {
@@ -657,40 +652,11 @@ export class WinModal extends LitElement implements Controller {
     }
   }
 
-  renderYoutubeTutorial() {
-    return html`
-      <div data-win-promo="youtube" class="rounded-lg bg-white/6 p-3">
-        <h3 class="mb-2 text-base font-bold text-white">
-          ${translateText("win_modal.youtube_tutorial")}
-        </h3>
-        <div class="relative aspect-video overflow-hidden rounded-sm bg-black">
-          ${
-            Platform.isElectron
-              ? html`<video
-                  class="absolute inset-0 size-full"
-                  src="${this.isVisible ? DESKTOP_TUTORIAL_VIDEO_URL : ""}"
-                  controls
-                  preload="metadata"
-                ></video>`
-              : html`<iframe
-                  class="absolute inset-0 size-full"
-                  src="${this.isVisible ? TUTORIAL_VIDEO_URL : ""}"
-                  title="YouTube video player"
-                  frameborder="0"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  allowfullscreen
-                ></iframe>`
-          }
-        </div>
-      </div>
-    `;
-  }
-
   renderPatternButton() {
     return html`
       <div data-win-promo="patterns" class="rounded-lg bg-white/6 p-3">
         <h3 class="mb-2 text-base font-bold text-white">
-          ${translateText("win_modal.support_openfront")}
+          ${translateText("win_modal.support_frontliner")}
         </h3>
         ${
           isDesktopShell()

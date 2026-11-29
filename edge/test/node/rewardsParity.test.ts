@@ -205,10 +205,12 @@ describe("crate odds over 10^6 seeded rolls", () => {
       let nothing = 0;
       let legendary = 0;
       let same = 0;
+      let epic = 0;
       const perSkin = new Map<string, number>();
       for (let i = 0; i < N; i++) {
         const { rollPpm, pickInt } = drawCrateRandoms(kind, words);
         const out = rollCrateOutcome(kind, rollPpm, pickInt);
+        if (out.kind === "skin" && out.rarity === "epic") epic++;
         if (out.kind === "nothing") nothing++;
         else if (out.skinId === LEGENDARY_SKIN_ID) legendary++;
         else {
@@ -217,6 +219,7 @@ describe("crate odds over 10^6 seeded rolls", () => {
           perSkin.set(out.skinId, (perSkin.get(out.skinId) ?? 0) + 1);
         }
       }
+      expect(epic).toBe(0);
       expect(Math.abs(nothing / N - 0.5)).toBeLessThanOrEqual(0.002);
       expect(Math.abs(legendary / N - 0.01)).toBeLessThanOrEqual(0.0005);
       expect(Math.abs(same / N - 0.49)).toBeLessThanOrEqual(0.002);

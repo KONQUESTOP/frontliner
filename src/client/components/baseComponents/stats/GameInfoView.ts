@@ -12,7 +12,7 @@ import {
   type TemplateResult,
 } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { fetchGameById } from "../../../Api";
+import { fetchArchivedGame } from "../../../Api";
 import { terrainMapFileLoader } from "../../../TerrainMapFileLoader";
 import {
   disabledUnitsBox,
@@ -40,6 +40,8 @@ import { formatAbsoluteTime } from "./GameHistoryDates";
 export interface GameInfoLoadedDetail {
   gameId: string;
   info: GameEndInfo | null;
+  /** Whether the archive also holds the game's turns (it can be replayed). */
+  hasReplay: boolean;
 }
 
 /**
@@ -472,10 +474,14 @@ export class GameInfoView extends LitElement {
 
   // Tells the host which game loaded (null: it failed to), e.g. so the stats
   // modal can tell how long ago it ended.
-  private announceLoaded(gameId: string, info: GameEndInfo | null): void {
+  private announceLoaded(
+    gameId: string,
+    info: GameEndInfo | null,
+    hasReplay = false,
+  ): void {
     this.dispatchEvent(
       new CustomEvent<GameInfoLoadedDetail>("game-info-loaded", {
-        detail: { gameId, info },
+        detail: { gameId, info, hasReplay },
         bubbles: true,
       }),
     );
@@ -492,16 +498,17 @@ export class GameInfoView extends LitElement {
     this.rankType = RankType.Lifetime;
 
     try {
-      const session = await fetchGameById(gameId);
+      const loaded = await fetchArchivedGame(gameId);
       if (generation !== this.loadGeneration) return;
-      if (!session) {
+      if (!loaded) {
         this.loadFailed = true;
         this.announceLoaded(gameId, null);
         return;
       }
+      const session = loaded.record;
 
       this.gameInfo = session.info;
-      this.announceLoaded(gameId, session.info);
+      this.announceLoaded(gameId, session.info, loaded.hasTurns);
       this.ranking = new Ranking(session);
       this.updateRanking();
       try {

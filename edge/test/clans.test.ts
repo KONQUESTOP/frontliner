@@ -17,6 +17,7 @@ import { ClanCreateRequestSchema } from "@openfront/shared/FrontlinerApiSchemas"
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
+  CLAN_ERROR_I18N,
   CLAN_ERRORS,
   CLAN_PAGE_MAX,
   createClan as coreCreateClan,
@@ -36,7 +37,7 @@ interface Player extends TestUser {
 }
 
 async function player(username?: string): Promise<Player> {
-  const u = await createUser({ username });
+  const u = await createUser({ username, verified: true });
   return { ...u, token: await tokenFor(u) };
 }
 
@@ -157,6 +158,58 @@ function expectError(res: Res, code: keyof typeof CLAN_ERRORS) {
 // --- Create --------------------------------------------------------------------------
 
 describe("create", () => {
+  it("a Member that is not Verified gets 403 not_verified; joining stays open", async () => {
+    const leader = await player();
+    const openTag = freshTag();
+    expect(
+      (
+        await api(leader, "POST", "/clans", {
+          tag: openTag,
+          name: "Open Pack",
+          description: "",
+          isOpen: true,
+        })
+      ).status,
+    ).toBe(201);
+
+    const u = await createUser();
+    const member: Player = { ...u, token: await tokenFor(u) };
+    const tag = freshTag();
+    const res = await api(member, "POST", "/clans", {
+      tag,
+      name: "Nope",
+      description: "",
+      isOpen: true,
+    });
+    expectError(res, "not_verified");
+    expect(res.status).toBe(403);
+    expect(CLAN_ERROR_I18N.not_verified).toBe(
+      "verification.locked_clan_create",
+    );
+    const stored = await env.DB.prepare(`SELECT 1 FROM clans WHERE tag = ?`)
+      .bind(tag)
+      .first();
+    expect(stored).toBeNull();
+    // Revoked is not verified either.
+    await env.DB.prepare(
+      `UPDATE account_verification SET status = 'revoked' WHERE user_id = ?`,
+    )
+      .bind(leader.id)
+      .run();
+    expectError(
+      await api(leader, "POST", "/clans", {
+        tag: freshTag(),
+        name: "Again",
+        description: "",
+        isOpen: true,
+      }),
+      "not_verified",
+    );
+
+    await api(member, "POST", `/clans/${openTag}/join`);
+    expect(await clanOf(member)).toBe(openTag);
+  });
+
   it("creates a clan led by the caller, stored uppercase", async () => {
     const p = await player();
     const tag = freshTag().toLowerCase();
@@ -743,6 +796,35 @@ describe("promote, demote, transfer", () => {
     expectError(
       await act(clan.leader, clan.tag, "transfer", await player()),
       "target_not_member",
+    );
+    expect(await roleOf(clan.tag, clan.leader)).toBe("leader");
+  });
+
+  it("transfer needs a Verified target, so one Verified account cannot hand clans to alts", async () => {
+    const clan = await makeClan();
+    const u = await createUser();
+    const alt = { ...u, token: await tokenFor(u) };
+    await env.DB.prepare(
+      `INSERT INTO clan_members (user_id, tag, role, joined_at) VALUES (?, ?, 'member', ?)`,
+    )
+      .bind(alt.id, clan.tag, Date.now())
+      .run();
+    expectError(
+      await act(clan.leader, clan.tag, "transfer", alt),
+      "target_not_verified",
+    );
+    expect(await roleOf(clan.tag, clan.leader)).toBe("leader");
+    expect(await roleOf(clan.tag, alt)).toBe("member");
+    // A verified member, then revoked: refused too.
+    const member = await addMember(clan);
+    await env.DB.prepare(
+      `UPDATE account_verification SET status = 'revoked' WHERE user_id = ?`,
+    )
+      .bind(member.id)
+      .run();
+    expectError(
+      await act(clan.leader, clan.tag, "transfer", member),
+      "target_not_verified",
     );
     expect(await roleOf(clan.tag, clan.leader)).toBe("leader");
   });

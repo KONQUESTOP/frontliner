@@ -47,11 +47,15 @@ import {
   type RoomEndStats,
   type RoomUpdate,
 } from "../core/contracts";
+import {
+  ARCHIVE_SOLO_WRITE_LIMIT,
+  ARCHIVE_WRITE_LIMIT,
+} from "../core/gameArchive";
 import type { Env } from "../env";
 import { edgeLog, edgePlaylist, newGameId } from "../game/runtime";
 
-/** Lobbies advertised per scheduled type: the one counting down + the next. */
-export const QUEUED_LOBBIES_PER_TYPE = 2;
+/** Lobbies advertised per scheduled type: the one counting down + the next two (owner: max 3 per mode). */
+export const QUEUED_LOBBIES_PER_TYPE = 3;
 /** Countdown a lobby gets when it reaches the front (ServerEnv.gameCreationRate). */
 export function lobbyCountdownMs(env: Pick<Env, "GAME_ENV">): number {
   return env.GAME_ENV === "dev" ? 5_000 : 2 * 60 * 1000;
@@ -115,6 +119,8 @@ interface BudgetRow {
   other_requests: number;
   /** Seconds rooms were alive (DO duration, billed by wall clock). */
   room_seconds: number;
+  /** Game records written to the GAME_ARCHIVE KV (core/gameArchive.ts). */
+  kv_writes: number;
   [k: string]: SqlStorageValue;
 }
 
@@ -170,6 +176,11 @@ export class LobbyDirectory
     if (!cols.includes("room_seconds")) {
       sql.exec(
         `ALTER TABLE budget ADD COLUMN room_seconds INTEGER NOT NULL DEFAULT 0`,
+      );
+    }
+    if (!cols.includes("kv_writes")) {
+      sql.exec(
+        `ALTER TABLE budget ADD COLUMN kv_writes INTEGER NOT NULL DEFAULT 0`,
       );
     }
     const roomCols = sql
@@ -867,6 +878,23 @@ export class LobbyDirectory
       });
     }
     return { count: rooms.length, rooms };
+  }
+
+  /**
+   * Takes one of today's KV writes for a game archive (Workers Free: 1,000 a
+   * day). Solo games stop at ARCHIVE_SOLO_WRITE_LIMIT, so games with other
+   * players keep being archived until ARCHIVE_WRITE_LIMIT.
+   */
+  async reserveArchiveWrite(solo: boolean): Promise<boolean> {
+    const now = Date.now();
+    const b = this.budgetRow(now);
+    const limit = solo ? ARCHIVE_SOLO_WRITE_LIMIT : ARCHIVE_WRITE_LIMIT;
+    if (b.kv_writes >= limit) return false;
+    this.ctx.storage.sql.exec(
+      `UPDATE budget SET kv_writes = kv_writes + 1 WHERE day = ?`,
+      utcDay(now),
+    );
+    return true;
   }
 
   async budget(): Promise<AdminBudgetResponse> {

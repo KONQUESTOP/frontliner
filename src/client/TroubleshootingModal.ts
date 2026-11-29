@@ -198,7 +198,7 @@ export class TroubleshootingModal extends BaseModal {
     window.dispatchEvent(
       new CustomEvent("show-message", {
         detail: {
-          message: html`${translateText("troubleshooting.copied_to_clipboard")}`,
+          message: html`${translateText("troubleshooting.info_copied")}`,
           type: "info",
           duration: 3000,
         },

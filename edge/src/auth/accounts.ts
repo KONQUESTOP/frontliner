@@ -163,7 +163,13 @@ export async function linkIdentity(
     `SELECT * FROM users WHERE id = ?`,
     userId,
   );
-  if (!user || user.deleted_at !== null || user.role === "banned") {
+  // A bot account never gets an OAuth identity.
+  if (
+    !user ||
+    user.deleted_at !== null ||
+    user.role === "banned" ||
+    user.is_bot === 1
+  ) {
     return "error";
   }
   const owner = await first<IdentityRow>(

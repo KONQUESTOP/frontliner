@@ -1,4 +1,8 @@
-// Discord OAuth2 (authorization code + PKCE), scope `identify` (§4.2).
+// Discord OAuth2 (authorization code + PKCE), scope `identify email` (§4.2).
+// The `email` scope is requested ONLY to read Discord's `verified` boolean
+// (account verification, core/verification.ts). The address itself is never
+// parsed into the profile, stored or logged: DiscordMeSchema has no `email`
+// key, so zod strips it, and the raw @me body is never logged.
 
 import { z } from "zod";
 import { type Env, jwtIssuer } from "../env";
@@ -20,6 +24,8 @@ export const DISCORD_ME_URL = "https://discord.com/api/users/@me";
  */
 export const DISCORD_PKCE = true;
 
+export const DISCORD_SCOPE = "identify email";
+
 export function discordRedirectUri(env: Env): string {
   return `${jwtIssuer(env)}/auth/callback/discord`;
 }
@@ -31,7 +37,7 @@ export function discordAuthorizeUrl(
   const q = new URLSearchParams({
     response_type: "code",
     client_id: env.DISCORD_CLIENT_ID,
-    scope: "identify",
+    scope: DISCORD_SCOPE,
     redirect_uri: discordRedirectUri(env),
     state: args.state,
     ...(DISCORD_PKCE
@@ -49,6 +55,8 @@ const DiscordMeSchema = z.object({
   global_name: z.string().nullable().optional(),
   avatar: z.string().nullable().optional(),
   discriminator: z.string().optional(),
+  // Whether the Discord account's email is verified. Never add `email` here.
+  verified: z.boolean().optional(),
 });
 
 export async function discordProfile(
@@ -84,6 +92,7 @@ export async function discordProfile(
     displayName: d.username,
     avatar: d.avatar ?? null,
     discriminator: d.discriminator ?? "0",
+    emailVerified: d.verified === true,
     suggestedUsername:
       (d.global_name ?? "").trim() === "" ? d.username : d.global_name!,
   };

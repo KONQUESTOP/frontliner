@@ -7,7 +7,6 @@ import { customElement, property } from "lit/decorators.js";
 import { translateText } from "../../Utils";
 import { formatRating, formatRatingWithUncertainty } from "./FfaTier";
 import "./FfaTierBadge";
-import "./OfstatsCredit";
 
 /** The `leaderboard.ffa` entry of `/users/@me`. */
 export type MeFfaEntry = NonNullable<
@@ -70,7 +69,7 @@ export function ffaSummaryFromProfile(
 
 /**
  * A player's FFA rating on their profile: the tier badge (or the calibration
- * count), the rating with its uncertainty, the peak, and the OFstats credit.
+ * count), the rating with its uncertainty and the peak.
  * Nothing at all without a rating.
  */
 @customElement("ffa-rating-summary")
@@ -138,7 +137,6 @@ export class FfaRatingSummary extends LitElement {
               .calibrationGames=${rating.calibrationGames}
             ></ffa-tier-badge>`
       }
-      <ofstats-credit></ofstats-credit>
     </div>`;
   }
 }

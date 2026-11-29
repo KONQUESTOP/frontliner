@@ -324,7 +324,8 @@ export function clientIp(req: Request): string {
   return req.headers.get("cf-connecting-ip") ?? "unknown";
 }
 
-async function saltedHash(salt: string, value: string): Promise<string> {
+/** HMAC-SHA256(salt, value), first 16 bytes as hex. */
+export async function saltedHash(salt: string, value: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(salt),

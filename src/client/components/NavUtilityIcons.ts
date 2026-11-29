@@ -2,6 +2,7 @@ import { html, LitElement, nothing, render, TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { desktopQuit, requestDesktopQuit } from "../DesktopShell";
 import { closeMobileSidebar } from "../Navigation";
+import { openTournamentsLazy } from "../tournaments/OpenTournaments";
 import { getCurrentLanguage, translateText } from "../Utils";
 import { NavNotificationsController } from "./NavNotificationsController";
 import { usernameText } from "./ui/UsernameText";
@@ -15,7 +16,7 @@ const REQUEST_DATE_FORMAT: Intl.DateTimeFormatOptions = {
 };
 
 /**
- * The news bell, help "?", settings cogwheel and (on the desktop shell) a
+ * The notifications bell, help "?", settings cogwheel and (on the desktop shell) a
  * power button as icon buttons, with the notification dots the first two carry.
  *
  * Shared by the desktop nav bar and the mobile top bar so both read as the same
@@ -223,11 +224,10 @@ export class NavUtilityIcons extends LitElement {
     window.location.hash = "modal=account&tab=friends";
   };
 
-  private openReleaseNotes = (): void => {
-    this._notifications.markVersionSeen();
+  private openTournamentInvites = (): void => {
     this.closeNotifications();
     closeMobileSidebar();
-    window.location.hash = "modal=news";
+    openTournamentsLazy();
   };
 
   private formatRequestDate(iso: string): string {
@@ -239,7 +239,7 @@ export class NavUtilityIcons extends LitElement {
 
   private renderNotificationsMenu(): TemplateResult {
     const friendRequests = this._notifications.friendRequests();
-    const hasNewVersion = this._notifications.hasNewVersion();
+    const tournamentInvites = this._notifications.tournamentInvites();
     return html`
       <div
         role="menu"
@@ -252,32 +252,6 @@ export class NavUtilityIcons extends LitElement {
           ${translateText("notifications.title")}
         </div>
         <div class="max-h-[min(28rem,calc(100vh-8rem))] overflow-y-auto">
-          ${
-            hasNewVersion
-              ? html`
-                  <button
-                    role="menuitem"
-                    class="w-full px-4 py-3 flex items-start gap-3 text-left bg-blue-500/10 hover:bg-blue-500/20 transition-colors border-b border-white/5"
-                    @click=${this.openReleaseNotes}
-                  >
-                    <span
-                      class="mt-1 w-2 h-2 rounded-full bg-red-500 shrink-0"
-                      aria-hidden="true"
-                    ></span>
-                    <span class="min-w-0">
-                      <span class="block text-sm font-semibold text-white">
-                        ${translateText("notifications.new_version", {
-                          version: this._notifications.currentVersion(),
-                        })}
-                      </span>
-                      <span class="block mt-1 text-xs text-white/50">
-                        ${translateText("notifications.view_release_notes")}
-                      </span>
-                    </span>
-                  </button>
-                `
-              : ""
-          }
           ${friendRequests.map(
             (request) => html`
               <button
@@ -326,8 +300,48 @@ export class NavUtilityIcons extends LitElement {
               </button>
             `,
           )}
+          ${tournamentInvites.map(
+            (invite) => html`
+              <button
+                role="menuitem"
+                data-tournament-invite-notice
+                class="w-full px-4 py-3 flex items-start gap-3 text-left hover:bg-white/10 transition-colors border-b border-white/5 last:border-b-0"
+                @click=${this.openTournamentInvites}
+              >
+                <span
+                  class="mt-0.5 flex items-center justify-center w-8 h-8 rounded-full bg-amber-500/15 text-amber-300 shrink-0"
+                  aria-hidden="true"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    class="w-4 h-4"
+                  >
+                    <path d="M8 4h8v5a4 4 0 0 1-8 0z" />
+                    <path d="M12 13v3.5M9 20.5h6M10 16.5h4v4h-4z" />
+                  </svg>
+                </span>
+                <span class="min-w-0 flex-1">
+                  <span class="block text-xs text-white/50">
+                    ${translateText("notifications.tournament_invite")}
+                  </span>
+                  <span class="block truncate text-sm font-semibold text-white">
+                    ${invite.teamName} [${invite.teamTag}]
+                  </span>
+                  <span class="block mt-1 text-[10px] text-white/35">
+                    ${invite.tournamentName}
+                  </span>
+                </span>
+              </button>
+            `,
+          )}
           ${
-            !hasNewVersion && friendRequests.length === 0
+            friendRequests.length === 0 && tournamentInvites.length === 0
               ? html`
                   <p class="px-4 py-6 text-center text-sm text-white/50">
                     ${translateText("notifications.empty")}
@@ -336,14 +350,6 @@ export class NavUtilityIcons extends LitElement {
               : ""
           }
         </div>
-        <button
-          role="menuitem"
-          class="w-full px-4 py-3 text-left text-xs font-semibold text-blue-300 hover:bg-white/10 transition-colors border-t border-white/10"
-          title=${translateText("main.news")}
-          @click=${this.openReleaseNotes}
-        >
-          ${translateText("notifications.view_release_notes")}
-        </button>
       </div>
     `;
   }
@@ -366,9 +372,7 @@ export class NavUtilityIcons extends LitElement {
         <div class="relative">
           <button
             class="${this.buttonClass()} ${
-              this.notificationsOpen || currentPage === "page-news"
-                ? "active"
-                : ""
+              this.notificationsOpen ? "active" : ""
             }"
             data-notifications-trigger
             aria-label=${translateText("notifications.title")}

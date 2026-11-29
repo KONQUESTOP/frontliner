@@ -1,4 +1,10 @@
 import type { Wallet } from "@openfront/shared/FrontlinerApiSchemas";
+import {
+  BP_MAX_LEVEL,
+  BP_XP_PER_LEVEL,
+  passReward as sharedPassReward,
+  type PassReward as SharedPassReward,
+} from "@openfront/shared/FrontlinerRewards";
 import { isFrontlinerApi } from "../FrontlinerFlag";
 import { CrateKind } from "./CrateArt";
 import { LEGENDARY_SKIN_ID, skinPool, TEST_SKINS } from "./Skins";
@@ -14,8 +20,8 @@ import { LEGENDARY_SKIN_ID, skinPool, TEST_SKINS } from "./Skins";
 //   crate's outcome. The *Remote methods live in FrontlinerApi-backed code
 //   below, loaded lazily so the sandbox never imports the API helpers.
 
-export const MAX_LEVEL = 50;
-export const XP_PER_LEVEL = 1000;
+export const MAX_LEVEL = BP_MAX_LEVEL;
+export const XP_PER_LEVEL = BP_XP_PER_LEVEL;
 
 /**
  * How a skin reached the inventory. "host" = granted by the host tools,
@@ -41,25 +47,17 @@ export type CrateOutcome =
 
 export type Track = "free" | "premium";
 
-export type PassReward =
-  | { type: "caps"; amount: number }
-  | { type: "ticket"; crate: CrateKind; count: number }
-  | { type: "skin"; skinId: string };
+export type PassReward = SharedPassReward;
 
 /**
- * What each level pays on each track. Normal levels pay CAPS, every 10th
- * level a common ticket and every 25th a rare ticket (25 and 50 are rare, not
- * common). The Frontliner Pass pays the same schedule, with more CAPS and two
- * tickets instead of one. Skins come from the crates those tickets open.
+ * What each level pays on each track: the server's own table
+ * (FrontlinerRewards.passReward). Normal levels pay CAPS, every 10th level a
+ * common ticket and every 25th a rare ticket. The Frontliner Pass pays the
+ * same schedule with more CAPS and two tickets, and its level 100 pays the
+ * legendary skin; the free track never pays a skin.
  */
 export function passReward(track: Track, level: number): PassReward {
-  const premium = track === "premium";
-  const tickets = premium ? 2 : 1;
-  if (level % 25 === 0)
-    return { type: "ticket", crate: "rare", count: tickets };
-  if (level % 10 === 0)
-    return { type: "ticket", crate: "common", count: tickets };
-  return { type: "caps", amount: premium ? 150 : 50 };
+  return sharedPassReward(track, level);
 }
 
 function randomUnit(): number {
@@ -330,11 +328,20 @@ export class BattlePassTestState extends EventTarget {
     this.applyWallet(res.data.wallet);
     this.caps = Math.max(0, res.data.wallet.caps - g.caps);
     this.changed();
+    const skins = g.skins ?? [];
+    for (const id of skins) {
+      const cur = this.owned.get(id);
+      this.owned.set(id, {
+        count: (cur?.count ?? 0) + 1,
+        hostGranted: cur?.hostGranted ?? false,
+      });
+    }
+    if (skins.length) this.changed();
     return {
       caps: g.caps,
       common: g.commonTickets,
       rare: g.rareTickets,
-      skins: [],
+      skins,
     };
   }
 

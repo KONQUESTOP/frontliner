@@ -39,6 +39,7 @@ import {
   playerProfileUrl,
 } from "./utilities/PlayerProfileUrl";
 import { currentPagePath, translateText } from "./Utils";
+import { verifiedBadge } from "./Verification";
 
 export { playerProfileUrl };
 
@@ -54,6 +55,8 @@ export class PlayerProfileModal extends BaseModal {
 
   @state() private publicId: string | null = null;
   @state() private username: string | null = null;
+  // The public profile's `verified` flag: a ✓ by the name.
+  @state() private verified = false;
   @state() private statsTree: PlayerStatsTree | null = null;
   @state() private clans: NonNullable<PlayerProfile["clans"]> = [];
   @state() private displayClanTag: string | null = null;
@@ -160,6 +163,7 @@ export class PlayerProfileModal extends BaseModal {
             class="text-white text-xl lg:text-2xl font-bold tracking-wide break-words hyphens-auto min-w-0 inline-flex items-center gap-2"
           >
             ${usernameText(this.username)}
+            ${this.verified ? verifiedBadge() : ""}
           </span>`
         : undefined,
       onBack: () => this.back(),
@@ -324,6 +328,7 @@ export class PlayerProfileModal extends BaseModal {
           : html`<profile-card
               class="mb-4 block"
               .username=${this.username ?? this.publicId ?? ""}
+              .verified=${this.verified}
               .clanTag=${this.displayClanTag}
               .progress=${view.progress}
               .provisional=${view.provisional}
@@ -503,6 +508,7 @@ export class PlayerProfileModal extends BaseModal {
     this.openCount = ++profileOpenings;
     this.publicId = publicId;
     this.username = null;
+    this.verified = false;
     this.statsTree = null;
     this.clans = [];
     this.displayClanTag = null;
@@ -558,6 +564,8 @@ export class PlayerProfileModal extends BaseModal {
     this.loading = false;
     this.statsTree = profile === false ? null : profile.stats;
     this.username = profile === false ? null : (profile.username ?? null);
+    // Read loosely: an edge without the field reads as not verified.
+    this.verified = profile !== false && profile.verified === true;
     this.clans = profile === false ? [] : (profile.clans ?? []);
     this.displayClanTag =
       profile === false ? null : (profile.displayClanTag ?? null);

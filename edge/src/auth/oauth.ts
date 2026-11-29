@@ -12,11 +12,23 @@ import {
   OAuthProviderSchema,
 } from "@openfront/shared/FrontlinerApiSchemas";
 import { bytesToBase64url, randomToken } from "../core/db";
+import {
+  discordBlockHash,
+  discordBlockStatement,
+  deviceHash,
+  evaluateVerification,
+  isLoopbackIp,
+  networkRiskStatement,
+  recheckLinks,
+  recordSignalsStatements,
+  recordsIpSignal,
+} from "../core/verification";
 import { allowedOrigins, type Env, isDev, jwtIssuer } from "../env";
 import {
   clientIp,
   hashIp,
   HttpError,
+  ipGroup,
   IsolateRateLimiter,
   limitAuth,
   type RequestContext,
@@ -25,6 +37,7 @@ import {
 import { linkIdentity, signInWithProfile } from "./accounts";
 import {
   clearCookie,
+  deviceId,
   OAUTH_COOKIE,
   OAUTH_COOKIE_MAX_AGE_S,
   OAUTH_COOKIE_PATH,
@@ -242,18 +255,75 @@ async function startLoginInner(
     provider === "discord"
       ? discordAuthorizeUrl(env, { state, challenge })
       : googleAuthorizeUrl(env, { state, challenge, nonce: nonce as string });
+  const device = deviceId(env, c.req);
   return redirect(location, [
     serializeCookie(env, OAUTH_COOKIE, value, {
       path: OAUTH_COOKIE_PATH,
       maxAge: OAUTH_COOKIE_MAX_AGE_S,
     }),
+    ...(device.setCookie ? [device.setCookie] : []),
   ]);
 }
 
 // --- GET /papi/auth/callback/:provider -------------------------------------------------
 
-function isLoopback(ip: string): boolean {
-  return ip === "unknown" || ip === "127.0.0.1" || ip === "::1";
+const isLoopback = isLoopbackIp;
+
+/**
+ * Account verification after a successful sign-in or link: records the
+ * anti-alt signals (ip group, device id hash) and the network risk, re-checks
+ * a verified account whose signals changed, applies a Discord block and
+ * runs the checks. Discord's email-verified flag is passed only from a
+ * Discord callback. Never fails the sign-in.
+ */
+export async function verifyAtSignIn(
+  env: Env,
+  req: Request,
+  userId: string,
+  profile: ProviderProfile,
+  device: string,
+  now: number,
+): Promise<void> {
+  try {
+    const ip = clientIp(req);
+    const db = env.DB;
+    const stmts = recordSignalsStatements(
+      db,
+      userId,
+      {
+        ipGroup: recordsIpSignal(env, ip) ? await ipGroup(env, ip) : null,
+        deviceHash: await deviceHash(env, device),
+      },
+      now,
+    );
+    const nSignals = stmts.length;
+    const risk = networkRiskStatement(db, userId, req);
+    if (risk) stmts.push(risk);
+    if (profile.provider === "discord") {
+      stmts.push(
+        discordBlockStatement(
+          db,
+          userId,
+          await discordBlockHash(env, profile.providerUserId),
+          now,
+        ),
+      );
+    }
+    const res = await db.batch(stmts);
+    // A verified account seen with a new signal: re-check its links.
+    if (res.slice(0, nSignals).some((r) => (r.meta?.changes ?? 0) > 0)) {
+      await recheckLinks(db, [userId], now);
+    }
+    await evaluateVerification(db, userId, now, {
+      emailVerified:
+        profile.provider === "discord"
+          ? profile.emailVerified === true
+          : undefined,
+      touch: true,
+    });
+  } catch (e) {
+    console.warn("verification at sign-in failed", e);
+  }
 }
 
 export async function handleCallback(c: RequestContext): Promise<Response> {
@@ -329,9 +399,17 @@ async function handleCallbackInner(
     return finish();
   }
 
+  const device = deviceId(env, req);
+  const deviceCookies = device.setCookie ? [device.setCookie] : [];
+
   if (st.link_uid) {
     const result = await linkIdentity(env.DB, st.link_uid, profile, now);
-    return finish(result === "linked" ? provider : result);
+    if (result !== "linked") return finish(result);
+    await verifyAtSignIn(env, req, st.link_uid, profile, device.id, now);
+    return redirect(withFragment(back, key, provider), [
+      clear,
+      ...deviceCookies,
+    ]);
   }
 
   const ip = clientIp(req);
@@ -349,8 +427,10 @@ async function handleCallbackInner(
     userAgent: req.headers.get("user-agent"),
   });
   await env.DB.batch([stmt, pruneSessionsStatement(env.DB, result.user.id)]);
+  await verifyAtSignIn(env, req, result.user.id, profile, device.id, now);
   return redirect(back, [
     clear,
     sessionCookie(env, session.id, session.secret),
+    ...deviceCookies,
   ]);
 }

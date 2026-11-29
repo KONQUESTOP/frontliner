@@ -11,6 +11,7 @@ import {
   SkinRarity,
   TestSkin,
 } from "./Skins";
+import { skinSwatch } from "./SkinSwatch";
 import { CrateOutcome } from "./TestState";
 
 type Phase = "ticket" | "crate" | "spin" | "reveal" | "empty";
@@ -622,7 +623,9 @@ export class CrateOpening extends LitElement {
       <div class="card-art">
         ${
           item.kind === "skin"
-            ? item.skin.art()
+            ? html`<span class="card-swatch"
+                >${skinSwatch(item.skin.id, { scale: 384, border: 3 })}</span
+              >`
             : html`<span class="empty-glyph">∅</span>`
         }
       </div>
@@ -682,7 +685,9 @@ export class CrateOpening extends LitElement {
         )}
       </div>
       <div class="rarity ${skin.rarity}">${t(`rarity_${skin.rarity}`)}</div>
-      <div class="result-card ${skin.rarity}">${skin.art()}</div>
+      <div class="result-card ${skin.rarity}">
+        ${skinSwatch(skin.id, { border: 4 })}
+      </div>
       <h2>${t(`skins.${skin.nameKey}`)}</h2>
       ${
         this.teased && skin.rarity !== "legendary"
@@ -930,10 +935,12 @@ export class CrateOpening extends LitElement {
       height: 110px;
       background: rgb(0 0 0 / 0.25);
     }
-    .card-art svg {
+    .card-swatch {
+      display: block;
       width: 100px;
       height: 100px;
       border-radius: 8px;
+      overflow: hidden;
     }
     .empty-glyph {
       font-size: 44px;
@@ -1170,11 +1177,6 @@ export class CrateOpening extends LitElement {
       animation:
         card-in 0.9s var(--ease) both,
         gold-pulse 2s 0.9s ease-in-out infinite;
-    }
-    .result-card svg {
-      display: block;
-      width: 100%;
-      height: 100%;
     }
     h2 {
       position: relative;

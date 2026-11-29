@@ -30,6 +30,7 @@ import {
 import { steamSDK } from "../SteamSDK";
 import { playerProfileUrl } from "../utilities/PlayerProfileUrl";
 import { copyToClipboard, showToast, translateText } from "../Utils";
+import { renderVerificationStatus, verificationOf } from "../Verification";
 import { levelBadgeLabel } from "./LevelBadge";
 import { xpBar, xpProgressText } from "./XpBar";
 
@@ -547,7 +548,7 @@ export class NavAccountMenu extends LitElement {
         aria-label=${translateText("nav_account_menu.title")}
         class="w-max min-w-60 max-w-[min(20rem,calc(100vw-1rem))] rounded-xl border border-white/10 bg-zinc-900 shadow-xl overflow-hidden"
       >
-        ${this.renderProvisionalNote()}
+        ${this.renderProvisionalNote()} ${this.renderVerification()}
         ${this.items().map(
           (item) => html`
             <button
@@ -569,6 +570,18 @@ export class NavAccountMenu extends LitElement {
         )}
       </div>
     `;
+  }
+
+  // The account level (Member / Verified ✓) and, until verified, which
+  // checks are still missing. Nothing on an edge without verification.
+  private renderVerification(): TemplateResult | typeof nothing {
+    if (verificationOf(this.userMeResponse) === null) return nothing;
+    return html`<div
+      data-menu-verification
+      class="px-4 py-3 border-b border-white/10 bg-white/[0.03]"
+    >
+      ${renderVerificationStatus(this.userMeResponse, { compact: true })}
+    </div>`;
   }
 
   // Heads the menu while the trigger's level counts XP still waiting to be

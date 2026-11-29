@@ -1,3 +1,4 @@
+import { isTestSkin } from "@openfront/shared/TestSkins";
 import { PlayerPattern, PlayerSkin } from "@openfront/shared/WireSchemas";
 import { html, LitElement, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
@@ -50,9 +51,11 @@ export class CosmeticBackground extends LitElement {
     if (this.skin) {
       return html`<div
         class="w-full h-full pointer-events-none"
-        style="background-image:url('${
-          this.skin.url
-        }');background-size:cover;background-position:center"
+        style="background-image:url('${this.skin.url}');${
+          isTestSkin(this.skin.name)
+            ? "background-repeat:repeat;background-size:384px 384px"
+            : "background-size:cover;background-position:center"
+        }"
       ></div>`;
     }
     if (this.pattern) {

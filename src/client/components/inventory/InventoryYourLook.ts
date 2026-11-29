@@ -130,27 +130,32 @@ export class InventoryYourLook extends LitElement {
       )}
       ${this.renderEffects()}
       <div class="mt-3 border-t border-white/10 pt-3">${this.loadout}</div>
-      <button
-        type="button"
-        data-your-look-card-link
-        class="mt-3 flex min-h-11 items-center gap-3 rounded-lg px-2 text-sm font-bold text-white/80 hover:bg-white/5 hover:text-white"
-        @click=${() => this.onOpenCard?.()}
-      >
-        <span
-          aria-hidden="true"
-          data-your-look-card-thumb
-          class="h-6 w-12 shrink-0 rounded border border-white/20 bg-slate-700 bg-cover bg-center"
-          style=${
-            this.cardThumbnail
-              ? `background-image:url(${JSON.stringify(this.cardThumbnail)})`
-              : nothing
-          }
-        ></span>
-        <span class="flex-1 text-left"
-          >${translateText("inventory.player_card_link")}</span
-        >
-        <span aria-hidden="true">→</span>
-      </button>
+      ${this.onOpenCard === undefined ? nothing : this.renderCardLink()}
     </aside>`;
+  }
+
+  // The way to the Player card tab: only while there is one to open.
+  private renderCardLink() {
+    return html`<button
+      type="button"
+      data-your-look-card-link
+      class="mt-3 flex min-h-11 items-center gap-3 rounded-lg px-2 text-sm font-bold text-white/80 hover:bg-white/5 hover:text-white"
+      @click=${() => this.onOpenCard?.()}
+    >
+      <span
+        aria-hidden="true"
+        data-your-look-card-thumb
+        class="h-6 w-12 shrink-0 rounded border border-white/20 bg-slate-700 bg-cover bg-center"
+        style=${
+          this.cardThumbnail
+            ? `background-image:url(${JSON.stringify(this.cardThumbnail)})`
+            : nothing
+        }
+      ></span>
+      <span class="flex-1 text-left"
+        >${translateText("inventory.player_card_link")}</span
+      >
+      <span aria-hidden="true">→</span>
+    </button>`;
   }
 }

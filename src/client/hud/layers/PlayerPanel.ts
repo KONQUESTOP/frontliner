@@ -46,6 +46,7 @@ import {
   SwapRocketDirectionEvent,
 } from "../../InputHandler";
 import { lobbyLevelBadge } from "../../LobbyRosterLevels";
+import { PLAYER_CARD_ENABLED } from "../../PlayerCardFlag";
 import { TransformHandler } from "../../TransformHandler";
 import {
   PlayerReportedEvent,
@@ -706,6 +707,8 @@ export class PlayerPanel extends LitElement implements Controller {
   // or by the viewer's anonymous names, or the catalogue isn't loaded yet
   // (fetched, then shown on the next render).
   private cardViewFor(other: PlayerView): PlayerCardView | null {
+    // The player card is held back (PlayerCardFlag): never a card.
+    if (!PLAYER_CARD_ENABLED) return null;
     const visible = visiblePlayerCard(
       this.g,
       other,

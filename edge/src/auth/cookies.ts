@@ -2,12 +2,14 @@
 //
 //   fl_oauth  the stateless OAuth state cookie, Path=/papi/auth/callback, 10 min
 //   fl_rt     the refresh-session cookie `<id>.<secret>`, Path=/papi/auth, 30 days
+//   fl_did    a random first-party device id (anti-alt signal, verification.ts),
+//             Path=/papi/auth, 400 days; only its salted hash is stored
 //
 // Signed blobs are `b64url(json) + "." + b64url(HMAC-SHA256(COOKIE_SECRET,
 // purpose + ":" + b64url(json)))`. The purpose string keeps a blob minted for
 // one use (the state cookie, a link token) from verifying as another.
 
-import { bytesToBase64url } from "../core/db";
+import { bytesToBase64url, randomToken } from "../core/db";
 import { type Env, isDev } from "../env";
 import { timingSafeEqual } from "../http";
 
@@ -18,6 +20,12 @@ export const OAUTH_COOKIE_MAX_AGE_S = 600;
 export const SESSION_COOKIE = "fl_rt";
 export const SESSION_COOKIE_PATH = "/papi/auth";
 export const SESSION_MAX_AGE_S = 30 * 24 * 3600;
+
+export const DEVICE_COOKIE = "fl_did";
+export const DEVICE_COOKIE_PATH = "/papi/auth";
+/** 400 days: the longest Max-Age browsers keep. */
+export const DEVICE_COOKIE_MAX_AGE_S = 400 * 24 * 3600;
+const DEVICE_ID_RE = /^[A-Za-z0-9_-]{22}$/;
 
 /** Every cookie in the request's Cookie header (first one wins). */
 export function parseCookies(req: Request): Record<string, string> {
@@ -99,6 +107,27 @@ export function clearSessionCookie(
   env: Pick<Env, "GAME_ENV" | "PUBLIC_ORIGIN">,
 ): string {
   return clearCookie(env, SESSION_COOKIE, SESSION_COOKIE_PATH);
+}
+
+/**
+ * The request's device id, or a fresh one (randomToken(16), 22 base64url
+ * chars) with the Set-Cookie that stores it. A malformed value is replaced.
+ */
+export function deviceId(
+  env: Pick<Env, "GAME_ENV" | "PUBLIC_ORIGIN">,
+  req: Request,
+): { id: string; setCookie: string | null } {
+  const raw = readCookie(req, DEVICE_COOKIE);
+  if (raw !== null && DEVICE_ID_RE.test(raw))
+    return { id: raw, setCookie: null };
+  const id = randomToken(16);
+  return {
+    id,
+    setCookie: serializeCookie(env, DEVICE_COOKIE, id, {
+      path: DEVICE_COOKIE_PATH,
+      maxAge: DEVICE_COOKIE_MAX_AGE_S,
+    }),
+  };
 }
 
 // --- HMAC-signed blobs ---------------------------------------------------------------

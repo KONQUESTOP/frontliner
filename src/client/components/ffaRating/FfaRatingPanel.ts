@@ -11,7 +11,6 @@ import {
   formatRatingWithUncertainty,
 } from "./FfaTier";
 import "./FfaTierBadge";
-import "./OfstatsCredit";
 
 /** The smallest lobby (humans) whose FFA games are rated. */
 export const FFA_RATING_MIN_HUMANS = 10;
@@ -202,10 +201,9 @@ export class FfaRatingPanel extends LitElement {
         return this.section(
           "calibrating",
           html`<ffa-tier-badge
-              size="md"
-              .calibrationGames=${view.calibrationGames}
-            ></ffa-tier-badge>
-            <ofstats-credit></ofstats-credit>`,
+            size="md"
+            .calibrationGames=${view.calibrationGames}
+          ></ffa-tier-badge>`,
         );
       case "revealed":
         return this.section(
@@ -226,8 +224,7 @@ export class FfaRatingPanel extends LitElement {
                   view.uncertaintyAfter,
                 )}</span
               >
-            </div>
-            <ofstats-credit></ofstats-credit>`,
+            </div>`,
         );
       case "result":
         return this.section("result", this.renderResult(view.result));
@@ -298,8 +295,7 @@ export class FfaRatingPanel extends LitElement {
               })}
             </p>`
           : nothing
-      }
-      <ofstats-credit></ofstats-credit>`;
+      }`;
   }
 }
 

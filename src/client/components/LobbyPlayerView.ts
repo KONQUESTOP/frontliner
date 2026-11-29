@@ -28,6 +28,7 @@ import {
   ownHiddenLevelBadge,
   refreshOwnHiddenLevelBadge,
 } from "../OwnLevelBadge";
+import { PLAYER_CARD_ENABLED } from "../PlayerCardFlag";
 import { Theme, themeProvider } from "../theme/ThemeProvider";
 import { UserSettings } from "../UserSettings";
 import {
@@ -126,6 +127,7 @@ export class LobbyTeamView extends LitElement {
 
   willUpdate(changedProperties: Map<string, any>) {
     if (
+      PLAYER_CARD_ENABLED &&
       changedProperties.has("clients") &&
       this._cosmetics === null &&
       this.clients.some((c) => c.cardBackground !== undefined)
@@ -716,6 +718,8 @@ export class LobbyTeamView extends LitElement {
   // here too while the viewer anonymises other players' names locally, as it
   // would point out who they are. Undefined (no style at all) otherwise.
   private tagBackdrop(client: ClientInfo): string | undefined {
+    // The player card is held back (PlayerCardFlag): no card art.
+    if (!PLAYER_CARD_ENABLED) return undefined;
     if (this.userSettings.anonymousNames() && !this.isCurrentPlayer(client)) {
       return undefined;
     }

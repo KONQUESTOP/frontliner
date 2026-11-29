@@ -4,7 +4,6 @@ import { customElement } from "lit/decorators.js";
 import "./CosmeticBackground";
 import "./NavAccountMenu";
 import "./NavUtilityIcons";
-import "./StreamingNow";
 
 @customElement("play-page")
 export class PlayPage extends LitElement {
@@ -80,16 +79,14 @@ export class PlayPage extends LitElement {
           class="lg:hidden shrink-0 h-[calc(env(safe-area-inset-top)+56px)] -mb-1"
         ></div>
 
-        <!-- Identity strip: news + identity on the left, Streaming Now on the right.
-             It sits second (order-2), between the Upcoming lobbies and the action
-             buttons that <game-mode-selector> renders around it. The 2fr/1fr split
-             only exists while the panel is live (.streaming-live via has-[]) —
-             otherwise the left column takes the full row. -->
+        <!-- Identity strip. It sits second (order-2), between the Upcoming
+             lobbies and the action buttons that <game-mode-selector> renders
+             around it. -->
         <div
-          class="order-2 group/strip w-full flex flex-col gap-3 sm:compact:gap-2 lg:grid lg:grid-cols-1 lg:has-[.streaming-live]:grid-cols-[2fr_1fr] lg:items-stretch"
+          class="order-2 group/strip w-full flex flex-col gap-3 sm:compact:gap-2 lg:grid lg:grid-cols-1 lg:items-stretch"
         >
-          <!-- Left column: identity row. (The news banner was removed at the
-               owner's request.) -->
+          <!-- Identity row. (The news banner was removed at the owner's
+               request.) -->
           <div class="flex flex-col gap-2 min-w-0">
             <!-- Identity row: username over the currently selected cosmetic background. -->
             <div
@@ -108,12 +105,6 @@ export class PlayPage extends LitElement {
               </div>
             </div>
           </div>
-
-          <!-- Right column: Streaming Now (desktop only), stretched to the left column's
-               full height so the top strip has no dead space. -->
-          <streaming-now
-            class="hidden lg:flex lg:h-full lg:flex-col w-full min-w-0"
-          ></streaming-now>
         </div>
 
         <!-- display: contents — its blocks are items of this column, ordered

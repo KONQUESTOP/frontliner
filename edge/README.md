@@ -344,6 +344,117 @@ test setup to everyone on that network.
 
 ---
 
+## 5a. Account verification (Verified ✓)
+
+There are three levels. A **Guest** plays without signing in (public lobbies,
+no rewards). A **Member** has signed in (saved progress, battle pass, crates,
+skins, joining clans, private lobbies). An account becomes **Verified ✓**
+by itself when every check passes, and only Verified accounts can play
+Ranked, create a clan, appear on the ladder and show the ✓ badge. The server
+enforces this (matchmaking closes with 4103, `POST /papi/clans` answers 403
+`not_verified`, handing a clan's leadership to an unverified member answers
+403 `target_not_verified`, the ladder and the clan skill boards skip
+unverified accounts); the client only shows it. Future tournament routes
+must call `requireVerified` too.
+
+The checks (`edge/src/core/verification.ts`):
+
+1. The Discord account is at least 30 days old (worked out from the Discord id).
+2. Discord says the account's email is verified.
+3. At least 10 credited Frontliner games in public lobbies or matchmaking
+   (private lobbies never count), at most 5 per UTC day, so it takes two days
+   or more.
+4. Not linked to another account: no shared device cookie, and no shared
+   network (IPv4 /24, IPv6 /48) seen at sign-in, token refresh or in a game
+   connection. A network only stops linking once more than 4 **Verified**
+   accounts use it (a school, office or mobile carrier); unverified or
+   throwaway accounts never count, so making alts can't hide a network. When
+   accounts are linked, only the first one to pass auto-verifies; the others
+   wait for you in the review list. A Verified account that later shares a
+   device or network with an account verified before it (or with a revoked or
+   banned one) goes back to review too (`linked_later`); accounts you
+   verified by hand are left alone.
+5. Good standing: not banned, not flagged by the replay verifier, not revoked.
+
+An account that passes every check but has only ever signed in from a hosting
+or VPN network (Cloudflare's ASN: Hurricane Electric tunnels, cloud hosts,
+known VPN networks) goes to review (`network_risk`) instead of verifying.
+One sign-in from a normal network clears that for good.
+
+The checks run at sign-in, on token refresh (at most every 10 minutes per
+server instance, writing nothing unless something changed) and after each
+credited game, and only while an account is not settled yet. Verified, under
+review and revoked are only changed by an admin (apart from the later-link
+re-check). There is no Discord server membership check.
+
+**Rollout:** the email check is read only at a Discord sign-in. Players who
+were already signed in before verification shipped see a **Check now with
+Discord** button in their checklist (one click, same account). The ladder and
+clan boards start empty and fill as players verify; the cached boards from
+before were dropped (new cache keys). The trusted-only public lobby rotation
+is off (`TRUSTED_PUBLIC_EVERY = 0` in `src/server/MapPlaylist.ts`) so public
+lobbies stay open to everyone; turn it back on (7) once enough players are
+verified.
+
+### Verification data we keep
+
+| Table                  | What it holds                                                                                                                                                                                                               | How long                                 |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `account_verification` | status, Discord's email-verified yes/no, counted games (up to 10), dates, an admin's decision, name and reason, why it is under review (a short code), and whether every sign-in came from a hosting / VPN network (yes/no) | until the account is deleted (see below) |
+| `account_signals`      | salted hashes of the network group (sign-in, refresh and game connections) and of the device cookie, with first and last seen dates                                                                                         | 90 days after last seen                  |
+| `verification_blocks`  | the salted hash of the Discord id of an account that was deleted while revoked, under review, banned or flagged, and which of those it was, so re-creating it goes to review                                                | kept                                     |
+
+- **The email address is never stored or logged.** Discord's sign-in asks for
+  the `email` scope only to read its `verified` yes/no; the address is dropped
+  when Discord's answer is read.
+- The device cookie (`fl_did`) is a random first-party id (HttpOnly, Secure,
+  SameSite=Lax, 400 days, only sent to `/papi/auth`). Only its salted hash is
+  stored. There is no fingerprinting.
+- No IP address is stored, only the salted hash of its network group (the
+  same value games already keep for the same-network rule).
+- The network check reads only Cloudflare's ASN number and network name for
+  the request; neither is stored, only the yes/no above.
+- Deleting an account deletes its signals and its verification row, except
+  for an account that is revoked, under review, banned or flagged: its salted
+  signals and verification row stay until the signals age out (90 days), so
+  deleting it neither clears the review nor stops it linking to alts.
+- Admin answers never contain hashes, emails or IPs; a link shows only its
+  kind (`device`, `network`), and the review item a `reviewReason`
+  (`device`, `network`, `linked_later`, `discord_block`, `network_risk`). The
+  player never sees which signal tripped.
+
+### Admin: the review list
+
+All routes take `Authorization: Bearer $ADMIN_API_KEY` (or an admin account's
+token). `URL=https://frontliner.konquest.workers.dev`.
+
+```bash
+# Accounts waiting for a decision, oldest first, with their linked accounts
+# (50 per page; pass ?cursor=<next> for the next page).
+curl -H "Authorization: Bearer $ADMIN_API_KEY" $URL/papi/admin/verification/review
+
+# One account, in any status.
+curl -H "Authorization: Bearer $ADMIN_API_KEY" $URL/papi/admin/verification/<publicId>
+
+# Verify (e.g. siblings on one PC). The reason is optional.
+curl -X POST -H "Authorization: Bearer $ADMIN_API_KEY" -H "content-type: application/json" \
+  -d '{"publicId":"<publicId>","reason":"siblings, separate players"}' $URL/papi/admin/verification/verify
+
+# Revoke: a reason is required. A revoked account never re-verifies by itself.
+curl -X POST -H "Authorization: Bearer $ADMIN_API_KEY" -H "content-type: application/json" \
+  -d '{"publicId":"<publicId>","reason":"alt of <otherPublicId>"}' $URL/papi/admin/verification/revoke
+
+# Restore: back to the automatic checks (runs them right away).
+curl -X POST -H "Authorization: Bearer $ADMIN_API_KEY" -H "content-type: application/json" \
+  -d '{"publicId":"<publicId>"}' $URL/papi/admin/verification/restore
+```
+
+Existing accounts get checked the next time they sign in or refresh. Because
+the Discord sign-in now asks for `email`, Discord shows its consent screen
+once more to everyone.
+
+---
+
 ## 6. For developers
 
 ```

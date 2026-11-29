@@ -20,6 +20,12 @@ export interface Env {
   /** One per queue: idFromName("1v1" | "2v2" | "clanwars"). */
   MATCHMAKING: DurableObjectNamespace<Matchmaking>;
   /**
+   * Workers KV: the public archive of finished games, "game:<gameID>" ->
+   * gzip JSON record, 30 days (core/gameArchive.ts). Optional so a config
+   * without it still runs (games are then not archived).
+   */
+  GAME_ARCHIVE?: KVNamespace;
+  /**
    * Workers Rate Limiting binding (wrangler.toml [[ratelimits]], audit #6):
    * /papi/auth/* 20/min per hashed IP, refresh also 20/min per session.
    * Shared across isolates, unlike IsolateRateLimiter. Optional so a config

@@ -39,24 +39,24 @@ import { EDIT_CARD_HASH } from "./components/card/CardLinks";
 import { buildPlayerCardView } from "./components/card/PlayerCardModel";
 import { xpBarTemplate } from "./components/card/ProfileIdentity";
 import type { CreatorChangedDetail } from "./components/CreatorCodePanel";
+import { ffaSummaryFromMe } from "./components/ffaRating/FfaRatingSummary";
 import "./components/baseComponents/stats/DiscordUserHeader";
 import "./components/baseComponents/stats/PlayerGameHistoryView";
-import { ffaSummaryFromMe } from "./components/ffaRating/FfaRatingSummary";
+import type { RewardsChangedDetail } from "./components/RewardsPanel";
 import "./components/baseComponents/stats/PlayerStatsTable";
 import "./components/baseComponents/stats/PlayerStatsTree";
 import "./components/baseComponents/stats/SteamUserHeader";
 import "./components/CopyButton";
 import "./components/CreatorCodePanel";
-import type { RewardsChangedDetail } from "./components/RewardsPanel";
+import { appleButton, appleGlyph } from "./components/ui/AppleButton";
 import "./components/CurrencyDisplay";
 import "./components/Difficulties";
-import { appleButton, appleGlyph } from "./components/ui/AppleButton";
-import "./components/FriendsList";
 import { googleLinkButton } from "./components/ui/GoogleLinkButton";
+import "./components/FriendsList";
+import { modalHeader } from "./components/ui/ModalHeader";
 import "./components/ProfileCard";
 import "./components/ProfileProgression";
 import "./components/RewardsPanel";
-import { modalHeader } from "./components/ui/ModalHeader";
 import { steamGlyph, steamLinkButton } from "./components/ui/SteamLinkButton";
 import { xpProgressText } from "./components/XpBar";
 import { fetchCosmetics } from "./Cosmetics";
@@ -64,9 +64,10 @@ import { desktopLinkGate, isSteamShell } from "./DesktopShell";
 import { isFrontlinerApi } from "./FrontlinerFlag";
 import { gamePortal, type PortalUser } from "./GamePortal";
 import { showInGameAlert } from "./InGameModal";
-import "./GameStatsModal";
 import { consumeLinkResult } from "./LinkResult";
+import "./GameStatsModal";
 import { consumeLoginResult, LoginResult } from "./LoginResult";
+import { PLAYER_CARD_ENABLED } from "./PlayerCardFlag";
 import { loadPlayerProgress } from "./PlayerProgress";
 import "./PlayerProfileModal";
 import { levelFraction } from "./Progression";
@@ -78,6 +79,11 @@ import {
 import { steamSDK } from "./SteamSDK";
 import { playerProfileUrl } from "./utilities/PlayerProfileUrl";
 import { currentPagePath, translateText } from "./Utils";
+import {
+  renderVerificationStatus,
+  verificationOf,
+  viewerIsVerified,
+} from "./Verification";
 
 // Each login refusal says its own thing. Sharing one string was fine while
 // email_exists was the only recognised result; a player refused because their
@@ -380,7 +386,8 @@ export class AccountModal extends BaseModal {
                 </div>
               </div>
             </div>
-            ${this.renderRewardsPanel()} ${this.renderDesktopLinkGateAction()}
+            ${this.renderVerificationPanel()} ${this.renderRewardsPanel()}
+            ${this.renderDesktopLinkGateAction()}
           </div>
           ${this.renderCreatorCodePanel()}
         </div>
@@ -411,6 +418,8 @@ export class AccountModal extends BaseModal {
 
   private renderAccountHeader(): TemplateResult | typeof nothing {
     const player = this.userMeResponse?.player;
+    // The player card is held back (PlayerCardFlag): the profile card alone.
+    if (!PLAYER_CARD_ENABLED) return this.renderProfileCard("compact");
     if (!player || !ownsPlayerCard(player.flares ?? [])) {
       return html`<div class="flex flex-col gap-1.5">
         ${this.renderProfileCard("compact")}
@@ -484,6 +493,18 @@ export class AccountModal extends BaseModal {
       </button>
       <player-card size="account" animated .view=${view}></player-card>
       ${bar} ${provisionalLabel}
+    </div>`;
+  }
+
+  // The account level and the verification checklist. Nothing on an edge
+  // that doesn't send verification.
+  private renderVerificationPanel(): TemplateResult | typeof nothing {
+    if (verificationOf(this.userMeResponse) === null) return nothing;
+    return html`<div
+      data-account-verification
+      class="bg-white/5 rounded-xl border border-white/10 p-6"
+    >
+      ${renderVerificationStatus(this.userMeResponse)}
     </div>`;
   }
 
@@ -796,6 +817,7 @@ export class AccountModal extends BaseModal {
       class=${variant === "full" ? "mb-4 block" : "block"}
       .variant=${variant}
       .username=${player.username ?? player.publicId}
+      .verified=${viewerIsVerified(this.userMeResponse)}
       .clanTag=${this.displayClanTag}
       .progress=${view.progress}
       .provisional=${view.provisional}
@@ -959,6 +981,8 @@ export class AccountModal extends BaseModal {
   // identity through the native Steam ticket.
   private renderSteamLink(): TemplateResult {
     if (isSteamShell()) return html``;
+    // The Frontliner backend has no Steam provider to link.
+    if (isFrontlinerApi()) return html``;
     const steam = this.userMeResponse?.user?.steam;
     if (steam) {
       // The attached account is NAMED, not merely reported as linked: a wrong

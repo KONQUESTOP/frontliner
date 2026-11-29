@@ -135,7 +135,13 @@ export type BattlePassClaimRequest = z.infer<
 >;
 
 export const BattlePassClaimResponseSchema = z.object({
-  granted: z.object({ caps: Count, commonTickets: Count, rareTickets: Count }),
+  granted: z.object({
+    caps: Count,
+    commonTickets: Count,
+    rareTickets: Count,
+    /** Skins the claim granted (the Frontliner Pass level 100 legendary). */
+    skins: z.array(z.string()).optional(),
+  }),
   wallet: WalletSchema,
 });
 export type BattlePassClaimResponse = z.infer<
@@ -294,11 +300,31 @@ export const AdminGrantRequestSchema = z.object({
 });
 export type AdminGrantRequest = z.infer<typeof AdminGrantRequestSchema>;
 
+/**
+ * POST /papi/admin/verification/{verify,restore}: the account and an optional
+ * note. Revoke uses AdminVerificationRevokeSchema (reason required).
+ */
+export const AdminVerificationActionSchema = z.object({
+  publicId: z.string().min(1).max(32),
+  reason: z.string().trim().min(1).max(500).optional(),
+});
+export type AdminVerificationAction = z.infer<
+  typeof AdminVerificationActionSchema
+>;
+
+/** POST /papi/admin/verification/revoke: a reason is required. */
+export const AdminVerificationRevokeSchema = z.object({
+  publicId: z.string().min(1).max(32),
+  reason: z.string().trim().min(1).max(500),
+});
+
 /** POST /papi/admin/season: creates the next season. */
 export const AdminSeasonRequestSchema = z.object({
   startsAt: z.number().int().positive(),
   endsAt: z.number().int().positive(),
-  maxLevel: z.number().int().min(1).max(200).default(50),
+  // 100 = FrontlinerRewards.BP_MAX_LEVEL: the Frontliner Pass legendary is
+  // the level 100 reward, so a shorter season would leave it unreachable.
+  maxLevel: z.number().int().min(1).max(200).default(100),
   xpPerLevel: z.number().int().min(1).default(1000),
   premiumPriceCaps: z.number().int().min(0).nullable().default(null),
 });

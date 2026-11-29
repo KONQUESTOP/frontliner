@@ -39,6 +39,19 @@ const UUID_RE =
 
 export type SiteverifyResult = "ok" | "rejected" | "error";
 
+/**
+ * Bot accounts (users.is_bot) this isolate saw join with a valid JWT. A bot
+ * is exempt from the per-IP seat cap (GameServer seatExempt) and the
+ * Turnstile join pass: the bots run from one machine and cannot solve
+ * Turnstile. Only an account JWT whose D1 row says is_bot = 1 adds an id.
+ */
+const botAccounts = new Set<string>();
+
+/** True when `persistentId` is a bot account that joined with its JWT. */
+export function isBotAccount(persistentId: string | undefined): boolean {
+  return persistentId !== undefined && botAccounts.has(persistentId);
+}
+
 /** The room-side hooks the join flow needs. */
 export interface EdgeJoinRoom {
   games: JoinFlowGames;
@@ -139,14 +152,16 @@ export function edgeJoinDeps(
     if (res.type !== "success" || res.claims === null) return res;
     // The JWT is up to 15 minutes old: the current role and deletion decide.
     const row = await env.DB.prepare(
-      `SELECT role, deleted_at FROM users WHERE id = ?`,
+      `SELECT role, deleted_at, is_bot FROM users WHERE id = ?`,
     )
       .bind(res.persistentId)
-      .first<{ role: string; deleted_at: number | null }>();
+      .first<{ role: string; deleted_at: number | null; is_bot: number }>();
     if (row === null || row.deleted_at !== null) {
       return { type: "error", message: "unknown account" };
     }
     accounts.add(res.persistentId);
+    if (row.is_bot === 1) botAccounts.add(res.persistentId);
+    else botAccounts.delete(res.persistentId);
     if (row.role === "banned" && res.claims.role !== "banned") {
       return { ...res, claims: { ...res.claims, role: "banned" } };
     }
@@ -188,6 +203,7 @@ export function edgeJoinDeps(
     const ipHash = await hashIp(env, ip);
     if (mode === "pass") {
       if (!isAccount) return { status: "rejected", reason: "no_pass" };
+      if (isBotAccount(persistentId)) return approved;
       const pass = await env.DB.prepare(
         `SELECT expires_at FROM join_passes WHERE user_id = ? AND ip_hash = ? AND expires_at > ?`,
       )

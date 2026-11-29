@@ -1,5 +1,6 @@
 import { assetUrl } from "@openfront/shared/AssetUrls";
 import type { AdminGrantRequest } from "@openfront/shared/FrontlinerApiSchemas";
+import { RANKED_COMMON_SKINS } from "@openfront/shared/FrontlinerRewards";
 import {
   css,
   html,
@@ -23,6 +24,7 @@ import {
   TEST_SKINS,
   TestSkin,
 } from "./Skins";
+import { skinSwatch } from "./SkinSwatch";
 import {
   ClaimResult,
   CrateOutcome,
@@ -434,7 +436,7 @@ export class BattlePassLab extends LitElement {
     return html`<span
       class="ri-skin ${s?.rarity ?? ""}"
       style="--accent:${s?.accent ?? "#fff"}"
-      >${s?.art()}</span
+      >${skinSwatch(r.skinId, { scale: 384, border: 2 })}</span
     >`;
   }
 
@@ -461,7 +463,7 @@ export class BattlePassLab extends LitElement {
           ? "reached"
           : "locked";
     const isRare =
-      (r.type === "skin" && skinById(r.skinId)?.rarity === "rare") ||
+      (r.type === "skin" && skinById(r.skinId)?.rarity !== "common") ||
       (r.type === "ticket" && r.crate === "rare");
     return html`<button
       class="tile ${track} ${status} ${isRare ? "is-rare" : ""} ${
@@ -773,8 +775,7 @@ export class BattlePassLab extends LitElement {
       style="--accent:${skin.accent}"
       @click=${() => (this.previewSkin = skin)}
     >
-      <div class="skin-art">${skin.art()}</div>
-      ${owned ? nothing : html`<div class="lock">🔒</div>`}
+      <div class="skin-art">${skinSwatch(skin.id, { locked: !owned })}</div>
       <div class="skin-meta">
         <span class="skin-name">${t(`skins.${skin.nameKey}`)}</span>
         <span class="rarity-tag ${skin.rarity}"
@@ -798,6 +799,23 @@ export class BattlePassLab extends LitElement {
     </button>`;
   }
 
+  /** Where a skin comes from, as the preview says it. */
+  private skinSource(skin: TestSkin): string {
+    if (skin.rarity === "legendary") return t("source_legendary");
+    if (skin.rarity === "epic") return t("source_epic");
+    const parts: string[] = [];
+    if (!skin.rankedOnly)
+      parts.push(
+        t(skin.rarity === "rare" ? "source_rare_crate" : "source_common_crate"),
+      );
+    const rankedIndex = (RANKED_COMMON_SKINS as readonly string[]).indexOf(
+      skin.id,
+    );
+    if (rankedIndex >= 0)
+      parts.push(t("source_ranked_level", { level: (rankedIndex + 1) * 10 }));
+    return parts.join(" · ");
+  }
+
   private renderPreview() {
     const skin = this.previewSkin;
     if (!skin) return nothing;
@@ -808,7 +826,9 @@ export class BattlePassLab extends LitElement {
         style="--accent:${skin.accent}"
         @click=${(e: Event) => e.stopPropagation()}
       >
-        <div class="preview-art ${skin.rarity}">${skin.art()}</div>
+        <div class="preview-art ${skin.rarity}">
+          ${skinSwatch(skin.id, { locked: !owned, border: 4 })}
+        </div>
         <span class="rarity-tag ${skin.rarity}"
           >${t(`rarity_${skin.rarity}`)}</span
         >
@@ -816,7 +836,7 @@ export class BattlePassLab extends LitElement {
         <p class="muted">
           ${owned ? t("owned", { count: owned.count }) : t("not_owned")}
         </p>
-        <p class="placeholder">${t("placeholder_art")}</p>
+        <p class="placeholder">${this.skinSource(skin)}</p>
         ${this.renderEquipInGame(skin)}
         <button class="ghost" @click=${() => (this.previewSkin = null)}>
           ${t("close")}
@@ -1577,11 +1597,7 @@ export class BattlePassLab extends LitElement {
       overflow: hidden;
       border: 2px solid var(--accent);
     }
-    .ri-skin svg {
-      display: block;
-      width: 100%;
-      height: 100%;
-    }
+
     .ticket {
       display: inline-block;
       flex-shrink: 0;
@@ -1910,20 +1926,10 @@ export class BattlePassLab extends LitElement {
     .skin.rare.owned {
       border-color: rgb(192 132 252 / 0.45);
     }
-    .skin-art svg {
+    .skin-art {
       display: block;
       width: 100%;
       aspect-ratio: 1;
-    }
-    .skin.locked .skin-art {
-      filter: grayscale(1) brightness(0.35);
-    }
-    .lock {
-      position: absolute;
-      top: 36%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      font-size: 24px;
     }
     .skin-meta {
       display: flex;
@@ -2046,11 +2052,7 @@ export class BattlePassLab extends LitElement {
     .preview-art.rare {
       box-shadow: 0 0 28px color-mix(in srgb, var(--accent) 55%, transparent);
     }
-    .preview-art svg {
-      display: block;
-      width: 100%;
-      height: 100%;
-    }
+
     .preview h3 {
       margin: 2px 0 0;
       font-size: 20px;

@@ -62,6 +62,7 @@ export async function buildLadder(
     db,
     `SELECT u.public_id, u.username, s.wins, s.losses, s.elo, s.peak_elo
        FROM player_stats s JOIN users u ON u.id = s.user_id
+       JOIN account_verification v ON v.user_id = u.id AND v.status = 'verified'
       WHERE s.mode = ? AND s.wins + s.losses >= ${LADDER_INDEX_MIN_GAMES}
         AND s.wins + s.losses >= ?
         AND u.deleted_at IS NULL AND u.role NOT IN ('banned', 'flagged')
@@ -80,6 +81,8 @@ export async function buildLadder(
     total: r.wins + r.losses,
     public_id: r.public_id,
     accountUsername: r.username,
+    // Only Verified accounts are placed on the ladder.
+    verified: true,
   }));
 }
 
@@ -104,7 +107,8 @@ export async function buildClanSkillBoards(
        JOIN clan_members m ON m.user_id = cs.user_id AND m.tag = cs.tag
        JOIN clans c ON c.tag = cs.tag
        JOIN users u ON u.id = cs.user_id
-      WHERE u.deleted_at IS NULL
+       JOIN account_verification v ON v.user_id = cs.user_id AND v.status = 'verified'
+      WHERE u.deleted_at IS NULL AND u.role NOT IN ('banned', 'flagged')
       ORDER BY cs.tag, u.public_id`,
   );
   const boards = Object.fromEntries(
@@ -150,8 +154,10 @@ export async function buildClanSkill(
   return (await buildClanSkillBoards(db))[mode];
 }
 
-const ladderKey = (m: LadderMode) => `ladder:${m}`;
-const skillKey = (m: SkillMode) => `clanskill:${m}`;
+// v2: only Verified accounts, with the `verified` field. A new key, so a
+// board cached before account verification is never served.
+const ladderKey = (m: LadderMode) => `ladder2:${m}`;
+const skillKey = (m: SkillMode) => `clanskill2:${m}`;
 
 async function putBoard(
   db: D1Database,

@@ -7,6 +7,10 @@ import {
   cardTrackerNamedByStat,
   ownsPlayerCard,
 } from "@openfront/shared/CosmeticSchemas";
+import {
+  catalogExtra,
+  isFreeExtra,
+} from "@openfront/shared/FrontlinerCosmetics";
 import { decodePatternData } from "@openfront/shared/PatternDecoder";
 import {
   MAX_CARD_TRACKERS,
@@ -33,6 +37,15 @@ import { ServerEnv } from "./ServerEnv";
 function devTestSkin(name: string): PlayerSkin | undefined {
   if (ServerEnv.env() !== GameEnv.Dev || !isTestSkin(name)) return undefined;
   return { name, url: testSkinUrl(name) };
+}
+
+/**
+ * Dev builds only: Frontliner's prototype flags and crowns
+ * (FrontlinerCosmetics.ts) need no catalogue, like the test skins.
+ */
+function devExtraUrl(kind: "flag" | "crown", id: string): string | undefined {
+  if (ServerEnv.env() !== GameEnv.Dev) return undefined;
+  return catalogExtra(kind, id)?.url;
 }
 
 const countryCodes = countries.filter((c) => !c.restricted).map((c) => c.code);
@@ -244,7 +257,11 @@ export class PrivilegeCheckerImpl implements PrivilegeChecker {
   isCrownAllowed(flares: string[], name: string): PlayerCrown {
     const found = this.cosmetics.crowns?.[name];
     if (!found) throw new Error(`Crown ${name} not found`);
-    if (flares.includes("crown:*") || flares.includes(`crown:${found.name}`)) {
+    if (
+      flares.includes("crown:*") ||
+      flares.includes(`crown:${found.name}`) ||
+      isFreeExtra("crown", found.name)
+    ) {
       return { name: found.name, url: found.url };
     }
     throw new Error(`No flares for crown ${name}`);
@@ -299,7 +316,11 @@ export class PrivilegeCheckerImpl implements PrivilegeChecker {
       const found = this.cosmetics.flags[key];
       if (!found) throw new Error(`Flag ${key} not found`);
 
-      if (flares.includes("flag:*") || flares.includes(`flag:${found.name}`)) {
+      if (
+        flares.includes("flag:*") ||
+        flares.includes(`flag:${found.name}`) ||
+        isFreeExtra("flag", found.name)
+      ) {
         return found.url;
       }
 
@@ -346,6 +367,16 @@ export class FailOpenPrivilegeChecker implements PrivilegeChecker {
     // Dev only: the battle-pass test skins need no catalogue.
     const testSkin = refs.skinName ? devTestSkin(refs.skinName) : undefined;
     if (testSkin) cosmetics.skin = testSkin;
+    // Dev only: the prototype flags and crowns too.
+    const flagUrl = refs.flag?.startsWith("flag:")
+      ? devExtraUrl("flag", refs.flag.slice("flag:".length))
+      : undefined;
+    if (flagUrl) cosmetics.flag = flagUrl;
+    const crownUrl = refs.crownName
+      ? devExtraUrl("crown", refs.crownName)
+      : undefined;
+    if (crownUrl && refs.crownName)
+      cosmetics.crown = { name: refs.crownName, url: crownUrl };
     return { type: "allowed", cosmetics };
   }
 

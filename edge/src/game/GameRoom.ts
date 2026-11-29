@@ -50,11 +50,12 @@ import {
   type RoomPhase,
   type RoomUpdate,
 } from "../core/contracts";
+import { writeGameArchive } from "../core/gameArchive";
 import { ingestGameRecord } from "../core/ingest";
 import type { Env } from "../env";
 import { clientIp, ipGroup } from "../http";
 import { WebSocketShim } from "../shim/ws";
-import { edgeJoinDeps } from "./join";
+import { edgeJoinDeps, isBotAccount } from "./join";
 import {
   EdgeMsgRateLimiter,
   MAX_RETAINED_INTENT_BYTES,
@@ -523,6 +524,12 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
       msgRateLimiter: () => new EdgeMsgRateLimiter(),
       maxRetainedIntentBytes: MAX_RETAINED_INTENT_BYTES,
       maxSeatsPerIp: MAX_SEATS_PER_IP,
+      seatExempt: (client) => isBotAccount(client.persistentID),
+      // Admin-created bots share one IP; each votes as itself.
+      voteIdentity: (client) =>
+        isBotAccount(client.persistentID)
+          ? `bot:${client.persistentID}`
+          : client.ip,
       // Dev keeps quick test games (and their votes) working.
       minWinnerVoteTurn:
         gameEnvOf(this.env) === GameEnv.Dev ? undefined : MIN_WINNER_VOTE_TURN,
@@ -782,6 +789,9 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
         String(Date.now() + VERIFIER_KEEP_MS),
       );
     }
+    // The public archive (Stats page, replays) is independent of the ingest:
+    // written once, here, whether the ingest lands now or on a retry.
+    const archived = this.writeArchive(record);
     try {
       const result = await ingestGameRecord(this.env.DB, record, opts);
       this.noteIngest(record, result);
@@ -794,7 +804,23 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
       this.setMeta(META_ARCHIVE_ATTEMPT, "0");
       this.setMeta(META_ARCHIVE_AT, String(Date.now() + ARCHIVE_RETRY_MS[0]));
     }
+    await archived;
     await this.scheduleAlarm();
+  }
+
+  /** Stores the game's public record in the KV archive; never throws. */
+  private async writeArchive(record: GameRecord): Promise<void> {
+    const gameID = record.info.gameID;
+    try {
+      const result = await writeGameArchive(
+        this.env.GAME_ARCHIVE,
+        record,
+        (solo) => lobbyDirectoryStub(this.env).reserveArchiveWrite(solo),
+      );
+      this.log.info("game archive", { gameID, ...result });
+    } catch (error) {
+      this.log.warn(`game archive write failed: ${error}`, { gameID });
+    }
   }
 
   private async retryArchive(): Promise<void> {

@@ -432,6 +432,8 @@ export interface RenderSettings {
     edge: number; // 0 = glow fills the territory, 1 = band on its border
     blurPasses: number; // separable blur repeats; more = wider aura
     pulseFloor: number; // dimmest point of the breathing pulse (0-1)
+    tileScale: number; // map tiles per bloom cell (1-4); smaller = narrower aura
+    inside: boolean; // clip the aura to a band just inside the territory border
   };
   altView: {
     gridFontSize: number;

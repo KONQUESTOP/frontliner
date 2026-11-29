@@ -77,7 +77,7 @@ describe("battle pass", () => {
     expect(bp).toMatchObject({
       level: 1,
       xp: 0,
-      maxLevel: 50,
+      maxLevel: 100,
       xpPerLevel: 1000,
       premium: false,
       premiumPriceCaps: null,
@@ -129,6 +129,7 @@ describe("battle pass", () => {
       caps: 0,
       commonTickets: 0,
       rareTickets: 0,
+      skins: [],
     });
     expect(again.wallet).toEqual({
       caps: 50,
@@ -169,10 +170,91 @@ describe("battle pass", () => {
       caps: 150,
       commonTickets: 0,
       rareTickets: 2,
+      skins: [],
     });
     expect(
       (await call(u, "POST", "/papi/battlepass/claim", { items: [] })).status,
     ).toBe(400);
+  });
+
+  it("Frontliner Pass level 100 grants the legendary skin once", async () => {
+    const u = await createUser();
+    await grant(u, { premium: true, xp: 99_000 }); // level 100
+    const ownedRows = () =>
+      env.DB.prepare(
+        `SELECT skin_id, count, source FROM owned_skins WHERE user_id = ?`,
+      )
+        .bind(u.id)
+        .all<{ skin_id: string; count: number; source: string }>();
+    const body = { items: [{ track: "premium", level: 100 }] };
+    const racing = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        call(u, "POST", "/papi/battlepass/claim", body),
+      ),
+    );
+    const granted = await Promise.all(
+      racing.map(async (r) => {
+        expect(r.status).toBe(200);
+        return BattlePassClaimResponseSchema.parse(await r.json()).granted;
+      }),
+    );
+    expect(granted.filter((g) => g.skins?.length)).toEqual([
+      { caps: 0, commonTickets: 0, rareTickets: 0, skins: [LEGENDARY_SKIN_ID] },
+    ]);
+    expect((await ownedRows()).results).toEqual([
+      { skin_id: LEGENDARY_SKIN_ID, count: 1, source: "pass" },
+    ]);
+    // Claimed again: nothing more.
+    const again = BattlePassClaimResponseSchema.parse(
+      await (await call(u, "POST", "/papi/battlepass/claim", body)).json(),
+    );
+    expect(again.granted.skins).toEqual([]);
+    expect((await ownedRows()).results).toHaveLength(1);
+    // The free track's level 100 is a rare ticket, never a skin.
+    const free = BattlePassClaimResponseSchema.parse(
+      await (
+        await call(u, "POST", "/papi/battlepass/claim", {
+          items: [{ track: "free", level: 100 }],
+        })
+      ).json(),
+    );
+    expect(free.granted).toEqual({
+      caps: 0,
+      commonTickets: 0,
+      rareTickets: 1,
+      skins: [],
+    });
+    expect((await ownedRows()).results).toHaveLength(1);
+    await expectLedgerMatchesWallet(u);
+  });
+
+  it("the pass legendary needs the premium pass and level 100", async () => {
+    const free = await createUser();
+    await grant(free, { xp: 99_000 }); // level 100, no premium
+    expect(
+      (
+        await call(free, "POST", "/papi/battlepass/claim", {
+          items: [{ track: "premium", level: 100 }],
+        })
+      ).status,
+    ).toBe(400);
+    const short = await createUser();
+    await grant(short, { premium: true, xp: 98_999 }); // level 99
+    expect(
+      (
+        await call(short, "POST", "/papi/battlepass/claim", {
+          items: [{ track: "premium", level: 100 }],
+        })
+      ).status,
+    ).toBe(400);
+    for (const u of [free, short]) {
+      const n = await env.DB.prepare(
+        `SELECT count(*) AS n FROM owned_skins WHERE user_id = ?`,
+      )
+        .bind(u.id)
+        .first<{ n: number }>();
+      expect(n!.n).toBe(0);
+    }
   });
 
   it("premium: not for sale, insufficient balance, purchase once", async () => {
@@ -588,7 +670,7 @@ describe("admin", () => {
     expect(ok.status).toBe(201);
     expect(await ok.json()).toMatchObject({
       startsAt: latest!.e,
-      maxLevel: 50,
+      maxLevel: 100,
       premiumPriceCaps: 1000,
     });
   });

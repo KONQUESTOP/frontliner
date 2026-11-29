@@ -1,3 +1,4 @@
+import type { UserMeResponse } from "@openfront/shared/ApiSchemas";
 import { html, LitElement } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { createClan } from "../../ClanApi";
@@ -6,12 +7,17 @@ import {
   TEST_CLAN_NAME_MAX,
   TEST_CLAN_NAME_MIN,
 } from "../../clans/test/TestClanStore";
+import { lastUserMeResponse } from "../../UserMeBroadcast";
 import { translateText } from "../../Utils";
 import {
   MAX_CLAN_TAG_LENGTH,
   MIN_CLAN_TAG_LENGTH,
   validateClanTag,
 } from "../../validations/username";
+import {
+  renderVerificationChecklist,
+  verificationOf,
+} from "../../Verification";
 import { showToast } from "./ClanShared";
 
 const inputClass =
@@ -34,6 +40,25 @@ export class ClanCreateView extends LitElement {
   @state() private touched = false;
   @state() private submitting = false;
   @state() private serverError = "";
+  // The signed-in account, for the verified-only lock. The edge refuses an
+  // unverified founder anyway (403 not_verified); this explains why first.
+  @state() private userMe: UserMeResponse | false | null =
+    lastUserMeResponse()?.response ?? null;
+
+  private readonly onUserMe = (e: Event) => {
+    this.userMe = (e as CustomEvent<UserMeResponse | false>).detail;
+  };
+
+  connectedCallback() {
+    super.connectedCallback();
+    this.userMe = lastUserMeResponse()?.response ?? this.userMe;
+    document.addEventListener("userMeResponse", this.onUserMe);
+  }
+
+  disconnectedCallback() {
+    document.removeEventListener("userMeResponse", this.onUserMe);
+    super.disconnectedCallback();
+  }
 
   private tagError(): string {
     if (this.tag.length === 0) return translateText("test_clans.tag_required");
@@ -87,7 +112,28 @@ export class ClanCreateView extends LitElement {
       : "";
   }
 
+  // Shown instead of the form while the account isn't verified. Only when
+  // the edge sends verification; otherwise the server decides on submit.
+  private renderLocked() {
+    const verification = verificationOf(this.userMe);
+    if (verification === null || verification.verified) return null;
+    return html`<div
+      data-clan-create-locked
+      class="bg-white/5 rounded-2xl border border-white/10 p-6 space-y-4"
+    >
+      <h3 class="text-white text-base font-bold">
+        ${translateText("verification.locked_clan_title")}
+      </h3>
+      <p class="text-white/60 text-sm">
+        ${translateText("verification.locked_clan_create")}
+      </p>
+      ${renderVerificationChecklist(verification)}
+    </div>`;
+  }
+
   render() {
+    const locked = this.renderLocked();
+    if (locked !== null) return locked;
     const tagError = this.tagError();
     const nameError = this.nameError();
     return html`

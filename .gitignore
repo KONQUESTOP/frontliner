@@ -51,3 +51,6 @@ frontliner-backup.key
 
 # Frontliner: edge static assets, built by scripts/frontliner/prepareAssets.ts
 static-edge/
+
+# Frontliner bot runner: identities, tokens, logs (scripts/frontliner/bots)
+scripts/frontliner/bots/.state/

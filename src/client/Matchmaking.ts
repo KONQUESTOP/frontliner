@@ -23,8 +23,10 @@ import {
   redirectToGameVersion,
 } from "./ServerList";
 import { describeSocketClose } from "./SocketClose";
+import { lastUserMeResponse } from "./UserMeBroadcast";
 import type { UsernameInput } from "./UsernameInput";
 import { translateText } from "./Utils";
+import { renderVerificationChecklist, verificationOf } from "./Verification";
 
 // The ranked queues. Same strings as RankedType, the API's `mode` param and
 // the `/?requeue=` value.
@@ -55,9 +57,8 @@ export class MatchmakingModal extends BaseModal {
   @state() private socket: WebSocket | null = null;
   @state() private gameID: string | null = null;
   @state() private limitReached = false;
-  // The matchmaking service refused this account as untrusted (4103). Only
-  // the service decides: it gates ranked on trust behind a flag, so the
-  // client never pre-checks trustTier.
+  // The matchmaking service refused this account as not verified (4103).
+  // The service decides; the client never pre-checks trustTier here.
   @state() private notTrusted = false;
   // The lobby's latest queue-size broadcast. In clan wars it also counts
   // the players queued for this player's clan, themselves included.
@@ -117,16 +118,27 @@ export class MatchmakingModal extends BaseModal {
 
   private renderInner() {
     if (this.notTrusted) {
-      // Portals have no purchases, so their variant only suggests playing.
       const info = gamePortal.isOnGamePortal()
         ? "matchmaking_modal.not_trusted_info_crazygames"
         : "matchmaking_modal.not_trusted_info";
+      // Ranked is gated on verification: show which checks are missing.
+      const verification = verificationOf(lastUserMeResponse()?.response);
       return html`
-        <div class="flex flex-col items-center gap-4 text-center">
+        <div
+          data-matchmaking-not-verified
+          class="flex flex-col items-center gap-4 text-center"
+        >
           <p class="text-white font-bold">
             ${translateText("matchmaking_modal.not_trusted")}
           </p>
           <p class="text-sm text-white/60">${translateText(info)}</p>
+          ${
+            verification !== null
+              ? html`<div class="text-left">
+                  ${renderVerificationChecklist(verification)}
+                </div>`
+              : ""
+          }
         </div>
       `;
     }

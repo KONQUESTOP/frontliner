@@ -269,16 +269,16 @@ const csp = [
   // Lit/Tailwind set inline styles.
   "style-src 'self' 'unsafe-inline'",
   // Discord avatars (and Google's, once Google sign-in is configured).
-  `img-src 'self' data: blob: https://cdn.discordapp.com https://media.discordapp.net${googleEnabled ? " https://lh3.googleusercontent.com" : ""}`,
+  `img-src 'self' data: blob: https://cdn.discordapp.com${googleEnabled ? " https://lh3.googleusercontent.com" : ""}`,
   "font-src 'self' data:",
   "media-src 'self' data: blob:",
   // The game socket (/w0) and /papi are same-origin.
   `connect-src 'self' ${wsOrigin} ${TURNSTILE}`,
   // The game engine runs in a Blob worker (Vite ?worker&inline).
   "worker-src 'self' blob:",
-  `child-src 'self' blob: ${TURNSTILE} https://www.youtube.com https://www.youtube-nocookie.com`,
-  // Turnstile's widget and the tutorial video.
-  `frame-src ${TURNSTILE} https://www.youtube.com https://www.youtube-nocookie.com`,
+  `child-src 'self' blob: ${TURNSTILE}`,
+  // Turnstile's widget.
+  `frame-src ${TURNSTILE}`,
   "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",

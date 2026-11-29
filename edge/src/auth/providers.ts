@@ -27,6 +27,11 @@ export interface ProviderProfile {
   displayName: string | null;
   avatar: string | null;
   discriminator: string | null;
+  /**
+   * Discord only: the provider's "email verified" flag (the address is never
+   * kept). Undefined for providers that do not feed account verification.
+   */
+  emailVerified?: boolean;
   /** A suggested in-game name for a brand-new account, or null. */
   suggestedUsername: string | null;
 }

@@ -110,6 +110,7 @@ describe("audit #1: a repeated claim item credits once", () => {
       caps: 50,
       commonTickets: 0,
       rareTickets: 0,
+      skins: [],
     });
     expect((await wallet(u.id))!.caps).toBe(50);
     await expectLedgerMatchesWallet(u);

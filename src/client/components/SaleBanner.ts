@@ -6,6 +6,7 @@ import type { ResolvedCosmetic } from "../Cosmetics";
 import { activeSale, translateCosmetic } from "../Cosmetics";
 import { isSteamShell } from "../DesktopShell";
 import { exposureWatcher } from "../Experiments";
+import { PLAYER_CARD_ENABLED } from "../PlayerCardFlag";
 import { UserSettings } from "../UserSettings";
 import { translateText } from "../Utils";
 import "./SaleCountdown";
@@ -70,10 +71,16 @@ function taggableItems(cosmetics: Cosmetics): object[] {
     ...catalogItems(cosmetics),
     ...Object.values(cosmetics.currencyPacks ?? {}),
     ...Object.values(cosmetics.subscriptions ?? {}),
-    ...Object.values(cosmetics.playerCards ?? {}),
-    ...Object.values(cosmetics.cardTrackers ?? {}),
-    ...Object.values(cosmetics.cardBackgrounds ?? {}),
-    ...Object.values(cosmetics.cardTitles ?? {}),
+    // Not while the player card is held back (PlayerCardFlag): no banner
+    // for a sale on what can't be bought.
+    ...(PLAYER_CARD_ENABLED
+      ? [
+          ...Object.values(cosmetics.playerCards ?? {}),
+          ...Object.values(cosmetics.cardTrackers ?? {}),
+          ...Object.values(cosmetics.cardBackgrounds ?? {}),
+          ...Object.values(cosmetics.cardTitles ?? {}),
+        ]
+      : []),
     ...Object.values(cosmetics.taunts ?? {}),
     ...Object.values(cosmetics.unlistedSubscriptions ?? {}),
   ];

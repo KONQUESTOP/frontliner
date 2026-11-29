@@ -18,6 +18,10 @@ import {
   playerProfile,
 } from "../core/economy/players";
 import {
+  archivedGameResponse,
+  summaryAsArchivedRecord,
+} from "../core/gameArchive";
+import {
   error,
   HttpError,
   json,
@@ -88,10 +92,24 @@ export function register(r: Router): void {
     return publicJson(res);
   });
 
+  // The full public record from the KV archive (Stats page and replays),
+  // cached for an hour: finished games never change. Without it, the D1
+  // summary in the same shape (basic stats, no replay), cached only briefly:
+  // the KV write races the D1 ingest when a game ends (and KV caches misses
+  // for up to a minute), so a fallback served then must not hide the replay
+  // for long.
   r.get("/papi/game/:id", async (c) => {
+    const archived = await archivedGameResponse(
+      c.env.GAME_ARCHIVE,
+      c.params.id,
+      c.req.headers.get("accept-encoding"),
+    );
+    if (archived) return archived;
     const g = await gameSummary(c.env.DB, c.params.id);
     if (!g) throw new HttpError(404, ApiErrorCode.NotFound);
-    return json(g);
+    const res = json(summaryAsArchivedRecord(g));
+    res.headers.set("cache-control", PUBLIC_MAX_AGE);
+    return res;
   });
 
   // Singleplayer games never earn anything: accepted and dropped unread.

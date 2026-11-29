@@ -6,6 +6,7 @@
 
 import type { Cosmetics } from "@openfront/shared/CosmeticSchemas";
 import { FRONTLINER_SKINS } from "@openfront/shared/FrontlinerCatalog";
+import { extraCosmeticEntries } from "@openfront/shared/FrontlinerCosmetics";
 
 let cached: Cosmetics | null = null;
 
@@ -16,6 +17,6 @@ export function buildCosmeticsJson(): Cosmetics {
   for (const s of FRONTLINER_SKINS) {
     skins[s.id] = { name: s.id, product: null, rarity: s.rarity, url: s.url };
   }
-  cached = { patterns: {}, flags: {}, skins };
+  cached = { patterns: {}, ...extraCosmeticEntries(), skins };
   return cached;
 }

@@ -1,4 +1,5 @@
 import { clientPlatform } from "./ClientPlatform";
+import { isFrontlinerApi } from "./FrontlinerFlag";
 import { Platform } from "./Platform";
 import type { UserSettings } from "./UserSettings";
 
@@ -31,6 +32,8 @@ export function launchSteamJoin(gameId: string): () => void {
 }
 
 export function canHandOffToSteam(): boolean {
+  // Frontliner has no Steam desktop build to hand lobby links to.
+  if (isFrontlinerApi()) return false;
   return clientPlatform() === "web" && !Platform.isIOS && !Platform.isAndroid;
 }
 

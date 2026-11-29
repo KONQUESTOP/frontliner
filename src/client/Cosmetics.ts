@@ -25,6 +25,11 @@ import {
   Subscription,
 } from "@openfront/shared/CosmeticSchemas";
 import {
+  catalogExtra,
+  extraCosmeticEntries,
+  isFreeExtra,
+} from "@openfront/shared/FrontlinerCosmetics";
+import {
   isTestSkin,
   TEST_SKIN_IDS,
   TEST_SKIN_RARITIES,
@@ -1655,13 +1660,29 @@ function devTestSkinEntries(): Record<string, Skin> {
   return skins;
 }
 
-/** In dev, the catalog with the test skins merged in; otherwise unchanged. */
+/**
+ * In dev, the catalog with the test skins and Frontliner's prototype flags
+ * and crowns (FrontlinerCosmetics.ts) merged in; otherwise unchanged (the
+ * edge's /cosmetics.json lists them itself).
+ */
 function withDevTestSkins(cosmetics: Cosmetics): Cosmetics {
   if (!devTestSkinsEnabled()) return cosmetics;
+  const extras = extraCosmeticEntries();
   return {
     ...cosmetics,
+    flags: { ...extras.flags, ...cosmetics.flags },
+    crowns: { ...extras.crowns, ...cosmetics.crowns },
     skins: { ...devTestSkinEntries(), ...cosmetics.skins },
   };
+}
+
+/**
+ * A Frontliner flag or crown everyone may send without a flare: the free
+ * prototype items, and in dev every prototype item (as the test skins).
+ */
+function extraNeedsNoFlare(kind: "flag" | "crown", id: string): boolean {
+  if (isFreeExtra(kind, id)) return true;
+  return devTestSkinsEnabled() && catalogExtra(kind, id) !== undefined;
 }
 
 /**
@@ -2411,6 +2432,12 @@ export async function getPlayerCosmeticsRefs(): Promise<PlayerCosmeticRefs> {
   // refused connection, a timed-out request or an expired session, so
   // treating it as "not entitled" erased saved flags over network failures.
   let flagDenied = false;
+  // Frontliner offers only its own flags (FrontlinerCosmetics.ts): a country
+  // flag saved before that is no longer shown or sent.
+  if (flag?.startsWith("country:")) {
+    flag = null;
+    flagDenied = true;
+  }
   if (flag?.startsWith("flag:")) {
     const key = flag.slice("flag:".length);
     const flagData = cosmetics?.flags?.[key];
@@ -2420,6 +2447,8 @@ export async function getPlayerCosmeticsRefs(): Promise<PlayerCosmeticRefs> {
         flag = null;
         flagDenied = true;
       }
+    } else if (extraNeedsNoFlare("flag", flagData.name)) {
+      // Free (or dev): nothing to check.
     } else {
       const userMe = await getUserMe();
       if (userMe) {
@@ -2486,6 +2515,8 @@ export async function getPlayerCosmeticsRefs(): Promise<PlayerCosmeticRefs> {
         // Cosmetics loaded but the saved crown no longer exists.
         crownDenied = true;
       }
+    } else if (extraNeedsNoFlare("crown", crown.name)) {
+      // Free (or dev): nothing to check.
     } else {
       const userMe = await getUserMe();
       if (userMe) {

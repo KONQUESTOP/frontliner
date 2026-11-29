@@ -600,6 +600,44 @@ const UserSubscriptionSchema = z.object({
   renewalPushedBy: z.string().nullable().optional(),
 });
 
+// Frontliner account verification (Guest / Member / Verified). Guest is a
+// client-side state (no account); a signed-in account is "member" until every
+// check passes. Only booleans, counts and day numbers: never an email or which
+// other account a link points at.
+export const VerificationStatusSchema = z.enum([
+  "none",
+  "verified",
+  "needs_review",
+  "revoked",
+]);
+export type VerificationStatus = z.infer<typeof VerificationStatusSchema>;
+
+export const UserMeVerificationSchema = z.object({
+  level: z.enum(["member", "verified"]),
+  verified: z.boolean(),
+  status: VerificationStatusSchema,
+  checks: z.object({
+    discordLinked: z.boolean(),
+    // Whole days since the Discord account was created; null without Discord.
+    discordAgeDays: z.number().int().nullable(),
+    discordAgeOk: z.boolean(),
+    // Discord's "email verified" flag; null = not read yet (sign in with
+    // Discord again).
+    emailVerified: z.boolean().nullable(),
+    // Credited games, capped at gamesRequired.
+    games: z.number().int().min(0),
+    gamesRequired: z.number().int().min(0),
+    // False only while an admin reviews a possible link to another account.
+    notLinked: z.boolean(),
+    goodStanding: z.boolean(),
+  }),
+  requirements: z.object({
+    discordAgeDays: z.number().int(),
+    games: z.number().int(),
+  }),
+});
+export type UserMeVerification = z.infer<typeof UserMeVerificationSchema>;
+
 export const UserMeResponseSchema = z.object({
   user: z.object({
     discord: DiscordUserSchema.optional(),
@@ -656,6 +694,9 @@ export const UserMeResponseSchema = z.object({
     // banned, never an accusation. null when the API's computation failed;
     // absent on an API that predates the field. Both read as untrusted.
     trustTier: z.enum(["untrusted", "trusted"]).nullable().optional(),
+    // Frontliner verification level and checklist; trustTier is "trusted"
+    // exactly when verification.verified. Absent on an older API.
+    verification: UserMeVerificationSchema.optional().catch(undefined),
     // Account username (custom-usernames). All optional so responses from an
     // API without the feature still parse; absent means the same as never set.
     // `username` is the server-resolved DISPLAY form — the bare base for an
@@ -1282,6 +1323,8 @@ export const PlayerProfileSchema = z.object({
   // parse it — compare players by publicId only. Optional so responses from
   // an API without the field still parse.
   username: z.string().nullable().optional(),
+  // Frontliner: the account is Verified (shows the check badge).
+  verified: z.boolean().optional(),
   stats: PlayerStatsTreeSchema,
   // Clans this player belongs to, tag-ordered. Optional so responses from an
   // API without the field still parse (→ no clans shown).
@@ -1414,6 +1457,8 @@ export const RankedLeaderboardEntrySchema = z.object({
   // Account username (null = never set). The client displays
   // `accountUsername ?? public_id`.
   accountUsername: z.string().nullable(),
+  // Frontliner: the ladder only lists Verified accounts (check badge).
+  verified: z.boolean().optional(),
   // Absent until the API serves the FFA rating (FFA_RATING=live); a malformed
   // value reads as absent.
   uncertainty: z.number().optional().catch(undefined),
@@ -1519,53 +1564,6 @@ export const NewsItemSchema = z.object({
   platforms: z.array(z.string()).optional(),
 });
 export type NewsItem = z.infer<typeof NewsItemSchema>;
-
-// https-only URL: a plain URL check would accept javascript:/http: URLs, and these flow
-// into href/src, so restrict the scheme (the config is served, but this fails an injected
-// entry closed rather than rendering it).
-const HttpsUrlSchema = z.url({ protocol: /^https$/ });
-
-// One verified-live stream in the homepage streaming features. Produced only by the
-// API's cron (Twitch Helix; YouTube RSS + videos.list) and served by GET /streams.json.
-// `channel` is the login/handle used to derive the watch URL when `url` is absent;
-// image/link fields are validated so a malformed entry fails the feed closed.
-//
-// `startedAt` is required on purpose. It can only come from a live lookup, so a payload
-// built from static config cannot satisfy this schema — which means an API still serving
-// the older {enabled, channels} shape fails validation and falls back to "show nothing",
-// rather than being mistaken for a current one. Liveness is never decided on the client.
-export const LiveStreamSchema = z.object({
-  platform: z.enum(["twitch", "youtube"]),
-  // Login/handle as it appears in the watch URL (twitch.tv/<login>, youtube.com/@handle).
-  // One conservative charset for both platforms — no slashes, queries, or whitespace — so
-  // an entry can't smuggle path/query segments into the derived URL.
-  channel: z
-    .string()
-    .min(1)
-    .max(100)
-    .regex(/^@?[A-Za-z0-9._-]+$/, "invalid channel handle"),
-  displayName: z.string().min(1).max(100),
-  title: z.string().max(200).optional(),
-  viewers: z.number().int().nonnegative().default(0),
-  avatarUrl: HttpsUrlSchema.optional(),
-  url: HttpsUrlSchema.optional(),
-  startedAt: z.iso.datetime(),
-});
-export type LiveStream = z.infer<typeof LiveStreamSchema>;
-
-// The single served feed (GET /streams.json). `featured` is the embed candidate list in
-// admin priority order; `live` is the "Streaming Now" list sorted by viewers.
-//
-// There is no `enabled` flag: an empty array means "show nothing". An overloaded toggle
-// is exactly what made the old payload ambiguous — it meant "configured" in one API
-// version and "live" in the next, with an identical shape. `verifiedAt` is when the API
-// built the feed, so the client can refuse one the edge served long after the cron died.
-export const StreamsFeedSchema = z.object({
-  verifiedAt: z.iso.datetime(),
-  featured: z.array(LiveStreamSchema).default([]),
-  live: z.array(LiveStreamSchema).default([]),
-});
-export type StreamsFeed = z.infer<typeof StreamsFeedSchema>;
 
 // ---------------------------------------------------------------------------
 // POST /payments/checkout — the single, rail-agnostic checkout endpoint that

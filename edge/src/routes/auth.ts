@@ -8,6 +8,7 @@ import type {
 import { ApiErrorCode } from "@openfront/shared/FrontlinerApiSchemas";
 import {
   clearSessionCookie,
+  deviceId,
   readCookie,
   SESSION_COOKIE,
   sessionCookie,
@@ -26,6 +27,7 @@ import {
   parseSessionCookie,
   refreshSession,
 } from "../auth/sessions";
+import { verifyAtRefresh } from "../core/verification";
 import {
   checkOrigin,
   error,
@@ -58,8 +60,11 @@ async function refresh(c: RequestContext): Promise<Response> {
     { id: out.user.id, role: out.user.role },
     out.provider,
   );
+  const device = deviceId(c.env, c.req);
+  await verifyAtRefresh(c.env, c.req, out.user.id, device.id, Date.now());
   const body: AuthRefreshResponse = { jwt, expiresIn };
   const res = json(body);
+  if (device.setCookie) res.headers.append("set-cookie", device.setCookie);
   if (out.type === "rotated") {
     res.headers.append(
       "set-cookie",

@@ -2,7 +2,7 @@
 // live-room registry) and the Matchmaking queues.
 
 import { RankedType } from "@openfront/engine-api/game/GameTypes";
-import { CloseCode } from "@openfront/shared/CloseCodes";
+import { CloseCode, CloseReason } from "@openfront/shared/CloseCodes";
 import { env, listDurableObjectIds, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -392,7 +392,10 @@ describe("findMatch networks and cadence", () => {
 
 describe("Matchmaking", () => {
   it("matches two accounts queuing 1v1 into a ranked room", async () => {
-    const [u1, u2] = await Promise.all([createUser(), createUser()]);
+    const [u1, u2] = await Promise.all([
+      createUser({ verified: true }),
+      createUser({ verified: true }),
+    ]);
     const m1 = await MatchSocket.open("1v1", "198.51.100.210");
     const m2 = await MatchSocket.open("1v1", "203.0.113.211");
     closers.push(m1, m2);
@@ -449,5 +452,32 @@ describe("Matchmaking", () => {
     m.join(crypto.randomUUID());
     const closed = await waitUntil(() => m.closed, 10_000, "close");
     expect(closed.code).toBe(CloseCode.Unauthorized);
+  });
+
+  it("refuses a signed-in Member that is not Verified (4103 NotTrusted)", async () => {
+    for (const mode of ["1v1", "2v2", "clanwars"]) {
+      const u = await createUser();
+      const m = await MatchSocket.open(mode, "198.51.100.230");
+      closers.push(m);
+      m.join(await tokenFor(u));
+      const closed = await waitUntil(() => m.closed, 10_000, "close");
+      expect(closed.code).toBe(CloseCode.NotTrusted);
+      expect(closed.reason).toBe(CloseReason.NotTrusted);
+    }
+    expect(await matchmakingStub(env, "1v1").queueSize()).toMatchObject({
+      count: 0,
+    });
+  });
+
+  it("refuses a Verified account that was later flagged", async () => {
+    const u = await createUser({ verified: true });
+    await env.DB.prepare(`UPDATE users SET role = 'flagged' WHERE id = ?`)
+      .bind(u.id)
+      .run();
+    const m = await MatchSocket.open("1v1", "198.51.100.231");
+    closers.push(m);
+    m.join(await tokenFor(u));
+    const closed = await waitUntil(() => m.closed, 10_000, "close");
+    expect(closed.code).toBe(CloseCode.NotTrusted);
   });
 });

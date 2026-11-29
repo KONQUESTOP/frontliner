@@ -1,30 +1,36 @@
 /**
- * Generates the in-game territory textures for the battle-pass test skins:
- * resources/images/skins/test/<id>.png, one per TEST_SKIN_IDS entry
- * (packages/shared/src/TestSkins.ts; card art in src/client/battlepass/Skins.ts).
+ * Generates the Frontliner skin textures: resources/images/skins/test/<id>.png,
+ * one per catalog skin (packages/shared/src/FrontlinerCatalog.ts).
  *
- * In game a test skin is a SEAMLESS texture repeated over the owner's whole
- * territory at 4 image px per map tile (territory.frag.glsl, SKIN_MODE_TILED),
- * sampled with linear filtering + mipmaps. So each texture here is:
- *  - 1024x1024 (one SkinAtlasArray layer; spans 256 map tiles per repeat),
- *  - built from a design tile of T px (256 or 512, a divisor of 1024) that is
- *    drawn on a grid INCLUDING one ring of wrapped copies around the canvas,
- *    so anything crossing an edge (blobs, glows, traces) continues on the far
- *    side and the 1024 image repeats with no seam,
- *  - rasterised to PNG (vector SVG -> pixels, no upscaling) so WebGL uploads
- *    the exact pixels in every browser, Safari included.
- * The Inventory shows the same file as the skin's thumbnail.
+ * In game a skin is a SEAMLESS territory pattern repeated over the owner's
+ * whole territory at 4 image px per map tile (territory.frag.glsl,
+ * SKIN_MODE_TILED), REPEAT sampler, linear filtering + mipmaps. The shader
+ * blends `mix(playerColour, skin.rgb, skin.a)` (teams: `player * skin.rgb`),
+ * so the alpha channel is what keeps the player's colour readable:
+ *  - every texture is semi-transparent: the plain "ground" carries a small
+ *    alpha (never 0, so the canvas upload keeps its RGB and mipmaps get no dark
+ *    fringes) and the pattern carries the tier's alpha;
+ *  - commons are one faint ink (the plainest, least exciting looks), rares add
+ *    their own colours, the epic and the legendary cover the most.
  *
- * Rasterising uses Playwright's WebKit (a dev dependency; `npx playwright
- * install webkit` once). Run after changing a design:
- *   npx tsx scripts/genTestSkinTextures.ts            # all skins
+ * Each design is drawn once as a P x P tile (P divides 1024) whose shapes are
+ * periodic in P, then repeated to 1024x1024 (one SkinAtlasArray layer = 256
+ * map tiles per repeat), so the image has no seam by construction. Geometry
+ * sits on the 4 px (one map tile) grid; edges get 1 px of analytic
+ * anti-aliasing, and only the glows on Neon Chevrons, Circuitry, Molten Core
+ * and Sovereign Aurum are blurred (wrapped). No noise or grain anywhere.
+ *
+ * Pure Node (zlib PNG encoder), no browser. Run after changing a design:
+ *   npx tsx scripts/genTestSkinTextures.ts             # all skins
  *   npx tsx scripts/genTestSkinTextures.ts plasma_rift # one skin
- * Add --svg to also keep the intermediate SVG next to each PNG for debugging.
+ *   npx tsx scripts/genTestSkinTextures.ts --check     # verify the files only
+ * Every run ends with the seam/size check over the files it wrote (or all
+ * files with --check) and exits non-zero if one fails.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { webkit } from "playwright";
+import { deflateSync, inflateSync } from "node:zlib";
 import {
   TEST_SKIN_IDS,
   type TestSkinId,
@@ -32,7 +38,33 @@ import {
 
 const SIZE = 1024;
 
-// --- small helpers -----------------------------------------------------------
+// --- colour + maths helpers ----------------------------------------------------
+
+type RGB = [number, number, number];
+/** Straight (not premultiplied) colour + alpha, all 0..1. */
+type RGBA = [number, number, number, number];
+
+function hex(c: string): RGB {
+  const n = parseInt(c.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+const rgba = (c: string, a: number): RGBA => [...hex(c), a];
+const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+function mixc(a: RGB, b: RGB, t: number): RGB {
+  return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+}
+/** Piecewise-linear colour ramp over evenly spaced stops, t in 0..1. */
+function ramp(stops: RGB[], t: number): RGB {
+  const x = clamp(t) * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(x));
+  return mixc(stops[i], stops[i + 1], x - i);
+}
+const mod = (a: number, n: number) => ((a % n) + n) % n;
+/** Wrap a delta into [-P/2, P/2). */
+const wrapD = (d: number, P: number) => mod(d + P / 2, P) - P / 2;
+/** 1 px anti-aliased coverage of a signed distance (negative = inside). */
+const cover = (sdf: number) => clamp(0.5 - sdf);
 
 /** Deterministic PRNG so regenerating gives identical files. */
 function rng(seed: number): () => number {
@@ -45,849 +77,1142 @@ function rng(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+/** Stable hash of integer coordinates to [0, 1). */
+function hash2(i: number, j: number, seed: number): number {
+  let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ seed;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
 
-const f = (n: number) => +n.toFixed(2);
+// --- tile buffers (premultiplied float RGBA) --------------------------------------
 
-/** A smooth closed organic blob (Catmull-Rom through jittered radial points). */
-function blob(
+class Tile {
+  readonly px: Float32Array;
+  constructor(readonly P: number) {
+    this.px = new Float32Array(P * P * 4);
+  }
+
+  /** Fills every pixel with one colour. */
+  fill(c: RGBA): this {
+    for (let i = 0; i < this.P * this.P; i++) this.put(i, c, 1);
+    return this;
+  }
+
+  /** Composites `c` over pixel i with extra coverage k. */
+  private put(i: number, c: RGBA, k: number) {
+    const a = c[3] * k;
+    if (a <= 0) return;
+    const o = i * 4;
+    const p = this.px;
+    const inv = 1 - a;
+    p[o] = c[0] * a + p[o] * inv;
+    p[o + 1] = c[1] * a + p[o + 1] * inv;
+    p[o + 2] = c[2] * a + p[o + 2] * inv;
+    p[o + 3] = a + p[o + 3] * inv;
+  }
+
+  /**
+   * Paints `f(x, y)` (straight colour, or null) over the tile. `ss` x `ss`
+   * samples per pixel, averaged; ss = 1 samples the pixel centre (use it when
+   * `f` already anti-aliases through `cover`).
+   */
+  paint(f: (x: number, y: number) => RGBA | null, ss = 1): this {
+    const P = this.P;
+    const n = ss * ss;
+    for (let y = 0; y < P; y++) {
+      for (let x = 0; x < P; x++) {
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let a = 0;
+        for (let sy = 0; sy < ss; sy++) {
+          for (let sx = 0; sx < ss; sx++) {
+            const c = f(x + (sx + 0.5) / ss, y + (sy + 0.5) / ss);
+            if (!c || c[3] <= 0) continue;
+            r += c[0] * c[3];
+            g += c[1] * c[3];
+            b += c[2] * c[3];
+            a += c[3];
+          }
+        }
+        if (a <= 0) continue;
+        a /= n;
+        this.put(y * P + x, [r / n / a, g / n / a, b / n / a, a], 1);
+      }
+    }
+    return this;
+  }
+
+  /** Composites another tile (premultiplied) over this one. */
+  over(src: Tile, alpha = 1): this {
+    const p = this.px;
+    const s = src.px;
+    for (let i = 0; i < p.length; i += 4) {
+      const a = s[i + 3] * alpha;
+      const inv = 1 - a;
+      p[i] = s[i] * alpha + p[i] * inv;
+      p[i + 1] = s[i + 1] * alpha + p[i + 1] * inv;
+      p[i + 2] = s[i + 2] * alpha + p[i + 2] * inv;
+      p[i + 3] = a + p[i + 3] * inv;
+    }
+    return this;
+  }
+
+  /** Gaussian-ish blur (three wrapped box passes), for glows. */
+  blur(sigma: number): Tile {
+    const P = this.P;
+    const out = new Tile(P);
+    out.px.set(this.px);
+    const r = Math.max(
+      1,
+      Math.round(Math.sqrt((12 * sigma * sigma) / 3 + 1) / 2),
+    );
+    const tmp = new Float32Array(this.px.length);
+    for (let pass = 0; pass < 3; pass++) {
+      for (const horizontal of [true, false]) {
+        const src = out.px;
+        for (let y = 0; y < P; y++) {
+          for (let x = 0; x < P; x++) {
+            for (let c = 0; c < 4; c++) {
+              let sum = 0;
+              for (let k = -r; k <= r; k++) {
+                const xx = horizontal ? mod(x + k, P) : x;
+                const yy = horizontal ? y : mod(y + k, P);
+                sum += src[(yy * P + xx) * 4 + c];
+              }
+              tmp[(y * P + x) * 4 + c] = sum / (2 * r + 1);
+            }
+          }
+        }
+        out.px.set(tmp);
+      }
+    }
+    return out;
+  }
+}
+
+/** Distance from p to segment ab (all in the same frame). */
+function segDist(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const t = clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy));
+  return Math.hypot(px - ax - dx * t, py - ay - dy * t);
+}
+
+/** Distance to the nearest point of a periodic grid of points (pitch P). */
+function wrappedDist(x: number, y: number, cx: number, cy: number, P: number) {
+  return Math.hypot(wrapD(x - cx, P), wrapD(y - cy, P));
+}
+
+interface VoronoiHit {
+  /** Index of the nearest seed. */
+  i: number;
+  /** Offset from that seed's (wrapped) position to the point. */
+  dx: number;
+  dy: number;
+  d1: number;
+  /** Distance to the nearest cell edge (bisector). */
+  edge: number;
+  /** Distance difference to the third-nearest seed (small near junctions). */
+  junction: number;
+}
+
+/** Voronoi on a torus of size P, exact edge distance. */
+function voronoi(
+  seeds: readonly [number, number][],
+  P: number,
+  x: number,
+  y: number,
+): VoronoiHit {
+  let best = -1;
+  let bdx = 0;
+  let bdy = 0;
+  const ds: number[] = [];
+  for (let i = 0; i < seeds.length; i++) {
+    const dx = wrapD(x - seeds[i][0], P);
+    const dy = wrapD(y - seeds[i][1], P);
+    const d = Math.hypot(dx, dy);
+    ds.push(d);
+    if (best < 0 || d < ds[best]) {
+      best = i;
+      bdx = dx;
+      bdy = dy;
+    }
+  }
+  // Edge distance: the nearest bisector between the winner and any other
+  // seed (in the winner's frame, so wrapping is handled by the deltas).
+  let edge = Infinity;
+  for (let i = 0; i < seeds.length; i++) {
+    if (i === best) continue;
+    // Other seed relative to the winner, wrapped.
+    const ox = wrapD(seeds[i][0] - seeds[best][0], P);
+    const oy = wrapD(seeds[i][1] - seeds[best][1], P);
+    const len = Math.hypot(ox, oy);
+    if (len === 0) continue;
+    const e = (len / 2 - (bdx * ox + bdy * oy) / len) as number;
+    if (e < edge) edge = e;
+  }
+  const sorted = [...ds].sort((a, b) => a - b);
+  return {
+    i: best,
+    dx: bdx,
+    dy: bdy,
+    d1: sorted[0],
+    edge,
+    junction: sorted[2] - sorted[0],
+  };
+}
+
+/** Roughly even random points on a torus (dart throwing). */
+function torusSeeds(
+  P: number,
+  n: number,
+  minDist: number,
   rand: () => number,
-  cx: number,
-  cy: number,
-  r: number,
-  stretch = 1,
-): string {
-  const n = 7 + Math.floor(rand() * 4);
-  const rot = rand() * Math.PI;
-  const pts: [number, number][] = [];
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    const rr = r * (0.55 + rand() * 0.45);
-    const x = Math.cos(a) * rr * stretch;
-    const y = Math.sin(a) * rr;
-    pts.push([
-      cx + x * Math.cos(rot) - y * Math.sin(rot),
-      cy + x * Math.sin(rot) + y * Math.cos(rot),
-    ]);
+): [number, number][] {
+  const out: [number, number][] = [];
+  let tries = 0;
+  while (out.length < n && tries++ < 20000) {
+    const x = rand() * P;
+    const y = rand() * P;
+    if (out.every(([sx, sy]) => wrappedDist(x, y, sx, sy, P) >= minDist))
+      out.push([x, y]);
   }
-  let d = `M${f(pts[0][0])} ${f(pts[0][1])}`;
-  for (let i = 0; i < n; i++) {
-    const p0 = pts[(i - 1 + n) % n];
-    const p1 = pts[i];
-    const p2 = pts[(i + 1) % n];
-    const p3 = pts[(i + 2) % n];
-    const c1x = p1[0] + (p2[0] - p0[0]) / 6;
-    const c1y = p1[1] + (p2[1] - p0[1]) / 6;
-    const c2x = p2[0] - (p3[0] - p1[0]) / 6;
-    const c2y = p2[1] - (p3[1] - p1[1]) / 6;
-    d += `C${f(c1x)} ${f(c1y)} ${f(c2x)} ${f(c2y)} ${f(p2[0])} ${f(p2[1])}`;
-  }
-  return d + "Z";
+  return out;
 }
 
-/** Regular star / sparkle polygon. */
-function star(
-  cx: number,
-  cy: number,
-  outer: number,
-  inner: number,
-  points: number,
-): string {
-  let d = "";
-  for (let i = 0; i < points * 2; i++) {
-    const r = i % 2 === 0 ? outer : inner;
-    const a = (i / (points * 2)) * Math.PI * 2 - Math.PI / 2;
-    d += `${i === 0 ? "M" : "L"}${f(cx + Math.cos(a) * r)} ${f(cy + Math.sin(a) * r)}`;
-  }
-  return d + "Z";
-}
-
-/** A jagged random-walk polyline from (x0,y0) to (x1,y1). */
-function crack(
-  rand: () => number,
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  steps: number,
-  jitter: number,
-): string {
-  let d = `M${f(x0)} ${f(y0)}`;
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    const x = x0 + (x1 - x0) * t + (rand() - 0.5) * jitter;
-    const y = y0 + (y1 - y0) * t + (rand() - 0.5) * jitter;
-    d += `L${f(x)} ${f(y)}`;
-  }
-  return d + `L${f(x1)} ${f(y1)}`;
-}
-
-/** Fine seamless grain (feTurbulence stitched over the full canvas). */
-function grain(id: string, opacity: number, freq = 0.5): string {
-  return `
-  <filter id="${id}" x="0" y="0" width="${SIZE}" height="${SIZE}" filterUnits="userSpaceOnUse">
-    <feTurbulence type="fractalNoise" baseFrequency="${freq}" numOctaves="2" seed="7" stitchTiles="stitch"/>
-    <feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 1.2 -0.35"/>
-  </filter>
-  <rect width="${SIZE}" height="${SIZE}" filter="url(#${id})" opacity="${opacity}" style="mix-blend-mode:overlay"/>`;
-}
+// --- designs -----------------------------------------------------------------------
 
 interface Design {
-  /** Repeat size of the design tile, a divisor of 1024. */
-  tile: number;
-  /** <defs> content (gradients, filters, patterns). */
-  defs?: string;
-  /** Solid backdrop under everything. */
-  bg: string;
-  /** The design tile's content, in tile coordinates [0, tile). */
-  body: string;
-  /** Drawn once over the whole 1024 canvas (must itself be seamless). */
-  overlay?: string;
+  /** Repeat period in px (divides 1024). */
+  P: number;
+  draw: (t: Tile) => void;
 }
 
-/** Wrap a design into a seamless 1024x1024 SVG. */
-function compose(id: string, d: Design): string {
-  const n = SIZE / d.tile;
-  if (!Number.isInteger(n)) throw new Error(`${id}: tile must divide ${SIZE}`);
-  let uses = "";
-  for (let j = -1; j <= n; j++) {
-    for (let i = -1; i <= n; i++) {
-      uses += `<use xlink:href="#t" x="${i * d.tile}" y="${j * d.tile}"/>`;
-    }
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">
-<!-- Generated by scripts/genTestSkinTextures.ts (${id}). Do not edit by hand. -->
-<defs>${d.defs ?? ""}<g id="t">${d.body}</g></defs>
-<rect width="${SIZE}" height="${SIZE}" fill="${d.bg}"/>
-${uses}
-${d.overlay ?? ""}
-</svg>`;
-}
+// COMMON: one ink, one simple shape, faint. Deliberately the plainest skins.
 
-// --- designs -----------------------------------------------------------------
-
-function fieldOlive(): Design {
-  const T = 256;
-  const rand = rng(11);
-  const layers: [string, number, number][] = [
-    ["#6b7a3c", 12, 34],
-    ["#7d8b48", 8, 24],
-    ["#323d1e", 11, 30],
-    ["#252e15", 9, 18],
-  ];
-  let body = "";
-  for (const [color, count, size] of layers) {
-    let d = "";
-    for (let i = 0; i < count; i++) {
-      d += blob(
-        rand,
-        rand() * T,
-        rand() * T,
-        size * (0.7 + rand() * 0.6),
-        1.2 + rand() * 0.9,
-      );
-    }
-    body += `<path d="${d}" fill="${color}"/>`;
-  }
-  // Sparse stencilled stars, two per tile.
-  const starPts: [number, number][] = [
-    [70, 66],
-    [196, 190],
-  ];
-  for (const [x, y] of starPts) {
-    body += `<path d="${star(x, y, 16, 6.5, 5)}" fill="#d9d3a3" opacity=".55"/>`;
-  }
-  return { tile: T, bg: "#4b5a2e", body, overlay: grain("g", 0.35) };
-}
-
-function arcticGrid(): Design {
-  const T = 256;
-  const rand = rng(23);
-  let cracks = "";
-  for (let i = 0; i < 6; i++) {
-    const x = rand() * T;
-    const y = rand() * T;
-    cracks += crack(
-      rand,
-      x,
-      y,
-      x + (rand() - 0.5) * 160,
-      y + (rand() - 0.5) * 160,
-      6,
-      22,
-    );
-  }
-  const defs = `
-    <pattern id="minor" width="32" height="32" patternUnits="userSpaceOnUse">
-      <path d="M32 0H0v32" fill="none" stroke="#a9d2ec" stroke-width="1.5"/>
-    </pattern>
-    <radialGradient id="ice" cx=".5" cy=".5" r=".5">
-      <stop offset="0" stop-color="#ffffff" stop-opacity=".85"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
-    </radialGradient>`;
-  const body = `
-    <rect width="${T}" height="${T}" fill="url(#minor)"/>
-    <path d="M0 ${T}L${T} 0" stroke="#cfe8f7" stroke-width="70" opacity=".55"/>
-    <path d="M0 ${T}L${T} 0" stroke="#ffffff" stroke-width="18" opacity=".5"/>
-    <path d="${cracks}" fill="none" stroke="#8fc3e3" stroke-width="2" stroke-linejoin="round" opacity=".8"/>
-    <path d="M0 0H${T}M0 128H${T}M0 0V${T}M128 0V${T}" stroke="#6fb0dc" stroke-width="3"/>
-    <circle cx="64" cy="64" r="30" fill="url(#ice)"/>
-    <g transform="translate(64 64)" fill="none" stroke="#2f7fb8">
-      <circle r="26" stroke-width="5"/>
-      <circle r="12" stroke-width="2.5"/>
-      <path d="M0-38V-18M0 18V38M-38 0H-18M18 0H38" stroke-width="4" stroke-linecap="round"/>
-    </g>
-    <g transform="translate(192 192)" fill="none" stroke="#2f7fb8" opacity=".75">
-      <circle r="16" stroke-width="3"/>
-      <path d="M0-24V-10M0 10V24M-24 0H-10M10 0H24" stroke-width="3" stroke-linecap="round"/>
-    </g>
-    <g fill="#2f7fb8">
-      <rect x="186" y="58" width="12" height="12" transform="rotate(45 192 64)"/>
-      <rect x="58" y="186" width="12" height="12" transform="rotate(45 64 192)"/>
-    </g>`;
-  return { tile: T, defs, bg: "#e6f2fa", body, overlay: grain("g", 0.18) };
-}
-
-function desertOps(): Design {
-  const T = 256;
-  const rand = rng(37);
-  const layers: [string, number, number][] = [
-    ["#d8bd86", 10, 32],
-    ["#b48c52", 10, 30],
-    ["#9a7442", 8, 20],
-  ];
-  let body = "";
-  for (const [color, count, size] of layers) {
-    let d = "";
-    for (let i = 0; i < count; i++) {
-      d += blob(
-        rand,
-        rand() * T,
-        rand() * T,
-        size * (0.7 + rand() * 0.6),
-        1.4 + rand(),
-      );
-    }
-    body += `<path d="${d}" fill="${color}"/>`;
-  }
-  let dots = "";
-  for (let i = 0; i < 40; i++) {
-    dots += `<circle cx="${f(rand() * T)}" cy="${f(rand() * T)}" r="${f(1.5 + rand() * 2.5)}"/>`;
-  }
-  body += `<g fill="#5b4326" opacity=".55">${dots}</g>`;
-  // Stencilled unit markings, two per tile.
-  const mark = (x: number, y: number) => `
-    <g transform="translate(${x} ${y})">
-      <rect x="-34" y="-14" width="68" height="28" rx="4" fill="#5b4326" opacity=".85"/>
-      <text x="0" y="7.5" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="19" letter-spacing="2" fill="#f1dfb7">OPS</text>
-    </g>`;
-  body += mark(72, 70) + mark(200, 196);
-  const defs = `
-    <pattern id="hatch" width="32" height="32" patternUnits="userSpaceOnUse">
-      <path d="M-8 8L8-8M0 32L32 0M24 40L40 24" stroke="#7a5a30" stroke-width="3" opacity=".22"/>
-    </pattern>`;
-  return {
-    tile: T,
-    defs,
-    bg: "#c9a66b",
-    body,
-    overlay: `<rect width="${SIZE}" height="${SIZE}" fill="url(#hatch)"/>${grain("g", 0.3)}`,
-  };
-}
-
-function harborSteel(): Design {
-  const T = 256;
-  // Flat-top hexes, 64 px apart horizontally in pairs, 32 px rows.
-  const s = 21.33;
-  const h = 16;
-  const hex = (cx: number, cy: number) => {
-    const k = 0.86;
-    const p = [
-      [s, 0],
-      [s / 2, h],
-      [-s / 2, h],
-      [-s, 0],
-      [-s / 2, -h],
-      [s / 2, -h],
-    ];
-    return (
-      "M" +
-      p.map(([x, y]) => `${f(cx + x * k)} ${f(cy + y * k)}`).join("L") +
-      "Z"
-    );
-  };
-  let hexes = "";
-  let rivets = "";
-  for (let cy = 0; cy <= T; cy += 32) {
-    for (let cx = 0; cx <= T; cx += 64) {
-      hexes += hex(cx, cy) + hex(cx + 32, cy + 16);
-      rivets += `<circle cx="${cx + 32}" cy="${cy + 16}" r="2"/>`;
-    }
-  }
-  const defs = `
-    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#6e8aa0"/>
-      <stop offset="1" stop-color="#3f5466"/>
-    </linearGradient>
-    <linearGradient id="shield" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#2b3b48"/>
-      <stop offset="1" stop-color="#16212a"/>
-    </linearGradient>`;
-  const body = `
-    <path d="${hexes}" fill="url(#plate)" stroke="#22303a" stroke-width="2"/>
-    <g fill="#c9d8e4" opacity=".55">${rivets}</g>
-    <path d="M0 ${T}L${T} 0" stroke="#ffffff" stroke-width="60" opacity=".08"/>
-    <path d="M0 ${T / 2}L${T / 2} 0M${T / 2} ${T}L${T} ${T / 2}" stroke="#ffffff" stroke-width="24" opacity=".06"/>
-    <g transform="translate(128 128)">
-      <path d="M0-46l38 17v30c0 24-16 40-38 48-22-8-38-24-38-48v-30z" fill="url(#shield)" stroke="#9fb7c9" stroke-width="5"/>
-      <path d="M0-30v52M-18 -4h36" stroke="#9fb7c9" stroke-width="6" stroke-linecap="round"/>
-      <path d="M-14 14c4 10 24 10 28 0" fill="none" stroke="#9fb7c9" stroke-width="5" stroke-linecap="round"/>
-    </g>`;
-  return { tile: T, defs, bg: "#253540", body, overlay: grain("g", 0.25) };
-}
-
-function voidSentinel(): Design {
-  const T = 256;
-  const traces = `
-    <path d="M0 40H52L72 60H120L136 44H190L206 60H256"/>
-    <path d="M0 176H34L50 192H100L118 174H164L180 190H256"/>
-    <path d="M40 0V20L56 36V60"/>
-    <path d="M40 256V236L24 220V192"/>
-    <path d="M216 0V30L232 46V92L214 110V144"/>
-    <path d="M216 256V214L200 198V190"/>
-    <path d="M136 44V20L152 4V0M152 256V246"/>
-    <path d="M100 192V214L84 230V256M84 0V8"/>`;
-  const nodes = [
-    [52, 40],
-    [120, 60],
-    [190, 44],
-    [100, 192],
-    [164, 174],
-    [56, 60],
-    [232, 92],
-    [214, 144],
-    [24, 192],
-  ]
-    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4.5"/>`)
-    .join("");
-  const defs = `
-    <linearGradient id="vm" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#262330"/>
-      <stop offset=".5" stop-color="#15131c"/>
-      <stop offset="1" stop-color="#262330"/>
-    </linearGradient>
-    <filter id="vg" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter>
-    <radialGradient id="core" cx=".5" cy=".5" r=".5">
-      <stop offset="0" stop-color="#e2c2ff"/>
-      <stop offset=".45" stop-color="#b26bff"/>
-      <stop offset="1" stop-color="#b26bff" stop-opacity="0"/>
-    </radialGradient>`;
-  const body = `
-    <rect width="${T}" height="${T}" fill="url(#vm)" opacity=".7"/>
-    <path d="M0 0L128 0 0 128zM256 128L256 256 128 256z" fill="#1d1a26" opacity=".7"/>
-    <g fill="none" stroke="#9b4dff" stroke-width="7" stroke-linejoin="round" filter="url(#vg)" opacity=".8">${traces}</g>
-    <g fill="none" stroke="#c48bff" stroke-width="2.5" stroke-linejoin="round">${traces}</g>
-    <g fill="#e9d2ff">${nodes}</g>
-    <g transform="translate(128 118)">
-      <circle r="44" fill="url(#core)" opacity=".55"/>
-      <path d="M0-34L28 0 0 34-28 0z" fill="#1b1724" stroke="#c48bff" stroke-width="4"/>
-      <path d="M0-20L16 0 0 20-16 0z" fill="none" stroke="#7d3fd6" stroke-width="2"/>
-      <circle r="7" fill="#f0e0ff"/>
-    </g>`;
-  return { tile: T, defs, bg: "#121019", body, overlay: grain("g", 0.25) };
-}
-
-function neonFrontline(): Design {
-  const T = 256;
-  const colors: [string, string][] = [
-    ["#ff3fd2", "#ffc2f2"],
-    ["#8a5cff", "#d8ccff"],
-    ["#36e6ff", "#c9f9ff"],
-    ["#8a5cff", "#d8ccff"],
-  ];
-  let glow = "";
-  let core = "";
-  colors.forEach(([g, c], row) => {
-    const y = row * 64 + 32;
-    const off = (row % 2) * 32;
-    for (let k = -1; k < 4; k++) {
-      const x = k * 64 + off + 14;
-      const d = `M${x} ${y - 18}L${x + 26} ${y}L${x} ${y + 18}`;
-      glow += `<path d="${d}" stroke="${g}"/>`;
-      core += `<path d="${d}" stroke="${c}"/>`;
-    }
-  });
-  const defs = `
-    <filter id="nf" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5"/></filter>
-    <pattern id="scan" width="8" height="8" patternUnits="userSpaceOnUse">
-      <rect width="8" height="2" fill="#ffffff" opacity=".035"/>
-    </pattern>`;
-  const body = `
-    <path d="M0 0H${T}M0 128H${T}" stroke="#ff3fd2" stroke-width="2" opacity=".35"/>
-    <path d="M0 64H${T}M0 192H${T}" stroke="#36e6ff" stroke-width="1.5" opacity=".2"/>
-    <g fill="none" stroke-width="10" stroke-linejoin="round" stroke-linecap="round" filter="url(#nf)">${glow}</g>
-    <g fill="none" stroke-width="10" stroke-linejoin="round" stroke-linecap="round" opacity=".55">${glow}</g>
-    <g fill="none" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round">${core}</g>`;
-  return {
-    tile: T,
-    defs,
-    bg: "#08060f",
-    body,
-    overlay: `<rect width="${SIZE}" height="${SIZE}" fill="url(#scan)"/>`,
-  };
-}
-
-function obsidianCrown(): Design {
-  const T = 256;
-  const cell = 64;
-  const n = T / cell;
-  const rand = rng(59);
-  // Jittered lattice, periodic in the tile: point (i mod n, j mod n).
-  const jit: [number, number][] = [];
-  for (let k = 0; k < n * n; k++) {
-    jit.push([(rand() - 0.5) * 34, (rand() - 0.5) * 34]);
-  }
-  const P = (i: number, j: number): [number, number] => {
-    const [dx, dy] = jit[(((j % n) + n) % n) * n + (((i % n) + n) % n)];
-    return [i * cell + dx, j * cell + dy];
-  };
-  const shades = [
-    "#1d1a24",
-    "#16131c",
-    "#24202d",
-    "#100e15",
-    "#2b2635",
-    "#1a1721",
-  ];
-  let tris = "";
-  let veins = "";
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) {
-      const a = P(i, j);
-      const b = P(i + 1, j);
-      const c = P(i, j + 1);
-      const d = P(i + 1, j + 1);
-      const s1 = shades[Math.floor(rand() * shades.length)];
-      const s2 = shades[Math.floor(rand() * shades.length)];
-      const tri = (p: [number, number][], fill: string) =>
-        `<path d="M${p.map(([x, y]) => `${f(x)} ${f(y)}`).join("L")}Z" fill="${fill}"/>`;
-      tris += tri([a, b, d], s1) + tri([a, d, c], s2);
-      if (rand() < 0.45) {
-        veins += `M${f(a[0])} ${f(a[1])}L${f(d[0])} ${f(d[1])}`;
-      }
-      if (rand() < 0.3) {
-        veins += `M${f(a[0])} ${f(a[1])}L${f(b[0])} ${f(b[1])}`;
-      }
-    }
-  }
-  const defs = `
-    <linearGradient id="og" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffd27a"/>
-      <stop offset=".5" stop-color="#e7a6ff"/>
-      <stop offset="1" stop-color="#ffd27a"/>
-    </linearGradient>
-    <filter id="ob" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.5"/></filter>`;
-  const crown = (x: number, y: number, sc: number) => `
-    <g transform="translate(${x} ${y}) scale(${sc})">
-      <path d="M-30 18l-6-34 16 14 14-26 14 26 16-14-6 34z" fill="#e7a6ff" opacity=".35" filter="url(#ob)"/>
-      <path d="M-30 18l-6-34 16 14 14-26 14 26 16-14-6 34z" fill="#16131c" stroke="url(#og)" stroke-width="4" stroke-linejoin="round"/>
-      <rect x="-30" y="21" width="60" height="8" rx="2" fill="url(#og)"/>
-      <circle cx="0" cy="-2" r="4" fill="#e7a6ff"/>
-    </g>`;
-  const body = `
-    ${tris}
-    <path d="${veins}" fill="none" stroke="#e7a6ff" stroke-width="5" opacity=".25" filter="url(#ob)"/>
-    <path d="${veins}" fill="none" stroke="url(#og)" stroke-width="1.5" opacity=".7"/>
-    ${crown(128, 128, 1)}${crown(0, 0, 0.6)}`;
-  return { tile: T, defs, bg: "#121016", body, overlay: grain("g", 0.2) };
-}
-
-function plasmaRift(): Design {
-  const T = 512;
-  const rand = rng(71);
-  let clouds = "";
-  for (let i = 0; i < 9; i++) {
-    clouds += `<circle cx="${f(rand() * T)}" cy="${f(rand() * T)}" r="${f(70 + rand() * 90)}" fill="${rand() < 0.5 ? "#5b1a8f" : "#2e0d55"}" opacity="${f(0.35 + rand() * 0.3)}"/>`;
-  }
-  // Main bolts run edge to edge and leave at the same point they enter, so
-  // they continue unbroken into the next repeat.
-  let bolts = "";
-  const starts: [number, number, number, number][] = [
-    [140, 0, 140, T],
-    [360, 0, 360, T],
-    [0, 280, T, 280],
-  ];
-  for (const [x0, y0, x1, y1] of starts) {
-    bolts += crack(rand, x0, y0, x1, y1, 14, 60);
-  }
-  let branches = "";
-  for (let i = 0; i < 10; i++) {
-    const x = rand() * T;
-    const y = rand() * T;
-    branches += crack(
-      rand,
-      x,
-      y,
-      x + (rand() - 0.5) * 120,
-      y + (rand() - 0.5) * 120,
-      5,
-      26,
-    );
-  }
-  let motes = "";
-  for (let i = 0; i < 60; i++) {
-    motes += `<circle cx="${f(rand() * T)}" cy="${f(rand() * T)}" r="${f(1 + rand() * 2.4)}" opacity="${f(0.4 + rand() * 0.6)}"/>`;
-  }
-  const defs = `
-    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="36"/></filter>
-    <filter id="pg" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7"/></filter>`;
-  const body = `
-    <g filter="url(#soft)">${clouds}</g>
-    <path d="${bolts}" fill="none" stroke="#c447ff" stroke-width="20" stroke-linejoin="round" filter="url(#pg)" opacity=".9"/>
-    <path d="${branches}" fill="none" stroke="#c447ff" stroke-width="9" stroke-linejoin="round" filter="url(#pg)" opacity=".7"/>
-    <path d="${bolts}" fill="none" stroke="#f0a8ff" stroke-width="6" stroke-linejoin="round"/>
-    <path d="${branches}" fill="none" stroke="#e18bff" stroke-width="2.5" stroke-linejoin="round"/>
-    <path d="${bolts}" fill="none" stroke="#fff4ff" stroke-width="2" stroke-linejoin="round"/>
-    <g fill="#f6d2ff">${motes}</g>`;
-  return { tile: T, defs, bg: "#12051f", body, overlay: grain("g", 0.2) };
-}
-
-function sovereignAurum(): Design {
-  const T = 256;
-  // Diamond lattice (lines x+y and x-y every 128 px); a quilted, embossed
-  // gold cushion in each diamond, crowns and radiant stars alternating.
-  const centers: [number, number, "crown" | "star"][] = [
-    [64, 0, "crown"],
-    [192, 0, "crown"],
-    [0, 64, "star"],
-    [128, 64, "star"],
-    [256, 64, "star"],
-    [64, 128, "crown"],
-    [192, 128, "crown"],
-    [0, 192, "star"],
-    [128, 192, "star"],
-    [256, 192, "star"],
-    [64, 256, "crown"],
-    [192, 256, "crown"],
-  ];
-  const cushions = centers
-    .map(
-      ([x, y]) =>
-        `<path d="M${x} ${y - 62}L${x + 62} ${y}L${x} ${y + 62}L${x - 62} ${y}Z" fill="url(#cushion)"/>`,
-    )
-    .join("");
-  const crown = (x: number, y: number) => `
-    <g transform="translate(${x} ${y})">
-      <path d="M-24 14l-5-28 13 11 16-22 16 22 13-11-5 28z" fill="#5a3a05" transform="translate(1.5 2)"/>
-      <path d="M-24 14l-5-28 13 11 16-22 16 22 13-11-5 28z" fill="url(#gold)" stroke="#7a5208" stroke-width="2" stroke-linejoin="round"/>
-      <rect x="-25" y="16" width="50" height="7" rx="2" fill="url(#gold)" stroke="#7a5208" stroke-width="1.5"/>
-      <circle cx="0" cy="-27" r="3.5" fill="#fff4c2"/>
-      <circle cx="-29" cy="-16" r="2.5" fill="#fff4c2"/>
-      <circle cx="29" cy="-16" r="2.5" fill="#fff4c2"/>
-      <circle cx="0" cy="4" r="3.5" fill="#b3122e" stroke="#fff0a8" stroke-width="1"/>
-    </g>`;
-  const radiant = (x: number, y: number) => `
-    <g transform="translate(${x} ${y})">
-      <path d="${star(1.5, 2, 26, 7, 8)}" fill="#5a3a05"/>
-      <path d="${star(0, 0, 26, 7, 8)}" fill="url(#gold)" stroke="#7a5208" stroke-width="1.5" stroke-linejoin="round"/>
-      <circle r="6" fill="#fff6d0"/>
-    </g>`;
-  const motifs = centers
-    .map(([x, y, k]) => (k === "crown" ? crown(x, y) : radiant(x, y)))
-    .join("");
-  // Lattice lines: dark groove + highlight edge (embossed).
-  let lattice = "";
-  for (let k = -1; k <= 3; k++) {
-    const c = k * 128;
-    lattice += `M${c} 0L${c + T} ${T}M${c} 0L${c - T} ${T}`;
-  }
-  const sparkles = [
-    [100, 40],
-    [30, 120],
-    [226, 100],
-    [160, 236],
-    [96, 170],
-  ]
-    .map(
-      ([x, y]) =>
-        `<path d="${star(x, y, 9, 1.6, 4)}" fill="#fffbe6"/><circle cx="${x}" cy="${y}" r="2.2" fill="#ffffff"/>`,
-    )
-    .join("");
-  const defs = `
-    <radialGradient id="cushion" cx=".42" cy=".38" r=".62">
-      <stop offset="0" stop-color="#ffe58a"/>
-      <stop offset=".45" stop-color="#f2be3c"/>
-      <stop offset=".85" stop-color="#c98d16"/>
-      <stop offset="1" stop-color="#a26c0c"/>
-    </radialGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#fffbe0"/>
-      <stop offset=".3" stop-color="#ffe17a"/>
-      <stop offset=".65" stop-color="#e3a21a"/>
-      <stop offset="1" stop-color="#fff0a8"/>
-    </linearGradient>`;
-  const body = `
-    ${cushions}
-    <path d="${lattice}" stroke="#6b4505" stroke-width="5"/>
-    <path d="${lattice}" stroke="#fff2b8" stroke-width="1.5" transform="translate(0 2.5)" opacity=".85"/>
-    ${motifs}
-    ${sparkles}`;
-  return { tile: T, defs, bg: "#b98516", body, overlay: grain("g", 0.22) };
-}
-
-// --- ranked progression rewards ---------------------------------------------------
-
-function trenchLine(): Design {
-  const T = 256;
-  const rand = rng(83);
-  const layers: [string, number, number][] = [
-    ["#6f553c", 9, 30],
-    ["#4a3626", 9, 24],
-  ];
-  let body = "";
-  for (const [color, count, size] of layers) {
-    let d = "";
-    for (let i = 0; i < count; i++) {
-      d += blob(rand, rand() * T, rand() * T, size * (0.7 + rand() * 0.6), 1.6);
-    }
-    body += `<path d="${d}" fill="${color}"/>`;
-  }
-  // Zigzag trenches, period 64 so they continue into the next repeat.
-  const zig = (y: number) => {
-    let d = `M-64 ${y}`;
-    for (let x = -32; x <= T + 64; x += 32) {
-      d += `L${x} ${y + ((x / 32) % 2 === 0 ? 0 : -22)}`;
-    }
-    return d;
-  };
-  for (const y of [104, 232]) {
-    body += `<path d="${zig(y)}" fill="none" stroke="#2b1e13" stroke-width="20" stroke-linejoin="round"/>`;
-    body += `<path d="${zig(y - 11)}" fill="none" stroke="#8a6a49" stroke-width="3" stroke-linejoin="round"/>`;
-    // Sandbags along the parapet.
-    for (let x = 0; x < T; x += 22) {
-      body += `<rect x="${x}" y="${y + 14}" width="20" height="9" rx="4.5" fill="#b9a06e" stroke="#6b5434" stroke-width="1.5"/>`;
-    }
-  }
-  // Barbed wire.
-  for (const y of [40, 168]) {
-    body += `<path d="M0 ${y}H${T}" stroke="#cfc6b0" stroke-width="1.6"/>`;
-    for (let x = 8; x < T; x += 32) {
-      body += `<path d="M${x - 4} ${y - 4}l8 8M${x + 4} ${y - 4}l-8 8" stroke="#cfc6b0" stroke-width="1.6"/>`;
-    }
-  }
-  return { tile: T, bg: "#5a4330", body, overlay: grain("g", 0.35) };
-}
-
-function nightVision(): Design {
-  const T = 256;
-  const rand = rng(97);
-  let grid = "";
-  for (let k = 0; k < T; k += 32) grid += `M${k} 0V${T}M0 ${k}H${T}`;
-  let blips = "";
-  for (let i = 0; i < 14; i++) {
-    blips += `<circle cx="${f(rand() * T)}" cy="${f(rand() * T)}" r="${f(1.2 + rand() * 1.8)}"/>`;
-  }
-  const reticle = (x: number, y: number, r: number) => `
-    <g transform="translate(${x} ${y})">
-      <circle r="${r}" fill="none" stroke="#5dff86" stroke-width="7" filter="url(#nvg)" opacity=".55"/>
-      <circle r="${r}" fill="none" stroke="#a4ffb8" stroke-width="2.5"/>
-      <path d="M0 ${-r - 14}V${-r + 10}M0 ${r - 10}V${r + 14}M${-r - 14} 0H${-r + 10}M${r - 10} 0H${r + 14}" stroke="#a4ffb8" stroke-width="2.5"/>
-      <circle r="3.5" fill="#d6ffe0"/>
-    </g>`;
-  const defs = `
-    <filter id="nvg" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter>
-    <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse">
-      <rect width="4" height="1.2" fill="#7dff9b" opacity=".07"/>
-    </pattern>`;
-  const body = `
-    <path d="${grid}" stroke="#1d5f33" stroke-width="1.5"/>
-    <path d="M0 0H${T}M0 0V${T}" stroke="#2c8a4b" stroke-width="2"/>
-    ${reticle(128, 128, 34)}
-    ${reticle(0, 0, 16)}
-    <g fill="#7dff9b" opacity=".8">${blips}</g>
-    <g fill="#7dff9b" font-family="monospace" font-size="13" opacity=".75">
-      <text x="148" y="60">NV-2</text><text x="40" y="214">+04</text>
-    </g>`;
-  return {
-    tile: T,
-    defs,
-    bg: "#06180c",
-    body,
-    overlay: `<rect width="${SIZE}" height="${SIZE}" fill="url(#scan)"/>${grain("g", 0.25)}`,
-  };
-}
-
-function hazardChevron(): Design {
-  const T = 256;
-  // Diagonal stripes in two bands, 32 px apart along x so they wrap.
-  const band = (y: number, h: number) => {
-    let d = "";
-    for (let k = -3; k <= T / 32 + 1; k++) {
-      const x = k * 32;
-      d += `M${x} ${y}h16l${h} ${h}h-16z`;
-    }
-    return `<rect x="0" y="${y}" width="${T}" height="${h}" fill="#16140f"/><path d="${d}" fill="#f5c400"/>
-      <path d="M0 ${y}H${T}M0 ${y + h}H${T}" stroke="#0c0b08" stroke-width="4"/>`;
-  };
-  const chevron = (x: number, y: number) => `
-    <g transform="translate(${x} ${y})" stroke="#0c0b08" stroke-width="3" stroke-linejoin="round">
-      <path d="M-34 14l34-24 34 24v-16L0-26-34-2z" fill="#f5c400"/>
-      <path d="M-34 34l34-24 34 24v-12L0-2-34 22z" fill="#f5c400" opacity=".7"/>
-    </g>`;
-  const bolts = [
-    [40, 64],
-    [216, 64],
-    [104, 192],
-    [152, 192],
-  ]
-    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4" fill="#8a8370"/>`)
-    .join("");
-  const body = `
-    ${band(0, 36)}${band(128, 36)}
-    ${chevron(128, 76)}${chevron(0, 204)}${chevron(256, 204)}
-    ${bolts}`;
-  return { tile: T, bg: "#24221c", body, overlay: grain("g", 0.3) };
-}
-
-function marinePixel(): Design {
-  const T = 256;
-  const rand = rng(109);
-  const colors = ["#16233d", "#24406b", "#3b6aa3", "#0d1628"];
-  let body = "";
-  for (let y = 0; y < T; y += 32) {
-    for (let x = 0; x < T; x += 32) {
-      body += `<rect x="${x}" y="${y}" width="32" height="32" fill="${colors[Math.floor(rand() * colors.length)]}"/>`;
-    }
-  }
-  for (let y = 0; y < T; y += 16) {
-    for (let x = 0; x < T; x += 16) {
-      if (rand() < 0.45) {
-        body += `<rect x="${x}" y="${y}" width="16" height="16" fill="${colors[Math.floor(rand() * colors.length)]}"/>`;
-      }
-    }
-  }
-  const anchor = (x: number, y: number) => `
-    <g transform="translate(${x} ${y})" fill="none" stroke="#9cc4ef" stroke-linecap="round" opacity=".9">
-      <circle r="26" fill="#0d1628" fill-opacity=".85" stroke-width="3"/>
-      <path d="M0-12v26M-12 4c3 10 21 10 24 0M-7-8h14" stroke-width="3.5"/>
-      <circle cy="-15" r="3" stroke-width="2.5"/>
-    </g>`;
-  body += anchor(128, 128);
-  return { tile: T, bg: "#1b2d4d", body, overlay: grain("g", 0.2) };
-}
-
-function radarSweep(): Design {
-  const T = 256;
-  const rand = rng(127);
-  let blips = "";
-  for (let i = 0; i < 10; i++) {
-    const r = 2 + rand() * 2.5;
-    blips += `<circle cx="${f(rand() * T)}" cy="${f(rand() * T)}" r="${f(r)}" fill="#a8fff1"/><circle cx="${f(rand() * T)}" cy="${f(rand() * T)}" r="1.4" fill="#5ef2dc" opacity=".6"/>`;
-  }
-  const scope = (x: number, y: number) => `
-    <g transform="translate(${x} ${y})" fill="none">
-      <circle r="34" stroke="#1fa39a" stroke-width="2"/>
-      <circle r="68" stroke="#1fa39a" stroke-width="2"/>
-      <circle r="102" stroke="#178f87" stroke-width="1.5" opacity=".7"/>
-      <path d="M0 0L100 0A100 100 0 0 0 70.7-70.7z" fill="url(#beam)" stroke="none"/>
-      <path d="M0 0H100" stroke="#a8fff1" stroke-width="2.5"/>
-      <circle r="4" fill="#a8fff1" stroke="none"/>
-    </g>`;
-  const defs = `
-    <linearGradient id="beam" x1="0" y1="1" x2=".5" y2="0">
-      <stop offset="0" stop-color="#5ef2dc" stop-opacity=".55"/>
-      <stop offset="1" stop-color="#5ef2dc" stop-opacity="0"/>
-    </linearGradient>`;
-  const body = `
-    <path d="M0 128H${T}M128 0V${T}" stroke="#12605c" stroke-width="1.5"/>
-    ${scope(128, 128)}
-    <g opacity=".55">${scope(0, 0)}</g>
-    ${blips}`;
-  return { tile: T, defs, bg: "#052224", body, overlay: grain("g", 0.22) };
-}
-
-function infernoVanguard(): Design {
-  const T = 512;
-  const rand = rng(131);
-  let clouds = "";
-  for (let i = 0; i < 10; i++) {
-    clouds += `<circle cx="${f(rand() * T)}" cy="${f(rand() * T)}" r="${f(60 + rand() * 90)}" fill="${rand() < 0.5 ? "#7a1406" : "#3a0906"}" opacity="${f(0.35 + rand() * 0.35)}"/>`;
-  }
-  // Lava seams run edge to edge and leave where they enter (seamless).
-  let seams = "";
-  const lines: [number, number, number, number][] = [
-    [90, 0, 90, T],
-    [330, 0, 330, T],
-    [0, 150, T, 150],
-    [0, 400, T, 400],
-  ];
-  for (const [x0, y0, x1, y1] of lines)
-    seams += crack(rand, x0, y0, x1, y1, 12, 46);
-  let branches = "";
-  for (let i = 0; i < 12; i++) {
-    const x = rand() * T;
-    const y = rand() * T;
-    branches += crack(
-      rand,
-      x,
-      y,
-      x + (rand() - 0.5) * 110,
-      y + (rand() - 0.5) * 110,
-      5,
-      22,
-    );
-  }
-  let embers = "";
-  for (let i = 0; i < 70; i++) {
-    embers += `<circle cx="${f(rand() * T)}" cy="${f(rand() * T)}" r="${f(1 + rand() * 2.6)}" opacity="${f(0.45 + rand() * 0.55)}"/>`;
-  }
-  const crest = (x: number, y: number, sc: number) => `
-    <g transform="translate(${x} ${y}) scale(${sc})">
-      <path d="M0-58c14 18 40 30 40 62 0 26-18 42-40 52-22-10-40-26-40-52 0-32 26-44 40-62z" fill="url(#fire)" filter="url(#ig)" opacity=".85"/>
-      <path d="M0-40l34 17v26c0 22-14 36-34 44-20-8-34-22-34-44v-26z" fill="url(#plate)" stroke="#ff4d2e" stroke-width="4"/>
-      <path d="M-22 18l22-16 22 16v-12L0-10-22 6z" fill="url(#fire)"/>
-      <path d="M-22-2l22-16 22 16v-11L0-29-22-13z" fill="url(#fire)" opacity=".8"/>
-    </g>`;
-  const defs = `
-    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="34"/></filter>
-    <filter id="ig" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7"/></filter>
-    <linearGradient id="fire" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0" stop-color="#ff2d2d"/>
-      <stop offset=".55" stop-color="#ff6a1f"/>
-      <stop offset="1" stop-color="#ffd2a1"/>
-    </linearGradient>
-    <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3a0d0a"/>
-      <stop offset="1" stop-color="#160505"/>
-    </linearGradient>`;
-  const body = `
-    <g filter="url(#soft)">${clouds}</g>
-    <path d="${seams}" fill="none" stroke="#ff3b1f" stroke-width="20" stroke-linejoin="round" filter="url(#ig)" opacity=".9"/>
-    <path d="${branches}" fill="none" stroke="#ff3b1f" stroke-width="9" stroke-linejoin="round" filter="url(#ig)" opacity=".75"/>
-    <path d="${seams}" fill="none" stroke="#ff8a3d" stroke-width="6" stroke-linejoin="round"/>
-    <path d="${branches}" fill="none" stroke="#ff7a2e" stroke-width="2.5" stroke-linejoin="round"/>
-    <path d="${seams}" fill="none" stroke="#fff0d6" stroke-width="1.8" stroke-linejoin="round"/>
-    <g fill="#ffb27a">${embers}</g>
-    ${crest(210, 275, 1)}${crest(460, 40, 0.7)}`;
-  return { tile: T, defs, bg: "#1a0705", body, overlay: grain("g", 0.2) };
-}
-
-const DESIGNS: Record<TestSkinId, () => Design> = {
-  field_olive: fieldOlive,
-  arctic_grid: arcticGrid,
-  desert_ops: desertOps,
-  harbor_steel: harborSteel,
-  void_sentinel: voidSentinel,
-  neon_frontline: neonFrontline,
-  obsidian_crown: obsidianCrown,
-  plasma_rift: plasmaRift,
-  sovereign_aurum: sovereignAurum,
-  trench_line: trenchLine,
-  night_vision: nightVision,
-  hazard_chevron: hazardChevron,
-  marine_pixel: marinePixel,
-  radar_sweep: radarSweep,
-  inferno_vanguard: infernoVanguard,
+/** Pinstripe: 1-tile vertical lines every 8 tiles. */
+const pinstripe: Design = {
+  P: 32,
+  draw: (t) => {
+    const ink = "#14170f";
+    t.fill(rgba(ink, 0.06));
+    t.paint((x) => (x < 4 ? rgba(ink, 0.34) : null), 4);
+  },
 };
+
+/** Plain Grid: 1-tile lines both ways every 8 tiles. */
+const plainGrid: Design = {
+  P: 32,
+  draw: (t) => {
+    const ink = "#f4f6f8";
+    t.fill(rgba(ink, 0.05));
+    t.paint((x, y) => (x < 4 || y < 4 ? rgba(ink, 0.28) : null), 4);
+  },
+};
+
+/** Polka Dots: small dots, alternate rows offset. */
+const polkaDots: Design = {
+  P: 32,
+  draw: (t) => {
+    const ink = "#f4f2ea";
+    t.fill(rgba(ink, 0.05));
+    t.paint((x, y) => {
+      const d = Math.min(
+        wrappedDist(x, y, 8, 8, 32),
+        wrappedDist(x, y, 24, 24, 32),
+      );
+      const c = cover(d - 5);
+      return c > 0 ? rgba(ink, 0.32 * c) : null;
+    });
+  },
+};
+
+/** Checker: 8-tile squares, every other one slightly darker. */
+const checker: Design = {
+  P: 64,
+  draw: (t) => {
+    const ink = "#0c0f14";
+    t.fill(rgba(ink, 0.06));
+    t.paint((x, y) => (x < 32 !== y < 32 ? rgba(ink, 0.24) : null), 4);
+  },
+};
+
+/** Diagonal Hatch: 45 degree lines. */
+const diagonalHatch: Design = {
+  P: 32,
+  draw: (t) => {
+    const ink = "#15120c";
+    t.fill(rgba(ink, 0.06));
+    t.paint((x, y) => {
+      // Perpendicular distance to the nearest line x + y = 32k.
+      const d = (Math.abs(wrapD(x + y, 32)) / Math.SQRT2) as number;
+      const c = cover(d - 2);
+      return c > 0 ? rgba(ink, 0.34 * c) : null;
+    });
+  },
+};
+
+/** Scanlines: 1-tile horizontal lines every 4 tiles. */
+const scanlines: Design = {
+  P: 16,
+  draw: (t) => {
+    const ink = "#0a0d0a";
+    t.fill(rgba(ink, 0.06));
+    t.paint((_x, y) => (y < 4 ? rgba(ink, 0.26) : null), 4);
+  },
+};
+
+/** Hazard Bands: wide muted diagonal bands, 50/50. */
+const hazardBands: Design = {
+  P: 64,
+  draw: (t) => {
+    const ink = "#101010";
+    t.fill(rgba(ink, 0.06));
+    t.paint((x, y) => {
+      const u = mod(x - y, 64);
+      // Distance into the dark band [0, 32), measured along x - y.
+      const d = (Math.min(u, 64 - u, Math.abs(u - 32)) / Math.SQRT2) as number;
+      const inside = u < 32;
+      const c = inside ? clamp(0.5 + d) : clamp(0.5 - d);
+      return c > 0 ? rgba(ink, 0.22 * c) : null;
+    });
+  },
+};
+
+/** Brickwork: running-bond bricks with light mortar lines. */
+const brickwork: Design = {
+  P: 64,
+  draw: (t) => {
+    const ink = "#f2efe8";
+    t.fill(rgba(ink, 0.05));
+    t.paint((x, y) => {
+      const row = y < 32 ? 0 : 1;
+      const xv = row === 0 ? x : mod(x + 32, 64);
+      const mortar = y % 32 < 4 || xv < 4;
+      return mortar ? rgba(ink, 0.3) : null;
+    }, 4);
+  },
+};
+
+/** Rings: two thin concentric rings per cell. */
+const rings: Design = {
+  P: 64,
+  draw: (t) => {
+    const ink = "#f6f8fa";
+    t.fill(rgba(ink, 0.05));
+    t.paint((x, y) => {
+      const d = wrappedDist(x, y, 32, 32, 64);
+      const ring = Math.min(Math.abs(d - 8), Math.abs(d - 22)) - 2;
+      const c = cover(ring);
+      return c > 0 ? rgba(ink, 0.27 * c) : null;
+    });
+  },
+};
+
+// RARE: own colours, layered shapes, more coverage.
+
+/** Hex Camo: three-tone violet hex cells with neon-edged highlights. */
+const hexCamo: Design = {
+  P: 256,
+  draw: (t) => {
+    // Cell centres: 32 px columns, 32 px rows, odd rows shifted 16 px.
+    const centres: [number, number][] = [];
+    for (let j = 0; j < 8; j++)
+      for (let i = 0; i < 8; i++)
+        centres.push([i * 32 + (j % 2) * 16 + 16, j * 32 + 16]);
+    const rand = rng(0x4e7);
+    const tone = centres.map(() => {
+      const r = rand();
+      return r < 0.34 ? 0 : r < 0.7 ? 1 : 2;
+    });
+    const glow = centres.map(() => rand() < 0.16);
+    const toneA: RGBA = rgba("#1e1733", 0.7);
+    const toneB: RGBA = rgba("#5a44a6", 0.62);
+    t.fill(rgba("#16121f", 0.16));
+    t.paint((x, y) => {
+      const v = voronoi(centres, 256, x, y);
+      const k = v.i;
+      // Gap line between cells (2 px), then the cell fill.
+      const gap = cover(v.edge - 1);
+      let c: RGBA | null = tone[k] === 1 ? toneA : tone[k] === 2 ? toneB : null;
+      if (glow[k]) {
+        const rim = cover(Math.abs(v.edge - 3.5) - 1.25);
+        const fillc: RGBA = c ?? rgba("#2a2240", 0.5);
+        const mixed = mixc([fillc[0], fillc[1], fillc[2]], hex("#c49bff"), rim);
+        c = [...mixed, lerp(fillc[3], 0.9, rim)];
+      }
+      if (gap > 0) {
+        const g: RGBA = rgba("#0b0912", 0.62);
+        if (!c) return [g[0], g[1], g[2], g[3] * gap];
+        return [
+          lerp(c[0], g[0], gap),
+          lerp(c[1], g[1], gap),
+          lerp(c[2], g[2], gap),
+          lerp(c[3], g[3], gap),
+        ];
+      }
+      return c;
+    });
+  },
+};
+
+/** Neon Chevrons: stacked glowing chevrons in a magenta-violet-cyan sweep. */
+const neonChevrons: Design = {
+  P: 256,
+  draw: (t) => {
+    const P = 256;
+    t.fill(rgba("#140a22", 0.18));
+    const sweep = [
+      hex("#ff3fd2"),
+      hex("#8a5cff"),
+      hex("#36e6ff"),
+      hex("#8a5cff"),
+      hex("#ff3fd2"),
+    ];
+    // Distance to the chevron centre lines y = 32k + |x mod 64 - 32| (as a
+    // vertical distance, corrected for the 45 degree slope).
+    const dist = (x: number, y: number) => {
+      const u = Math.abs(mod(x, 64) - 32);
+      return (Math.abs(wrapD(y - u, 32)) / Math.SQRT2) as number;
+    };
+    const band = new Tile(P).paint((x, y) => {
+      const d = dist(x, y);
+      const c = cover(d - 4.5);
+      if (c <= 0) return null;
+      const col = ramp(sweep, mod(x + y, P) / P);
+      return [...col, 0.8 * c];
+    });
+    t.over(band.blur(3), 0.55);
+    t.over(band);
+    t.paint((x, y) => {
+      const c = cover(dist(x, y) - 1);
+      return c > 0 ? rgba("#ffe8fb", 0.9 * c) : null;
+    });
+  },
+};
+
+/** Carbon Weave: 2x2 twill carbon fibre with a gold thread every 32 tiles. */
+const carbonWeave: Design = {
+  P: 128,
+  draw: (t) => {
+    t.fill(rgba("#0a0a0d", 0.2));
+    const dark = hex("#0d0d11");
+    const sheen = hex("#5a5c68");
+    t.paint((x, y) => {
+      const ci = Math.floor(x / 8);
+      const cj = Math.floor(y / 8);
+      const horizontal = mod(ci + cj, 4) < 2;
+      // Position across the yarn, 0..1, and along it.
+      const across = horizontal ? (y % 8) / 8 : (x % 8) / 8;
+      const profile = Math.sin(Math.PI * across) ** 0.6; // round tow
+      // Horizontal tows catch the light, vertical ones sit in shadow: that
+      // contrast is what draws the twill's diagonal steps.
+      const col = mixc(dark, sheen, profile * (horizontal ? 0.95 : 0.35));
+      return [...col, 0.52 + 0.1 * profile];
+    }, 2);
+    // Gold thread, both ways, every 128 px.
+    t.paint((x, y) => {
+      const d = Math.min(
+        Math.abs(wrapD(x - 64, 128)),
+        Math.abs(wrapD(y - 64, 128)),
+      );
+      const c = cover(d - 2);
+      if (c <= 0) return null;
+      const col = mixc(hex("#9c7424"), hex("#f2d38a"), clamp(1 - d / 2));
+      return [...col, 0.85 * c];
+    });
+  },
+};
+
+/** Circuitry: teal PCB traces with pads and a soft glow. */
+const circuitry: Design = {
+  P: 256,
+  draw: (t) => {
+    const P = 256;
+    const N = 16; // nodes per side, 16 px apart
+    const rand = rng(0xc1c);
+    const used = new Set<number>();
+    const key = (i: number, j: number) => mod(j, N) * N + mod(i, N);
+    const dirs: [number, number][] = [
+      [1, 0],
+      [1, 1],
+      [0, 1],
+      [-1, 1],
+      [-1, 0],
+      [-1, -1],
+      [0, -1],
+      [1, -1],
+    ];
+    const segs: [number, number, number, number][] = [];
+    const pads: [number, number][] = [];
+    for (let trace = 0; trace < 60 && used.size < N * N * 0.6; trace++) {
+      let i = Math.floor(rand() * N);
+      let j = Math.floor(rand() * N);
+      if (used.has(key(i, j))) continue;
+      used.add(key(i, j));
+      pads.push([i, j]);
+      let dir = Math.floor(rand() * 8);
+      const len = 3 + Math.floor(rand() * 6);
+      for (let s = 0; s < len; s++) {
+        if (s > 0 && rand() < 0.35) dir = mod(dir + (rand() < 0.5 ? 1 : -1), 8);
+        const [di, dj] = dirs[dir];
+        const ni = i + di;
+        const nj = j + dj;
+        if (used.has(key(ni, nj))) break;
+        used.add(key(ni, nj));
+        segs.push([i, j, ni, nj]);
+        i = ni;
+        j = nj;
+      }
+      pads.push([i, j]);
+    }
+    const node = (v: number) => v * 16 + 8;
+    const traceDist = (x: number, y: number) => {
+      let d = Infinity;
+      for (const [ai, aj, bi, bj] of segs) {
+        const ax = node(ai);
+        const ay = node(aj);
+        const px = ax + wrapD(x - ax, P);
+        const py = ay + wrapD(y - ay, P);
+        d = Math.min(d, segDist(px, py, ax, ay, node(bi), node(bj)));
+      }
+      return d;
+    };
+    const padDist = (x: number, y: number) => {
+      let d = Infinity;
+      for (const [i, j] of pads)
+        d = Math.min(d, wrappedDist(x, y, node(i), node(j), P));
+      return d;
+    };
+    t.fill(rgba("#03201b", 0.2));
+    const traces = new Tile(P).paint((x, y) => {
+      const c = Math.max(cover(traceDist(x, y) - 2), cover(padDist(x, y) - 5));
+      return c > 0 ? rgba("#36f2c8", 0.88 * c) : null;
+    });
+    t.over(traces.blur(3), 0.45);
+    t.over(traces);
+    // Pad holes and a bright trace core.
+    t.paint((x, y) => {
+      const pd = padDist(x, y);
+      const hole = cover(pd - 2);
+      if (hole > 0) return rgba("#03201b", 0.85 * hole);
+      const ring = cover(Math.abs(pd - 3.5) - 1);
+      if (ring > 0) return rgba("#e7fffa", 0.9 * ring);
+      const core = cover(traceDist(x, y) - 0.6);
+      return core > 0 ? rgba("#c8fff1", 0.7 * core) : null;
+    });
+  },
+};
+
+/** Digital Camo: 1-tile pixel camouflage in four greens and greys. */
+const digitalCamo: Design = {
+  P: 128,
+  draw: (t) => {
+    const P = 128;
+    const rand = rng(0xd16);
+    // A smooth periodic field: a few waves with integer frequencies.
+    const waves = Array.from({ length: 6 }, () => ({
+      fx: 1 + Math.floor(rand() * 3),
+      fy: 1 + Math.floor(rand() * 3),
+      sx: rand() < 0.5 ? 1 : -1,
+      ph: rand() * Math.PI * 2,
+      w: 0.5 + rand(),
+    }));
+    const field = (x: number, y: number) => {
+      let v = 0;
+      for (const w of waves)
+        v +=
+          w.w *
+          Math.sin((2 * Math.PI * (w.fx * w.sx * x + w.fy * y)) / P + w.ph);
+      return v;
+    };
+    const tones: RGBA[] = [
+      rgba("#1d2418", 0.72),
+      rgba("#46523a", 0.68),
+      rgba("#7d8466", 0.6),
+    ];
+    t.fill(rgba("#1d2418", 0.12));
+    // Snap to 4 px pixels; each pixel jitters a little so the edges break up.
+    t.paint((x, y) => {
+      const i = Math.floor(x / 4);
+      const j = Math.floor(y / 4);
+      const v = field(i * 4 + 2, j * 4 + 2) + (hash2(i, j, 0xd16) - 0.5) * 1.6;
+      const v2 =
+        field(mod(i * 4 + 2 + 48, P), mod(j * 4 + 2 + 24, P)) +
+        (hash2(i, j, 0x2d16) - 0.5) * 1.6;
+      if (v > 1.1) return tones[0];
+      if (v2 > 1.3) return tones[2];
+      if (v < -0.9) return tones[1];
+      return null;
+    });
+  },
+};
+
+/** Tidal Waves: layered rolling waves with white foam crests. */
+const tidalWaves: Design = {
+  P: 128,
+  draw: (t) => {
+    const P = 128;
+    const blues = [
+      hex("#0b3d6b"),
+      hex("#1565a8"),
+      hex("#2a8fd6"),
+      hex("#1565a8"),
+    ];
+    t.fill(rgba("#08263f", 0.16));
+    // Four bands per period, 32 px tall, each crest a periodic wave.
+    const crest = (band: number, x: number) =>
+      band * 32 +
+      6 * Math.sin((2 * Math.PI * x) / P + band * 1.7) +
+      3 * Math.sin((4 * Math.PI * x) / P + band * 0.9);
+    t.paint((x, y) => {
+      // This pixel's water belongs to the nearest crest above it.
+      let b = -1;
+      let dy = Infinity;
+      for (let k = 0; k < 4; k++) {
+        const d = wrapD(y - crest(k, x), P);
+        if (d >= -0.5 && d < dy) {
+          dy = d;
+          b = k;
+        }
+      }
+      if (b < 0) return null;
+      const depth = clamp(dy / 30);
+      const col = mixc(blues[b], hex("#06213a"), depth * 0.6);
+      const foam = cover(Math.abs(dy - 1.5) - 1.5);
+      const c = mixc(col, hex("#eaf7ff"), foam);
+      return [...c, lerp(0.62 - depth * 0.2, 0.9, foam)];
+    }, 2);
+  },
+};
+
+/** Zigzag: one thin zigzag line every 8 tiles. */
+const zigzag: Design = {
+  P: 32,
+  draw: (t) => {
+    const ink = "#f2f4f6";
+    t.fill(rgba(ink, 0.05));
+    t.paint((x, y) => {
+      // Line y = 8 + |x mod 32 - 16| / 2 (rises and falls 8 px per period).
+      const u = mod(x, 32);
+      const yl = 8 + Math.abs(u - 16) / 2;
+      const d = (Math.abs(wrapD(y - yl, 32)) * 2) / Math.sqrt(5);
+      const c = cover(d - 2);
+      return c > 0 ? rgba(ink, 0.3 * c) : null;
+    }, 2);
+  },
+};
+
+/** Tartan: crossing red, navy and gold bands woven over each other. */
+const tartan: Design = {
+  P: 128,
+  draw: (t) => {
+    t.fill(rgba("#14182a", 0.16));
+    // One sett: [start, width, colour, alpha], same bands both ways.
+    const bands: [number, number, string, number][] = [
+      [0, 32, "#9e1b2a", 0.5],
+      [40, 8, "#0f1b3d", 0.6],
+      [56, 4, "#e2b33c", 0.8],
+      [64, 32, "#0f1b3d", 0.5],
+      [104, 8, "#9e1b2a", 0.6],
+      [120, 4, "#f2efe6", 0.7],
+    ];
+    const bandAt = (v: number) =>
+      bands.find(([s, w]) => v >= s && v < s + w) ?? null;
+    t.paint((x, y) => {
+      const bx = bandAt(x);
+      const by = bandAt(y);
+      // Twill: on alternating diagonals the vertical thread is on top.
+      const vTop = mod(Math.floor(x / 4) + Math.floor(y / 4), 2) === 0;
+      const top = vTop ? (bx ?? by) : (by ?? bx);
+      const other = top === bx ? by : bx;
+      if (!top) return null;
+      const c = hex(top[2]);
+      if (other) {
+        const m = mixc(c, hex(other[2]), 0.35);
+        return [...m, Math.max(top[3], other[3]) + 0.08];
+      }
+      return [...c, top[3]];
+    }, 1);
+  },
+};
+
+/** Dragon Scales: overlapping emerald scales with gold rims. */
+const dragonScales: Design = {
+  P: 64,
+  draw: (t) => {
+    t.fill(rgba("#06180f", 0.18));
+    // Scale centres: 32 px columns, rows 16 px apart, odd rows shifted.
+    // A pixel belongs to the lowest scale (largest cy) whose disc covers it.
+    const R = 16;
+    t.paint((x, y) => {
+      let best: { cy: number; d: number } | null = null;
+      for (let row = -1; row <= 4; row++) {
+        const cy = row * 16;
+        const off = mod(row, 2) * 16;
+        for (let col = -1; col <= 2; col++) {
+          const cx = col * 32 + off;
+          const d = Math.hypot(wrapD(x - cx, 64), wrapD(y - cy, 64));
+          if (
+            d < R + 0.5 &&
+            (best === null || wrapD(cy - y, 64) < wrapD(best.cy - y, 64))
+          )
+            best = { cy, d };
+        }
+      }
+      if (!best) return null;
+      const depth = clamp(best.d / R);
+      const body = mixc(hex("#2fae6a"), hex("#0b3d24"), depth);
+      const rim = cover(Math.abs(best.d - (R - 1.5)) - 1);
+      const c = mixc(body, hex("#e8c35a"), rim);
+      return [...c, lerp(0.58, 0.9, rim)];
+    }, 2);
+  },
+};
+
+/** Argyle: diamonds in two tones crossed by thin gold over-check lines. */
+const argyle: Design = {
+  P: 64,
+  draw: (t) => {
+    t.fill(rgba("#1a1030", 0.16));
+    t.paint((x, y) => {
+      // Diamonds centred on (32, 32) and (0, 0) with half-diagonal 32.
+      const d1 = Math.abs(wrapD(x - 32, 64)) + Math.abs(wrapD(y - 32, 64));
+      const inA = d1 < 32;
+      const base: RGBA = inA ? rgba("#6b3fb8", 0.58) : rgba("#2a1a52", 0.5);
+      // Over-check: thin lines along both diagonals through the centres.
+      const l1 = Math.abs(wrapD(x - y, 64)) / Math.SQRT2;
+      const l2 = Math.abs(wrapD(x + y, 64)) / Math.SQRT2;
+      const line = cover(Math.min(l1, l2) - 1);
+      if (line > 0) {
+        const c = mixc([base[0], base[1], base[2]], hex("#f0cf6a"), line);
+        return [...c, lerp(base[3], 0.9, line)];
+      }
+      return base;
+    }, 2);
+  },
+};
+
+/** Topographic: contour lines over rolling hills, every 5th line bolder. */
+const topographic: Design = {
+  P: 256,
+  draw: (t) => {
+    const P = 256;
+    const rand = rng(0x7090);
+    const waves = Array.from({ length: 7 }, () => ({
+      fx: Math.floor(rand() * 3) + (rand() < 0.5 ? 1 : 0),
+      fy: Math.floor(rand() * 3) + 1,
+      sx: rand() < 0.5 ? 1 : -1,
+      ph: rand() * Math.PI * 2,
+      w: 0.4 + rand(),
+    }));
+    const field = (x: number, y: number) => {
+      let v = 0;
+      for (const w of waves)
+        v +=
+          w.w *
+          Math.sin((2 * Math.PI * (w.fx * w.sx * x + w.fy * y)) / P + w.ph);
+      return v;
+    };
+    const STEP = 0.55;
+    t.fill(rgba("#0f1d17", 0.16));
+    t.paint((x, y) => {
+      const v = field(x, y);
+      const gx = field(x + 0.5, y) - field(x - 0.5, y) || 1e-6;
+      const gy = field(x, y + 0.5) - field(x, y - 0.5) || 1e-6;
+      const g = Math.hypot(gx, gy);
+      const k = Math.round(v / STEP);
+      const d = Math.abs(v - k * STEP) / g;
+      const major = mod(k, 5) === 0;
+      const c = cover(d - (major ? 1.4 : 0.7));
+      // Hills tinted by height: low teal, high sand.
+      const h = clamp((v + 3) / 6);
+      const tint = mixc(hex("#1f6f63"), hex("#c9b27a"), h);
+      const fillA = 0.22 + 0.18 * h;
+      if (c <= 0) return [...tint, fillA];
+      const line = mixc(tint, hex(major ? "#fff4d6" : "#e6efe9"), c);
+      return [...line, lerp(fillA, major ? 0.92 : 0.75, c)];
+    }, 2);
+  },
+};
+
+// EPIC: ranked level 100 only.
+
+/** Molten Core: dark basalt plates split by glowing lava cracks. */
+const moltenCore: Design = {
+  P: 256,
+  draw: (t) => {
+    const P = 256;
+    const rand = rng(0x1a7a);
+    const seeds = torusSeeds(P, 34, 30, rand);
+    const width = seeds.map(() => 2 + rand() * 1.6); // crack half-width
+    const plateTint = seeds.map(() => rand());
+    const fields = new Array<VoronoiHit>(P * P);
+    for (let y = 0; y < P; y++)
+      for (let x = 0; x < P; x++)
+        fields[y * P + x] = voronoi(seeds, P, x + 0.5, y + 0.5);
+    const at = (x: number, y: number) =>
+      fields[Math.floor(y) * P + Math.floor(x)];
+
+    t.fill(rgba("#1b0d08", 0.3));
+    // Plates: dark rock, lit from the top left, a darker bevel at the rim.
+    t.paint((x, y) => {
+      const v = at(x, y);
+      const r = Math.max(1, v.d1 + v.edge);
+      const light = clamp(0.5 - (0.45 * (v.dx + v.dy)) / (r * Math.SQRT2));
+      const rim = clamp(1 - (v.edge - 2) / 6);
+      const base = mixc(
+        hex("#140906"),
+        hex("#3a1f16"),
+        plateTint[v.i] * 0.5 + light * 0.5,
+      );
+      const col = mixc(base, hex("#5c2310"), rim * 0.6);
+      // ~half the owner's colour shows through the rock (shader: mix(player,
+      // skin, a)), so a blue player's land still reads blue, not grey.
+      return [...col, 0.48 + rim * 0.12];
+    });
+    // Lava: a wide glow, then the core of each crack, brighter at junctions.
+    const lava = new Tile(P).paint((x, y) => {
+      const v = at(x, y);
+      const w = Math.min(width[v.i], 3.6) + clamp(1 - v.junction / 10) * 3;
+      const c = cover(v.edge - w);
+      if (c <= 0) return null;
+      const heat = clamp(1 - v.edge / w);
+      const col = ramp(
+        [hex("#ff3b10"), hex("#ff7a1a"), hex("#ffc94a"), hex("#fff3c4")],
+        heat,
+      );
+      return [...col, c];
+    });
+    t.over(lava.blur(3), 0.7);
+    t.over(lava);
+  },
+};
+
+// LEGENDARY: Frontliner Pass level 100 or the 1% crate roll.
+
+/** Signed distance to an ellipse (approximate, good near the edge). */
+function ellipse(x: number, y: number, rx: number, ry: number): number {
+  const k = Math.hypot(x / rx, y / ry);
+  return ((k - 1) * Math.min(rx, ry)) as number;
+}
+
+/** Sovereign Aurum: a royal gold damask on deep wine. */
+const sovereignAurum: Design = {
+  P: 128,
+  draw: (t) => {
+    const P = 128;
+    // Ogee lattice: two families of sine curves, crossing every 64 px.
+    const lattice = (x: number, y: number) => {
+      const k = (2 * Math.PI) / P;
+      const s = 60 * Math.sin(k * x);
+      const slope = Math.hypot(1, 60 * k * Math.cos(k * x));
+      const d1 = Math.abs(wrapD(y - s, P)) / slope;
+      const d2 = Math.abs(wrapD(y + s, P)) / slope;
+      return Math.min(d1, d2) - 2;
+    };
+    // Medallion in a lens centred at the origin (64 wide, 128 tall), mirrored.
+    const medallion = (x0: number, y0: number) => {
+      const x = Math.abs(x0);
+      const y = y0;
+      let d = Infinity;
+      // Central jewel: a ring around a dot.
+      d = Math.min(d, Math.abs(ellipse(x, y, 7, 11)) - 1.6);
+      d = Math.min(d, ellipse(x, y, 2.6, 4));
+      // Fleur on top: three lobes over a stem.
+      d = Math.min(d, ellipse(x, y + 30, 3.4, 7));
+      d = Math.min(d, ellipse(x - 6.5, y + 25, 3, 5.2));
+      d = Math.min(d, segDist(x, y, 0, -22, 0, -13) - 1.4);
+      // Teardrop below.
+      d = Math.min(d, ellipse(x, y - 26, 4.5, 6.5));
+      d = Math.min(d, segDist(x, y, 0, 13, 0, 32) - 1.2);
+      // Side scrolls: open rings with a dot inside.
+      const sx = x - 16;
+      const sy = y + 2;
+      const ang = Math.atan2(sy, sx);
+      const open = ang > 0.4 && ang < 1.9 ? 3 : 0;
+      d = Math.min(d, Math.abs(Math.hypot(sx, sy) - 6) - 1.4 + open);
+      d = Math.min(d, Math.hypot(sx, sy) - 2);
+      // Leaves sweeping up and down from the jewel.
+      const leaf = (cx: number, cy: number, rot: number) => {
+        const c = Math.cos(rot);
+        const s = Math.sin(rot);
+        const lx = (x - cx) * c - (y - cy) * s;
+        const ly = (x - cx) * s + (y - cy) * c;
+        return ellipse(lx, ly, 2.6, 8);
+      };
+      d = Math.min(d, leaf(11, -15, 0.75), leaf(11, 18, -0.75));
+      // Dots at the lens tips.
+      d = Math.min(d, Math.hypot(x, y + 44) - 2.2, Math.hypot(x, y - 44) - 2.2);
+      return d;
+    };
+    // Lens centres: (32 + 64i, 128j) and (64i, 64 + 128j).
+    const pattern = (x: number, y: number) => {
+      const ax = wrapD(x - 32, 64);
+      const ay = wrapD(y, P);
+      const bx = wrapD(x, 64);
+      const by = wrapD(y - 64, P);
+      const inA =
+        (ax / 32) ** 2 + (ay / 64) ** 2 < (bx / 32) ** 2 + (by / 64) ** 2;
+      return Math.min(
+        lattice(x, y),
+        inA ? medallion(ax, ay) : medallion(bx, by),
+      );
+    };
+    const gold = [
+      hex("#7a4a06"),
+      hex("#c9870f"),
+      hex("#ffd34d"),
+      hex("#fff4c2"),
+    ];
+    const shade = (x: number, y: number): RGBA | null => {
+      const d = pattern(x, y);
+      const c = cover(d);
+      if (c <= 0) return null;
+      // Emboss: light from the top left on the shape's gradient.
+      const gx = pattern(x + 0.5, y) - pattern(x - 0.5, y);
+      const gy = pattern(x, y + 0.5) - pattern(x, y - 0.5);
+      const lit = clamp(0.5 - 0.5 * (gx * 0.7 + gy * 0.7) * clamp(1 + d / 2.5));
+      const depth = clamp(-d / 2.5);
+      const col = ramp(gold, lerp(lit, 0.78, depth * 0.35));
+      return [...col, c];
+    };
+    t.fill(rgba("#1c0710", 0.46));
+    // A faint darker lens inside each cell, tone on tone.
+    t.paint((x, y) => {
+      const l = lattice(x, y);
+      const c = cover(5 - l) * clamp((l - 5) / 4);
+      return c > 0 ? rgba("#3c0d1e", 0.4 * c) : null;
+    });
+    const goldTile = new Tile(P).paint(shade, 2);
+    t.over(goldTile.blur(2.5), 0.55);
+    t.over(goldTile);
+  },
+};
+
+/** The design for every catalog id (FrontlinerCatalog.ts). */
+const DESIGNS: Record<TestSkinId, Design> = {
+  field_olive: pinstripe,
+  arctic_grid: plainGrid,
+  desert_ops: polkaDots,
+  harbor_steel: checker,
+  trench_line: diagonalHatch,
+  night_vision: scanlines,
+  hazard_chevron: hazardBands,
+  marine_pixel: brickwork,
+  radar_sweep: rings,
+  zigzag_line: zigzag,
+  void_sentinel: hexCamo,
+  neon_frontline: neonChevrons,
+  obsidian_crown: carbonWeave,
+  plasma_rift: circuitry,
+  digital_camo: digitalCamo,
+  tidal_wave: tidalWaves,
+  royal_tartan: tartan,
+  dragon_scales: dragonScales,
+  argyle_diamond: argyle,
+  topo_contour: topographic,
+  inferno_vanguard: moltenCore,
+  sovereign_aurum: sovereignAurum,
+};
+
+// --- PNG encode / decode -------------------------------------------------------------
+
+const CRC_TABLE = (() => {
+  const tbl = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    tbl[n] = c >>> 0;
+  }
+  return tbl;
+})();
+function crc32(buf: Uint8Array): number {
+  let c = 0xffffffff;
+  for (const b of buf) c = CRC_TABLE[(c ^ b) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function chunk(type: string, data: Uint8Array): Buffer {
+  const out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, "ascii");
+  Buffer.from(data).copy(out, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+  return out;
+}
+
+function paeth(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+
+/** RGBA8 -> PNG, per-row filter picked by the minimum-sum heuristic. */
+function encodePng(rgba8: Uint8Array, w: number, h: number): Buffer {
+  const stride = w * 4;
+  const raw = Buffer.alloc((stride + 1) * h);
+  const cand = Array.from({ length: 5 }, () => Buffer.alloc(stride));
+  for (let y = 0; y < h; y++) {
+    const row = rgba8.subarray(y * stride, (y + 1) * stride);
+    const prev = y > 0 ? rgba8.subarray((y - 1) * stride, y * stride) : null;
+    let best = 0;
+    let bestSum = Infinity;
+    for (let f = 0; f < 5; f++) {
+      const out = cand[f];
+      let sum = 0;
+      for (let i = 0; i < stride; i++) {
+        const a = i >= 4 ? row[i - 4] : 0;
+        const b = prev ? prev[i] : 0;
+        const c = prev && i >= 4 ? prev[i - 4] : 0;
+        const pred =
+          f === 0
+            ? 0
+            : f === 1
+              ? a
+              : f === 2
+                ? b
+                : f === 3
+                  ? (a + b) >> 1
+                  : paeth(a, b, c);
+        const v = (row[i] - pred) & 255;
+        out[i] = v;
+        sum += v < 128 ? v : 256 - v;
+      }
+      if (sum < bestSum) {
+        bestSum = sum;
+        best = f;
+      }
+    }
+    raw[y * (stride + 1)] = best;
+    cand[best].copy(raw, y * (stride + 1) + 1);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw, { level: 9 })),
+    chunk("IEND", new Uint8Array(0)),
+  ]);
+}
+
+/** PNG (8-bit RGBA, non-interlaced, as written above) -> RGBA8. */
+function decodePng(png: Buffer): { w: number; h: number; px: Uint8Array } {
+  const w = png.readUInt32BE(16);
+  const h = png.readUInt32BE(20);
+  if (png[24] !== 8 || png[25] !== 6) throw new Error("not 8-bit RGBA");
+  const idat: Buffer[] = [];
+  for (let o = 8; o < png.length;) {
+    const len = png.readUInt32BE(o);
+    const type = png.toString("ascii", o + 4, o + 8);
+    if (type === "IDAT") idat.push(png.subarray(o + 8, o + 8 + len));
+    o += 12 + len;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = w * 4;
+  const px = new Uint8Array(stride * h);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)];
+    for (let i = 0; i < stride; i++) {
+      const v = raw[y * (stride + 1) + 1 + i];
+      const a = i >= 4 ? px[y * stride + i - 4] : 0;
+      const b = y > 0 ? px[(y - 1) * stride + i] : 0;
+      const c = y > 0 && i >= 4 ? px[(y - 1) * stride + i - 4] : 0;
+      const pred =
+        f === 0
+          ? 0
+          : f === 1
+            ? a
+            : f === 2
+              ? b
+              : f === 3
+                ? (a + b) >> 1
+                : paeth(a, b, c);
+      px[y * stride + i] = (v + pred) & 255;
+    }
+  }
+  return { w, h, px };
+}
+
+// --- render + check ---------------------------------------------------------------
+
+/** The design tile, repeated to 1024x1024 straight RGBA8. */
+function render(d: Design): Uint8Array {
+  if (SIZE % d.P !== 0) throw new Error(`period ${d.P} must divide ${SIZE}`);
+  const tile = new Tile(d.P);
+  d.draw(tile);
+  const out = new Uint8Array(SIZE * SIZE * 4);
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const s = ((y % d.P) * d.P + (x % d.P)) * 4;
+      const o = (y * SIZE + x) * 4;
+      const a = tile.px[s + 3];
+      // Ground alpha is never 0, so straight RGB is always defined.
+      const inv = a > 0 ? 1 / a : 0;
+      out[o] = Math.round(clamp(tile.px[s] * inv) * 255);
+      out[o + 1] = Math.round(clamp(tile.px[s + 1] * inv) * 255);
+      out[o + 2] = Math.round(clamp(tile.px[s + 2] * inv) * 255);
+      out[o + 3] = Math.max(1, Math.round(clamp(a) * 255));
+    }
+  }
+  return out;
+}
+
+/**
+ * Fails on a visible seam: the colour step across the wrap (column 1023 -> 0,
+ * row 1023 -> 0) must look like any other step inside the image, and the
+ * declared period must actually repeat. Also checks size and alpha.
+ */
+function check(id: string, png: Buffer, P: number): string[] {
+  const errs: string[] = [];
+  const { w, h, px } = decodePng(png);
+  if (w !== SIZE || h !== SIZE)
+    errs.push(`${id}: ${w}x${h}, expected ${SIZE}x${SIZE}`);
+  const at = (x: number, y: number, c: number) =>
+    px[(mod(y, h) * w + mod(x, w)) * 4 + c];
+  const step = (x0: number, y0: number, x1: number, y1: number) => {
+    let s = 0;
+    for (let c = 0; c < 4; c++) s += Math.abs(at(x0, y0, c) - at(x1, y1, c));
+    return s;
+  };
+  let wrap = 0;
+  let inner = 0;
+  for (let i = 0; i < SIZE; i++) {
+    wrap += step(SIZE - 1, i, 0, i) + step(i, SIZE - 1, i, 0);
+    inner +=
+      step(SIZE / 2 - 1, i, SIZE / 2, i) + step(i, SIZE / 2 - 1, i, SIZE / 2);
+  }
+  if (wrap > inner * 1.25 + SIZE)
+    errs.push(`${id}: seam at the wrap (${wrap} vs ${inner})`);
+  for (let k = 0; k < 4000; k++) {
+    const x = (k * 7919) % SIZE;
+    const y = (k * 104729) % SIZE;
+    for (let c = 0; c < 4; c++) {
+      if (at(x, y, c) !== at(x + P, y, c) || at(x, y, c) !== at(x, y + P, c)) {
+        errs.push(`${id}: does not repeat every ${P} px at ${x},${y}`);
+        k = Infinity;
+        break;
+      }
+    }
+  }
+  let minA = 255;
+  for (let i = 3; i < px.length; i += 4) minA = Math.min(minA, px[i]);
+  if (minA === 0) errs.push(`${id}: fully transparent pixels`);
+  return errs;
+}
 
 // --- main ----------------------------------------------------------------------
 
@@ -896,28 +1221,36 @@ const outDir = join(root, "resources/images/skins/test");
 mkdirSync(outDir, { recursive: true });
 
 const args = process.argv.slice(2);
-const keepSvg = args.includes("--svg");
+const checkOnly = args.includes("--check");
 const only = args.filter((a) => !a.startsWith("--"));
 const ids = TEST_SKIN_IDS.filter(
   (id) => only.length === 0 || only.includes(id),
 );
 
-const browser = await webkit.launch();
-try {
-  const page = await browser.newPage({
-    viewport: { width: SIZE, height: SIZE },
-    deviceScaleFactor: 1,
-  });
-  for (const id of ids) {
-    const svgText = compose(id, DESIGNS[id]());
-    if (keepSvg) writeFileSync(join(outDir, `${id}.svg`), svgText);
-    await page.setContent(
-      `<!doctype html><html><body style="margin:0;background:#000">${svgText}</body></html>`,
-    );
-    const png = await page.locator("svg").first().screenshot({ type: "png" });
-    writeFileSync(join(outDir, `${id}.png`), png);
-    console.log(`wrote resources/images/skins/test/${id}.png`);
+const errors: string[] = [];
+for (const id of ids) {
+  const design = DESIGNS[id];
+  if (!design) {
+    errors.push(`${id}: no design in scripts/genTestSkinTextures.ts`);
+    continue;
   }
-} finally {
-  await browser.close();
+  const file = join(outDir, `${id}.png`);
+  let png: Buffer;
+  if (checkOnly) {
+    png = readFileSync(file);
+  } else {
+    png = encodePng(render(design), SIZE, SIZE);
+    writeFileSync(file, png);
+    console.log(
+      `wrote resources/images/skins/test/${id}.png (${Math.round(png.length / 1024)} KB, period ${design.P})`,
+    );
+  }
+  errors.push(...check(id, png, design.P));
 }
+if (errors.length) {
+  for (const e of errors) console.error(e);
+  process.exit(1);
+}
+console.log(
+  `checked ${ids.length} skin texture(s): seamless, ${SIZE}x${SIZE} RGBA`,
+);

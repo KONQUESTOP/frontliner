@@ -106,6 +106,14 @@ export class MobileNavBar extends LitElement {
               class="text-[10px] leading-tight text-white/40 text-center"
               data-i18n="main.copyright"
             ></div>
+            <!-- AGPL §13 source offer: players can get this game's source. -->
+            <a
+              href="https://github.com/KONQUESTOP/frontliner"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-[10px] leading-tight text-white/40 hover:text-white/70 underline"
+              data-i18n="main.source_code"
+            ></a>
           </div>
         </div>
         <!-- Mobile Navigation Menu Items (same order as the desktop bar) -->

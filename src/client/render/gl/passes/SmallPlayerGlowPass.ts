@@ -34,13 +34,19 @@ const SET_TEX_WIDTH = getPaletteSize(); // 1 px per owner smallID
  * `blurPasses` (default 1) widens the aura by repeating the separable blur;
  * `pulseFloor` (0-1, default 0) is the dimmest point of the breathing pulse,
  * so a glow that must always read never fades out completely.
+ * `tileScale` (1-4, default 4) is how many map tiles one bloom cell covers:
+ * smaller = a finer, narrower aura (the blur kernel is a few cells wide).
+ * `inside` (default false) clips the aura to the territory: a band just
+ * inside the border, nothing drawn over neighbours.
  */
 export type GlowSettings = RenderSettings["smallPlayerGlow"] & {
   edge?: number;
   blurPasses?: number;
   pulseFloor?: number;
+  tileScale?: number;
+  inside?: boolean;
 };
-const BLOOM_TILE_SCALE = 4; // bloom buffers run at 1/scale tile resolution
+const DEFAULT_BLOOM_TILE_SCALE = 4; // bloom buffers run at 1/scale tile resolution
 
 export class SmallPlayerGlowPass {
   private gl: WebGL2RenderingContext;
@@ -60,6 +66,7 @@ export class SmallPlayerGlowPass {
   private uGlowColor: WebGLUniformLocation;
   private uIntensity: WebGLUniformLocation;
   private uEdge: WebGLUniformLocation;
+  private uInside: WebGLUniformLocation;
 
   private setTex: WebGLTexture;
   private targetA: RenderTarget;
@@ -84,13 +91,17 @@ export class SmallPlayerGlowPass {
     this.mapW = mapW;
     this.mapH = mapH;
     this.tileTex = tileTex;
+    const tileScale = Math.max(
+      1,
+      Math.min(4, (settings.tileScale ?? DEFAULT_BLOOM_TILE_SCALE) | 0),
+    );
 
     this.extractProg = createProgram(
       gl,
       fullscreenNoUvVertSrc,
       shaderSrc(extractFragSrc, {
         ...TILE_DEFINES,
-        TILE_SCALE: BLOOM_TILE_SCALE,
+        TILE_SCALE: tileScale,
       }),
       "SmallPlayerGlowPass.extractProg",
     );
@@ -123,6 +134,7 @@ export class SmallPlayerGlowPass {
     this.uGlowColor = gl.getUniformLocation(this.compositeProg, "uGlowColor")!;
     this.uIntensity = gl.getUniformLocation(this.compositeProg, "uIntensity")!;
     this.uEdge = gl.getUniformLocation(this.compositeProg, "uEdge")!;
+    this.uInside = gl.getUniformLocation(this.compositeProg, "uInside")!;
     gl.useProgram(this.compositeProg);
     gl.uniform1i(gl.getUniformLocation(this.compositeProg, "uTex"), 0);
 
@@ -139,8 +151,8 @@ export class SmallPlayerGlowPass {
     // ceil (not floor) so a partial tile block at the map's right/bottom edge
     // still gets a bloom cell — otherwise an edge player on a map whose size
     // isn't a multiple of the scale gets no glow.
-    const bw = Math.max(1, Math.ceil(mapW / BLOOM_TILE_SCALE));
-    const bh = Math.max(1, Math.ceil(mapH / BLOOM_TILE_SCALE));
+    const bw = Math.max(1, Math.ceil(mapW / tileScale));
+    const bh = Math.max(1, Math.ceil(mapH / tileScale));
     this.targetA = createRenderTarget(gl, bw, bh);
     this.targetB = createRenderTarget(gl, bw, bh);
     this.mapVao = createMapQuad(gl, mapW, mapH);
@@ -252,6 +264,7 @@ export class SmallPlayerGlowPass {
       // barely visible.
       gl.uniform1f(this.uIntensity, s.alpha * pulse * strength);
       gl.uniform1f(this.uEdge, Math.min(1, Math.max(0, s.edge ?? 0)));
+      gl.uniform1f(this.uInside, s.inside ? 1 : 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, a.tex);
       gl.bindVertexArray(this.mapVao);

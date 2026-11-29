@@ -176,7 +176,10 @@ export class LangSelector extends LitElement {
         throw new Error(`Failed to fetch language ${lang}: ${response.status}`);
       }
       const language = (await response.json()) as Record<string, any>;
-      const flat = flattenTranslations(language);
+      const flat = dropUpstreamText(
+        flattenTranslations(language),
+        this.languageCache.get("en") ?? flattenTranslations(en),
+      );
       this.languageCache.set(lang, flat);
       return flat;
     } catch (err) {
@@ -302,7 +305,6 @@ export class LangSelector extends LitElement {
       "level-badge",
       "game-xp-panel",
       "past-game-xp-card",
-      "news-modal",
       "account-modal",
       "game-stats-modal",
       "player-profile-modal",
@@ -312,13 +314,12 @@ export class LangSelector extends LitElement {
       "effects-grid",
       "token-login",
       "tribes-panel",
-      "streaming-now",
       "tutorial-panel",
       // Re-sends its strings to the clan map frame.
       "clan-map-view",
     ];
 
-    document.title = this.translateText("main.title") ?? document.title;
+    document.title = this.translateText("main.page_title") ?? document.title;
 
     document.querySelectorAll("[data-i18n]").forEach((element) => {
       const key = element.getAttribute("data-i18n");
@@ -444,6 +445,28 @@ export class LangSelector extends LitElement {
       </button>
     `;
   }
+}
+
+// The Crowdin locale files are upstream's and still name OpenFront or link to
+// outside sites in places where the English text no longer does. Those
+// entries are dropped so the key falls back to the Frontliner English text;
+// the locale files themselves are never edited (CLAUDE.md). Entries whose
+// English also matches (the AGPL copyright line) are kept.
+const UPSTREAM_TEXT = /open ?front|https?:\/\/|www\./i;
+function dropUpstreamText(
+  flat: Record<string, string>,
+  english: Record<string, string>,
+): Record<string, string> {
+  for (const key of Object.keys(flat)) {
+    const englishText = english[key];
+    if (
+      UPSTREAM_TEXT.test(flat[key]) &&
+      (englishText === undefined || !UPSTREAM_TEXT.test(englishText))
+    ) {
+      delete flat[key];
+    }
+  }
+  return flat;
 }
 
 function flattenTranslations(

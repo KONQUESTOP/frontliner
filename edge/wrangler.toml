@@ -53,6 +53,13 @@ database_name = "frontliner"
 database_id = "ae764892-f0b8-4951-8f62-814363080188"
 migrations_dir = "migrations"
 
+# The public archive of finished games (edge/src/core/gameArchive.ts):
+# "game:<gameID>" -> gzip JSON record for 30 days, for the Stats page and
+# replays. Free plan: 1 GB, 1,000 writes and 100k reads a day.
+[[kv_namespaces]]
+binding = "GAME_ARCHIVE"
+id = "aa68c2187870476093b16f83f2d067cb"
+
 [[durable_objects.bindings]]
 name = "GAME_ROOM"
 class_name = "GameRoom"

@@ -42,7 +42,12 @@ const CROWDED_PLAYER_COUNT = 125;
 // lobbies on offer at any moment are never all locked. Must stay coprime with
 // the 3-type ffa/team/special scheduling cycle (MasterLobbyService), or the
 // trusted slot aliases onto a single game type.
-const TRUSTED_PUBLIC_EVERY = 7;
+//
+// 0 = off. On Frontliner "trusted" means a Verified account (JoinFlow), and
+// public lobbies are open to Guests and Members: a trusted-only rotation
+// would lock a slice of them, and admit nobody while few are verified. Set
+// it back to a value coprime with 3 (e.g. 7) once enough players are.
+const TRUSTED_PUBLIC_EVERY: number = 0;
 
 // Trusted-only lobbies draw from a much smaller pool of eligible accounts, so
 // cap them well below the open-lobby sizes to keep them filling and starting.
@@ -185,7 +190,8 @@ export class MapPlaylist {
 
   public async gameConfig(type: ScheduledPublicGameType): Promise<GameConfig> {
     this.scheduled++;
-    const trusted = this.scheduled % TRUSTED_PUBLIC_EVERY === 0;
+    const trusted =
+      TRUSTED_PUBLIC_EVERY > 0 && this.scheduled % TRUSTED_PUBLIC_EVERY === 0;
     const config = await this.rollConfig(type, trusted);
     if (trusted) {
       config.trusted = true;
@@ -679,7 +685,10 @@ export class MapPlaylist {
     type: ScheduledPublicGameType,
     weights: MapWeights = this.weights,
   ): GameMapType[] {
-    const rand = new PseudoRandom(Date.now());
+    // A fresh random seed per playlist. Not Date.now(): on Cloudflare Workers
+    // the clock is frozen within a request, so every queue built in the same
+    // request got the same seed and the same map order (all lobbies on one map).
+    const rand = new PseudoRandom(Math.floor(Math.random() * 0x7fffffff));
     const maps = this.buildMapsList(type, weights, rand);
     const playlist: GameMapType[] = [];
 

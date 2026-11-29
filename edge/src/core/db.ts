@@ -19,6 +19,8 @@ export interface UserRow {
   rl_tokens: number;
   rl_at: number;
   created_ip_hash: string | null;
+  /** 1 for an admin-created bot account (migration 0010). Internal only. */
+  is_bot?: number;
 }
 
 export interface IdentityRow {
@@ -229,6 +231,47 @@ export interface BoardCacheRow {
   key: string;
   json: string;
   at: number;
+}
+
+export type AccountVerificationStatus =
+  | "none"
+  | "verified"
+  | "needs_review"
+  | "revoked";
+
+/** 0008: one row per evaluated account (a missing row reads as 'none'). */
+export interface AccountVerificationRow {
+  user_id: string;
+  status: AccountVerificationStatus;
+  source: "auto" | "admin" | null;
+  email_verified: Bool01 | null;
+  games: number;
+  evaluated_at: number | null;
+  verified_at: number | null;
+  review_since: number | null;
+  decided_at: number | null;
+  decided_by: string | null;
+  reason: string | null;
+  /** 0009: why it is in needs_review (admins only). */
+  review_reason: VerificationReviewReason | null;
+  /** 0009: 1 = every sign-in so far came from a hosting / VPN network. */
+  network_risk: Bool01 | null;
+}
+
+export type VerificationReviewReason =
+  | "device"
+  | "network"
+  | "linked_later"
+  | "discord_block"
+  | "network_risk";
+
+/** 0008: salted anti-alt signals (never a raw IP or device id). */
+export interface AccountSignalRow {
+  user_id: string;
+  kind: "ip" | "dev";
+  hash: string;
+  first_at: number;
+  last_at: number;
 }
 
 // --- Ids ------------------------------------------------------------------------------

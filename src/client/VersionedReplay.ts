@@ -8,14 +8,17 @@
 // simulates the game with the rules it was played under.
 
 import { GameID } from "@openfront/engine-api/Schemas";
+import { isFrontlinerApi } from "./FrontlinerFlag";
 
 // Canonical replay URL for a game. The replay host derives from the JWT
 // audience exactly like getApiBase() derives api.<audience>. Null in dev
-// (localhost audience), where no replay host exists.
+// (localhost audience), where no replay host exists, and on Frontliner, which
+// serves no versioned shells: a record from another build is not replayable.
 export function versionedReplayUrl(
   audience: string,
   gameID: GameID,
 ): string | null {
+  if (isFrontlinerApi()) return null;
   if (audience === "" || audience === "localhost") return null;
   return `https://replay.${audience}/${gameID}`;
 }

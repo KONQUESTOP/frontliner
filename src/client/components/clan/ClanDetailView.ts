@@ -22,6 +22,7 @@ import {
   fetchCosmetics,
   refreshStaleCosmetics,
 } from "../../Cosmetics";
+import { isFrontlinerApi } from "../../FrontlinerFlag";
 import { translateText } from "../../Utils";
 import "../ConfirmDialog";
 import "../CopyButton";
@@ -119,7 +120,7 @@ export class ClanDetailView extends LitElement {
     const knownRole = this.myClanRoles.get(this.clanTag);
     this.myRole = knownRole ?? null;
     this.discordMeta = null;
-    if (this.cachedClan?.discordUrl) {
+    if (this.cachedClan?.discordUrl && !isFrontlinerApi()) {
       void this.loadDiscordMeta(
         this.cachedClan.discordUrl,
         this.clanTag,
@@ -226,7 +227,7 @@ export class ClanDetailView extends LitElement {
 
     this.selectedClan = detail;
     this.discordMeta = null;
-    if (detail.discordUrl) {
+    if (detail.discordUrl && !isFrontlinerApi()) {
       void this.loadDiscordMeta(detail.discordUrl, this.clanTag, gen);
     }
     this.affiliateCode = null;
@@ -599,7 +600,8 @@ export class ClanDetailView extends LitElement {
       }
     `;
 
-    if (clan.discordUrl) {
+    // Frontliner shows no external links: the clan Discord card is hidden.
+    if (clan.discordUrl && !isFrontlinerApi()) {
       // Two-column on desktop: description + stats on the left, the Discord
       // card as a sidebar on the right, with the actions as a full-width
       // footer below both. Footer (rather than inside the left column) so the

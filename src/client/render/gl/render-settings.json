@@ -361,8 +361,10 @@
     "pulseSpeed": 0.004,
     "strength": 0.75,
     "edge": 0.85,
-    "blurPasses": 3,
-    "pulseFloor": 0.55
+    "blurPasses": 1,
+    "pulseFloor": 0.55,
+    "tileScale": 1,
+    "inside": true
   },
   "altView": {
     "gridFontSize": 24,

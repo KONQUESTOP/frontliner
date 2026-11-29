@@ -194,10 +194,18 @@ export interface GameServerDeps {
   //   minWinnerVoteTurn       winner votes before this turn are ignored
   //   maxSeatsPerIp           seats one IP may hold in a non-public game
   //                           (public games always allow 3)
+  //   seatExempt              a client the per-IP seat cap neither limits
+  //                           nor counts (the edge's bot accounts)
   msgRateLimiter?: () => Pick<ClientMsgRateLimiter, "check">;
   maxRetainedIntentBytes?: number;
   minWinnerVoteTurn?: number;
   maxSeatsPerIp?: number;
+  seatExempt?: (client: Client) => boolean;
+  //   voteIdentity            who a client counts as in winner/stats votes
+  //                           (default: its IP). Lets server-trusted clients,
+  //                           e.g. admin-created bot accounts sharing one IP,
+  //                           each count as their own voter.
+  voteIdentity?: (client: Client) => string;
 }
 
 // Hashes are only accepted for the last this many turns (and none ahead of
@@ -521,6 +529,10 @@ export class GameServer {
     }
   }
 
+  // The identity a client votes as (see GameServerDeps.voteIdentity).
+  private readonly voteId = (client: Client): string =>
+    this.deps.voteIdentity?.(client) ?? client.ip;
+
   private isKicked(clientID: ClientID): boolean {
     const persistentID = this.clients.get(clientID)?.persistentID;
     return persistentID !== undefined && this.clients.isKicked(persistentID);
@@ -679,13 +691,19 @@ export class GameServer {
       this.gameConfig.gameType === GameType.Public
         ? 3
         : this.deps.maxSeatsPerIp;
+    const seatExempt = this.deps.seatExempt ?? (() => false);
     if (
       this.deps.env() !== GameEnv.Dev &&
       seatsPerIp !== undefined &&
+      !seatExempt(client) &&
       this.clients
         .active()
-        .filter((c) => c.ip === client.ip && c.clientID !== client.clientID)
-        .length >= seatsPerIp
+        .filter(
+          (c) =>
+            c.ip === client.ip &&
+            c.clientID !== client.clientID &&
+            !seatExempt(c),
+        ).length >= seatsPerIp
     ) {
       this.log.warn("cannot add client, too many seats on one ip", {
         clientID: client.clientID,
@@ -2468,10 +2486,10 @@ export class GameServer {
       return;
     }
 
-    const activeUniqueIPs = this.clients.votingUniqueIPs();
+    const activeUniqueIPs = this.clients.votingUniqueIPs(this.voteId);
     const { key: winnerKey, votes } = this.winnerVote.cast(
       clientMsg,
-      client.ip,
+      this.voteId(client),
     );
     client.reportedVote = { winner: clientMsg.winner, key: winnerKey };
 
@@ -2508,7 +2526,7 @@ export class GameServer {
     if (this.winnerVote.winner() !== null || this.ended) {
       return;
     }
-    const activeIPs = new Set(this.clients.active().map((c) => c.ip));
+    const activeIPs = new Set(this.clients.active().map(this.voteId));
     const result = this.winnerVote.tallyAmong(activeIPs);
     if (result === null) {
       return;
@@ -2535,9 +2553,9 @@ export class GameServer {
     }
     this.liveStatsVote.cast(
       client.clientID,
-      client.ip,
+      this.voteId(client),
       clientMsg.stats,
-      this.clients.votingUniqueIPs(),
+      this.clients.votingUniqueIPs(this.voteId),
     );
   }
 

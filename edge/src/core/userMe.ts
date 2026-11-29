@@ -1,9 +1,10 @@
 // GET /users/@me, built from D1 in one batch of reads (§5.1). The GameRoom
-// calls it in-process at join (§4.5), so it must stay cheap: 9 indexed
+// calls it in-process at join (§4.5), so it must stay cheap: 10 indexed
 // SELECTs, one round trip.
 
 import type { UserMeResponse } from "@openfront/shared/ApiSchemas";
 import { SEASONS, skinFlare } from "@openfront/shared/FrontlinerCatalog";
+import { ownedExtraFlares } from "@openfront/shared/FrontlinerCosmetics";
 import {
   levelForXp,
   RANKED_MAX_LEVEL,
@@ -12,6 +13,7 @@ import {
 } from "@openfront/shared/FrontlinerRewards";
 import type { BuildUserMe } from "./contracts";
 import type {
+  AccountVerificationRow,
   ClanMemberRow,
   IdentityRow,
   PlayerStatsRow,
@@ -20,6 +22,7 @@ import type {
   UserRow,
   WalletRow,
 } from "./db";
+import { verificationJson } from "./verification";
 
 type ClanJoin = Pick<ClanMemberRow, "tag" | "role" | "joined_at"> & {
   name: string;
@@ -47,6 +50,7 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
     stats,
     ranked,
     seasons,
+    verifications,
   ] = await db.batch([
     q(`SELECT * FROM users WHERE id = ?`, userId),
     q(`SELECT * FROM identities WHERE user_id = ? ORDER BY linked_at`, userId),
@@ -82,6 +86,7 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
       userId,
       now,
     ),
+    q(`SELECT * FROM account_verification WHERE user_id = ?`, userId),
   ]);
 
   const user = users.results[0] as UserRow | undefined;
@@ -118,6 +123,15 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
     xpPerLevel: seasonRow?.xp_per_level ?? fallback.xpPerLevel,
   };
   const bpXp = seasonRow?.bp_xp ?? 0;
+  const bpLevel = levelForXp(bpXp, season.xpPerLevel, season.maxLevel);
+  const bpPremium = seasonRow?.bp_premium === 1;
+
+  const verification = verificationJson(
+    (verifications.results[0] as AccountVerificationRow | undefined) ?? null,
+    discord?.provider_user_id ?? null,
+    user.role,
+    now,
+  );
 
   const me: UserMeResponse = {
     user: {
@@ -145,10 +159,21 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
       publicId: user.public_id,
       adfree: true,
       canCreatePublicLobbies: false,
+      trustTier: verification.verified ? "trusted" : "untrusted",
+      verification,
       username: user.username,
-      flares: (skins.results as Array<{ skin_id: string }>).map((s) =>
-        skinFlare(s.skin_id),
-      ),
+      flares: [
+        ...(skins.results as Array<{ skin_id: string }>).map((s) =>
+          skinFlare(s.skin_id),
+        ),
+        // The prototype flags, crowns and effects this progress unlocks
+        // (derived, never stored: FrontlinerCosmetics.ts).
+        ...ownedExtraFlares({
+          passLevel: bpLevel,
+          passPremium: bpPremium,
+          rankedLevel: rankedTrack.level,
+        }),
+      ],
       achievements: { singleplayerMap: [], player: [] },
       leaderboard,
       currency: { soft: wallet?.caps ?? 0, hard: 0 },
@@ -169,9 +194,9 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
       frontliner: {
         season: season.id,
         bp: {
-          level: levelForXp(bpXp, season.xpPerLevel, season.maxLevel),
+          level: bpLevel,
           xp: xpIntoLevel(bpXp, season.xpPerLevel, season.maxLevel),
-          premium: seasonRow?.bp_premium === 1,
+          premium: bpPremium,
         },
         tickets: {
           common: wallet?.common_tickets ?? 0,

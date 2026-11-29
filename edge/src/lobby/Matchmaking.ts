@@ -324,7 +324,7 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
     const userId = auth.persistentId;
     const mode = this.mode!;
     const statsMode = mode === "2v2" ? "2v2" : mode === "1v1" ? "1v1" : "ffa";
-    const [user, stats, clan] = await this.env.DB.batch<
+    const [user, stats, clan, verification] = await this.env.DB.batch<
       Record<string, unknown>
     >([
       this.env.DB.prepare(
@@ -336,6 +336,9 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
       this.env.DB.prepare(
         `SELECT tag FROM clan_members WHERE user_id = ?`,
       ).bind(userId),
+      this.env.DB.prepare(
+        `SELECT status FROM account_verification WHERE user_id = ?`,
+      ).bind(userId),
     ]);
     const u = user.results[0] as
       | { public_id: string; role: string; deleted_at: number | null }
@@ -346,6 +349,13 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
     }
     if (u.role === "banned" || auth.claims.role === "banned") {
       ws.close(CloseCode.Banned, CloseReason.Banned);
+      return;
+    }
+    // Ranked (every queue here) is for Verified accounts only.
+    const status = (verification.results[0] as { status: string } | undefined)
+      ?.status;
+    if (status !== "verified" || u.role === "flagged") {
+      ws.close(CloseCode.NotTrusted, CloseReason.NotTrusted);
       return;
     }
     let clanTag: string | undefined;
