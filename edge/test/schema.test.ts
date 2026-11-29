@@ -70,10 +70,10 @@ describe("migrations", () => {
       .prepare(
         `EXPLAIN QUERY PLAN
          SELECT s.user_id FROM player_stats s JOIN users u ON u.id = s.user_id
-          WHERE s.mode = ? AND s.wins + s.losses >= 5 AND s.wins + s.losses >= ?
+          WHERE s.mode = ? AND s.wins + s.losses >= 3 AND s.wins + s.losses >= ?
           ORDER BY s.elo DESC LIMIT 100`,
       )
-      .bind("1v1", 5)
+      .bind("1v1", 3)
       .all<{ detail: string }>();
     const details = plan.results.map((r) => r.detail).join(" | ");
     expect(details).toContain("player_stats_ladder");

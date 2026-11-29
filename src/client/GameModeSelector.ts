@@ -398,6 +398,12 @@ export class GameModeSelector extends LitElement {
   // (past its 1s floor), so this is what stops a player leaning on it.
   @state() private retryCoolingDown = false;
   private retryCooldownTimer: number | undefined;
+  /**
+   * Repaints the lobby countdowns once a second. They are derived from the
+   * lobbies' startsAt, but the lobby feed only pushes on change, so without
+   * this the pills froze between updates.
+   */
+  private countdownTimer: number | undefined;
   // An update/drain signal arrived during a lobby wait; prompt on leave-lobby.
   private updateDeferred = false;
 
@@ -465,6 +471,9 @@ export class GameModeSelector extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     this.defaultLobbyTime = ClientEnv.gameCreationRate() / 1000;
+    this.countdownTimer ??= window.setInterval(() => {
+      if (!document.hidden && this.lobbies !== null) this.requestUpdate();
+    }, 1000);
     window.addEventListener(
       "username-validity-change",
       this.handleValidityChange,
@@ -513,6 +522,8 @@ export class GameModeSelector extends LitElement {
   }
 
   disconnectedCallback() {
+    window.clearInterval(this.countdownTimer);
+    this.countdownTimer = undefined;
     this.stop();
     this.inLobby = false;
     this.joiningLobbyId = null;

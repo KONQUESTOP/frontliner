@@ -66,9 +66,9 @@ describe("/leaderboard/ranked", () => {
     await setStats(unverified, "1v1", 9, 0, 1600); // a Member: not placed
     await setStats(hi, "1v1", 6, 0, 1210.4);
     await setStats(mid, "1v1", 3, 2, 1005);
-    await setStats(few, "1v1", 3, 1, 1300); // 4 games: hidden
-    await setStats(ffa, "ffa", 4, 6, 1040); // 10 games: shown
-    await setStats(ffaFew, "ffa", 4, 5, 1100); // 9: hidden
+    await setStats(few, "1v1", 1, 1, 1300); // 2 games: hidden
+    await setStats(ffa, "ffa", 2, 1, 1040); // 3 games: shown
+    await setStats(ffaFew, "ffa", 1, 1, 1100); // 2: hidden
     const deleted = await createUser({ verified: true });
     await setStats(deleted, "1v1", 9, 9, 1500);
     await env.DB.prepare(`UPDATE users SET deleted_at = 1 WHERE id = ?`)

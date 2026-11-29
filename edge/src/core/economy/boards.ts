@@ -19,7 +19,7 @@ export const LADDER_PAGE_SIZE = 50;
 /** Rows kept per cached ladder (20 pages). */
 export const LADDER_MAX_ROWS = 1000;
 /** Minimum games to appear: Elo ladders and the FFA ladder. */
-export const LADDER_MIN_GAMES = { "1v1": 5, "2v2": 5, ffa: 10 } as const;
+export const LADDER_MIN_GAMES = { "1v1": 3, "2v2": 3, ffa: 3 } as const;
 export type LadderMode = keyof typeof LADDER_MIN_GAMES;
 export const LADDER_MODES = ["1v1", "2v2", "ffa"] as const;
 export const SKILL_MODES = ["1v1", "2v2", "ffa", "all"] as const;
