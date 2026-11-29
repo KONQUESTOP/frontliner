@@ -62,7 +62,12 @@ process.on("SIGTERM", () => (stopping = true));
 // --- supervisor IPC (optional) ----------------------------------------------
 
 /** What the supervisor has this bot do next (run.ts rounds). */
-type Plan = { kind: "public" } | { kind: "ranked"; mode: RankedMode };
+type Plan =
+  | { kind: "public"; lobbyType?: string }
+  | { kind: "ranked"; mode: RankedMode };
+/** Public lobby type the current round asked for (null = any). */
+let roundLobbyType: string | null = null;
+let lobbyMisses = 0;
 
 type Reply =
   | { type: "claim_result"; reqId: number; ok: boolean }
@@ -125,7 +130,16 @@ async function sleepUnlessStopping(ms: number): Promise<void> {
 }
 
 async function findLobby(target: TargetInfo): Promise<LobbyChoice | null> {
-  const all = joinable(await fetchLobbies(target), types);
+  let all = joinable(await fetchLobbies(target), types);
+  // Stick to this round's lobby type; after a few empty looks take any.
+  if (roundLobbyType !== null && lobbyMisses < 6) {
+    const want = all.filter((l) => l.type === roundLobbyType);
+    if (want.length === 0) {
+      lobbyMisses++;
+      return null;
+    }
+    all = want;
+  }
   if (all.length === 0) return null;
   // Mostly FFA, sometimes teams; prefer lobbies that already have people.
   const ordered = [...all].sort(
@@ -137,7 +151,13 @@ async function findLobby(target: TargetInfo): Promise<LobbyChoice | null> {
       rand(-0.6, 0.6),
   );
   for (const l of ordered) {
-    if (l.type === "team" && types.length > 1 && chance(0.4)) continue;
+    if (
+      roundLobbyType === null &&
+      l.type === "team" &&
+      types.length > 1 &&
+      chance(0.4)
+    )
+      continue;
     if (await claim(l)) return l;
   }
   return null;
@@ -219,6 +239,9 @@ async function main(): Promise<void> {
         }
         // A public cycle (or a ranked queue that found nobody): look for a
         // lobby until one is joined, without asking for a new plan.
+        roundLobbyType =
+          plan.kind === "public" ? (plan.lobbyType ?? null) : null;
+        lobbyMisses = 0;
         pendingPublic = true;
       }
       const lobby = await findLobby(target);

@@ -66,6 +66,9 @@ let groupGame: string | null = null;
 let groupSince = 0;
 const GROUP_WINDOW_MS = 4 * 60_000;
 const ranked = argv.includes("--ranked");
+const publicTypes = (argValue(argv, "--types") ?? "ffa,team,special").split(
+  ",",
+);
 const rankedShare = Math.min(
   1,
   Math.max(0, Number(argValue(argv, "--ranked-share") ?? 0.5)),
@@ -118,7 +121,10 @@ function slog(msg: string, extra?: Record<string, unknown>): void {
 // --round-wait-s (a bot stuck in a long game is not waited for). So the bots
 // that queue for ranked together are the ones ready at the same time.
 
-type Plan = { kind: "public" } | { kind: "ranked"; mode: RankedMode };
+type PublicType = "ffa" | "team" | "special";
+type Plan =
+  | { kind: "public"; lobbyType?: PublicType }
+  | { kind: "ranked"; mode: RankedMode };
 interface Round {
   n: number;
   plans: Map<string, Plan>;
@@ -126,9 +132,6 @@ interface Round {
 }
 let round: Round | null = null;
 let roundSeq = 0;
-let rankedRounds = 0;
-// Error diffusion: share 0.5 alternates ranked and public rounds.
-let rankedDebt = 0;
 // bot key -> its pending "next" request
 const waitingNext = new Map<
   string,
@@ -143,18 +146,27 @@ function shuffle<T>(xs: T[]): T[] {
   return xs;
 }
 
-/** The plans of a new round over these bots (ready ones first). */
+/**
+ * The plans of a new round over these bots (ready ones first). Each round
+ * picks at random what everyone plays next: ranked 1v1, ranked 2v2, or a
+ * public FFA / Team / Special lobby (owner: "randomly choose what to play").
+ * --ranked-share still weights ranked vs public rounds.
+ */
 function planRound(ready: string[], busy: string[]): Map<string, Plan> {
   const plans = new Map<string, Plan>();
   const all = [...shuffle([...ready]), ...shuffle([...busy])];
-  rankedDebt += rankedShare;
-  const isRanked = rankedDebt >= 1 - 1e-9;
+  const isRanked = ranked && Math.random() < rankedShare;
   if (!isRanked) {
-    for (const k of all) plans.set(k, { kind: "public" });
+    const lobbyTypes = (["ffa", "team", "special"] as const).filter((t) =>
+      publicTypes.includes(t),
+    );
+    const lobbyType =
+      lobbyTypes[Math.floor(Math.random() * lobbyTypes.length)] ?? "ffa";
+    for (const k of all) plans.set(k, { kind: "public", lobbyType });
     return plans;
   }
-  rankedDebt -= 1;
-  let mode = rankedModes[rankedRounds++ % rankedModes.length];
+  let mode =
+    rankedModes[Math.floor(Math.random() * rankedModes.length)] ?? "1v1";
   // A 2v2 needs four bots ready now; otherwise this round is 1v1.
   if (mode === "2v2" && ready.length < 4) mode = "1v1";
   if (mode === "2v2") {
@@ -187,7 +199,7 @@ function maybeStartRound(): void {
     plans: Object.fromEntries(
       [...round.plans].map(([k, p]) => [
         k,
-        p.kind === "public" ? "public" : p.mode,
+        p.kind === "public" ? `public:${p.lobbyType ?? "any"}` : p.mode,
       ]),
     ),
     waitingFor: busy,
