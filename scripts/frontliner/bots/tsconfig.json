@@ -1,0 +1,12 @@
+// Typecheck the bot runner: npx tsc --noEmit -p scripts/frontliner/bots
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "resources/*": ["../../../resources/*"],
+      "src/*": ["../../../src/*"]
+    },
+    "types": ["node"]
+  },
+  "include": ["./*.ts"]
+}
