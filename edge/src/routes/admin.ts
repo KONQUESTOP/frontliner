@@ -10,6 +10,7 @@ import {
 import { z } from "zod";
 import { createBot, listBots, mintBotToken } from "../core/bots";
 import { lobbyDirectoryStub } from "../core/contracts";
+import { all } from "../core/db";
 import { adminGrant, createSeason } from "../core/economy/admin";
 import {
   adminDecide,
@@ -17,7 +18,8 @@ import {
   adminRestore,
   listReview,
 } from "../core/verification";
-import { json, readJson, requireAdmin, type Router } from "../http";
+import { HttpError, json, readJson, requireAdmin, type Router } from "../http";
+import { register as registerHostSession } from "./hostSession";
 
 /** Admin verification answers are never cached (they name accounts). */
 function noStore(res: Response): Response {
@@ -37,7 +39,55 @@ const BotTokenSchema = z
     message: "publicId or username required",
   });
 
+/** scripts/frontliner/makeAdmin.ts: give (or take back) the admin role. */
+const RoleSchema = z
+  .object({
+    publicId: z.string().min(1).max(32).optional(),
+    username: z.string().min(1).max(64).optional(),
+    role: z.enum(["admin", "user"]),
+  })
+  .refine((b) => b.publicId !== undefined || b.username !== undefined, {
+    message: "publicId or username required",
+  });
+
 export function register(r: Router): void {
+  // The host-panel lock: /papi/admin/host-unlock, host-lock, host-status.
+  registerHostSession(r);
+
+  // Only the ADMIN_API_KEY sets roles (so no host session applies here): an admin account cannot make admins.
+  r.post("/papi/admin/role", async (c) => {
+    const actor = await requireAdmin(c);
+    if (actor.kind !== "api_key") throw new HttpError(403, "api_key_only");
+    const body = await readJson(c.req, RoleSchema);
+    const rows = await all<{
+      id: string;
+      public_id: string;
+      username: string | null;
+      role: string;
+    }>(
+      c.env.DB,
+      `SELECT id, public_id, username, role FROM users
+        WHERE deleted_at IS NULL AND is_bot = 0
+          AND (public_id = ?1 OR (?2 IS NOT NULL AND lower(username) = lower(?2)))
+        LIMIT 3`,
+      body.publicId ?? "",
+      body.username ?? null,
+    );
+    if (rows.length === 0) throw new HttpError(404, "player_not_found");
+    if (rows.length > 1) throw new HttpError(409, "ambiguous_name");
+    const u = rows[0];
+    // root stays root; a banned or flagged account is not promoted.
+    if (!["user", "admin", "mod"].includes(u.role)) {
+      throw new HttpError(409, "role_locked");
+    }
+    await c.env.DB.prepare(`UPDATE users SET role = ? WHERE id = ?`)
+      .bind(body.role, u.id)
+      .run();
+    return noStore(
+      json({ publicId: u.public_id, username: u.username, role: body.role }),
+    );
+  });
+
   // Bot accounts (core/bots.ts): ADMIN_API_KEY or an admin account only.
   r.get("/papi/admin/bots", async (c) => {
     await requireAdmin(c);

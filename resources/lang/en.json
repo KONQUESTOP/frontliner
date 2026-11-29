@@ -1868,6 +1868,23 @@
     "ui_wilderness": "Wilderness",
     "ui_your_team": "Your team:"
   },
+  "host_lock": {
+    "button": "Host panel 🔒",
+    "password": "Host password",
+    "show": "Show",
+    "hide": "Hide",
+    "unlock": "Unlock",
+    "cancel": "Cancel",
+    "lock": "Lock",
+    "unlocked": "Host panel unlocked",
+    "wrong_password": "Wrong password.",
+    "wrong_password_left": "Wrong password. {n} tries left.",
+    "locked_until": "Too many wrong tries. Try again after {time}.",
+    "locked_out": "Too many wrong tries. Try again in 15 minutes.",
+    "not_configured": "The host password has not been set up yet.",
+    "network": "Could not reach the server. Try again.",
+    "error": "Could not unlock the host panel. Try again."
+  },
   "host_modal": {
     "anonymous_players": "Anonymous players",
     "assigned_teams": "Assigned Teams",
@@ -3755,6 +3772,7 @@
     "status_lobby": "Waiting for the host",
     "status_scheduled": "Upcoming",
     "teams_pick": "Teams playing this match (each team plays together):",
+    "when": "Start",
     "who_joined": "Who joined",
     "winner": "Winner: {name} ({players})"
   },

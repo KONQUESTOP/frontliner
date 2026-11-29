@@ -239,6 +239,26 @@ export interface GameRoomInitParams {
   startDeadline?: number;
   /** Defaults to Date.now() inside the room. */
   createdAt?: number;
+  /** A tournament match lobby (core/tournamentMatches.ts). */
+  tournament?: TournamentRoomParams;
+}
+
+/**
+ * A tournament match's room: started by the host (or at startsAt), never by
+ * a lobby creator; open longer than a private lobby; reports its status and
+ * winner to tournament_matches. `teams` runs parallel to matchmakingTeams.
+ */
+export interface TournamentRoomParams {
+  matchId: string;
+  teams?: { tag: string; name: string }[];
+}
+
+/** What the tournament page shows of a live match room. */
+export interface TournamentRoomSummary {
+  phase: RoomPhase;
+  players: number;
+  spectators: number;
+  startsAt?: number;
 }
 
 export type GameRoomInitResult =

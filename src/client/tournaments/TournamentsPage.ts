@@ -21,6 +21,7 @@ import {
   tournamentById,
 } from "./Tournaments";
 import "./Signups";
+import "./TournamentMatches";
 
 type Tab = "overview" | "bracket" | "results" | "teams" | "info";
 
@@ -150,6 +151,8 @@ export class TournamentsPage extends LitElement {
   /** Teams tab: region filter and search text. */
   @state() private teamRegion: RegionId | "all" = "all";
   @state() private teamQuery = "";
+  /** A shared link's match (`#tournament=<id>&match=<id>`). */
+  @state() private focusMatch: string | null = null;
   @query(".body") private body?: HTMLElement;
   @query(".panel") private panel?: HTMLElement;
   /** Element focused before the page opened; focus returns there on close. */
@@ -208,10 +211,51 @@ export class TournamentsPage extends LitElement {
     items[next].focus();
   }
 
-  /** Opens a tournament's info page directly. */
-  showTournament(id: string) {
+  /**
+   * Opens a tournament's info page directly, optionally on one of its
+   * matches. A sign-up tournament (not in Tournaments.ts) opens in the
+   * sign-ups list.
+   */
+  showTournament(id: string, match: string | null = null) {
     const t = tournamentById(id);
-    if (t) this.open(t);
+    if (t) {
+      this.open(t);
+      this.focusMatch = match;
+      return;
+    }
+    void this.updateComplete.then(() =>
+      this.renderRoot
+        .querySelector("tournament-signups")
+        ?.openTournament(id, match),
+    );
+  }
+
+  /** The stages the host may label a match with: bracket matches + Grand Final. */
+  private stagePresets(t: Tournament) {
+    const b = t.bracket;
+    if (!b) return [];
+    return [
+      ...this.matchIds(b).map((id) => ({
+        id,
+        label: this.k(t, b.matches[id].stage),
+      })),
+      { id: "grand_final", label: this.k(t, "stage_grand_final") },
+    ];
+  }
+
+  /** The Matches area (TournamentMatches.ts): join, spectate, host panel. */
+  private matchesArea(t: Tournament, bracketFilter: string[] | null = null) {
+    return html`<section class="matches-area">
+      <tournament-matches
+        .tournament=${t.id}
+        .tournamentName=${this.k(t, "short_name")}
+        .teamSize=${2 /* every static tournament is Duos */}
+        .stages=${this.stagePresets(t)}
+        .bracketFilter=${bracketFilter}
+        .focusMatch=${this.focusMatch}
+        ?noHost=${bracketFilter !== null}
+      ></tournament-matches>
+    </section>`;
   }
 
   private onKey = (e: KeyboardEvent) => {
@@ -226,6 +270,7 @@ export class TournamentsPage extends LitElement {
 
   private open(t: Tournament) {
     this.selected = t;
+    this.focusMatch = null;
     this.tab = "overview";
     this.resRegion = "all";
     this.teamRegion = "all";
@@ -722,7 +767,7 @@ export class TournamentsPage extends LitElement {
             : nothing
         }
       </section>
-      ${b ? this.grandFinalBox(t, b) : nothing}
+      ${this.matchesArea(t)} ${b ? this.grandFinalBox(t, b) : nothing}
       <section class="prize-row">
         <span class="prize-ic">${icon("trophy")}</span>
         <span>
@@ -913,6 +958,7 @@ export class TournamentsPage extends LitElement {
           ${this.championCard(t, b)}
         </div>
       </div>
+      ${this.matchesArea(t)}
       <button class="ghost tree-more" @click=${() => this.goTab("results")}>
         ${g("see_results")} <span class="arw">${icon("arrow")}</span>
       </button>
@@ -1664,6 +1710,9 @@ export class TournamentsPage extends LitElement {
   }
 
   static styles = css`
+    .matches-area {
+      margin: 16px 0;
+    }
     :host {
       --blue: #0084d1;
       --aqua: #3fa9f5;
@@ -3414,7 +3463,7 @@ export class TournamentsPage extends LitElement {
 }
 
 /** Opens the Tournaments page (one at a time), optionally on a tournament. */
-export function openTournaments(id?: string): void {
+export function openTournaments(id?: string, match?: string | null): void {
   let page = document.querySelector("tournaments-page");
   if (!page) {
     page = document.createElement("tournaments-page");
@@ -3422,7 +3471,7 @@ export function openTournaments(id?: string): void {
   }
   if (id) {
     const p = page;
-    void p.updateComplete.then(() => p.showTournament(id));
+    void p.updateComplete.then(() => p.showTournament(id, match ?? null));
   }
 }
 

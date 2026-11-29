@@ -7,6 +7,7 @@ import { refreshBoards } from "./core/economy/boards";
 import { refreshCrateOdds } from "./core/economy/crates";
 import { expirePending, VERIFY_PENDING_TTL_MS } from "./core/economy/verify";
 import { pruneWelcomeSignalClaimsStatement } from "./core/economy/welcome";
+import { openDueMatches } from "./core/tournamentMatches";
 import {
   pruneDeletedVerificationStatement,
   pruneSignalsStatement,
@@ -46,6 +47,8 @@ export async function runCron(
     ["crateodds", () => refreshCrateOdds(env.DB, now)],
     ["verifier", () => expirePending(env.DB, now - VERIFY_PENDING_TTL_MS)],
     ["cleanup", () => cleanup(env.DB, now)],
+    // Scheduled tournament matches whose lobby is due (OPEN_LEAD_MS ahead).
+    ["tournament-matches", () => openDueMatches(env, now)],
   ] as const) {
     try {
       await step();

@@ -5,7 +5,8 @@
 # with dev values and holds the secrets. Secrets in production are set with
 # `wrangler secret put <NAME>`: JWT_PRIVATE_JWK, DISCORD_CLIENT_SECRET,
 # GOOGLE_CLIENT_SECRET, COOKIE_SECRET, TURNSTILE_SECRET, IP_HASH_SALT,
-# VERIFIER_KEY, ADMIN_API_KEY. Nothing secret goes in this file.
+# VERIFIER_KEY, ADMIN_API_KEY, HOST_PANEL_PASSWORD_HASH (optional; set by
+# scripts/frontliner/setHostPassword.ts). Nothing secret goes in this file.
 
 name = "frontliner"
 main = "src/index.ts"

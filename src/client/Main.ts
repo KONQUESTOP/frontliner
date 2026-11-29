@@ -161,6 +161,8 @@ import { steamSDK } from "./SteamSDK";
 import type { StoreModal } from "./Store";
 import { initTelemetry } from "./Telemetry";
 import type { TokenLoginModal } from "./TokenLoginModal";
+import { parseTournamentHash } from "./tournaments/MatchesApi";
+import { openTournamentsLazy } from "./tournaments/OpenTournaments";
 import {
   clearTurnstilePass,
   hasValidTurnstilePass,
@@ -1798,6 +1800,12 @@ class Client {
         this.joinModal.open({ lobbyId, spectate });
       });
       console.log(`${spectate ? "spectating" : "joining"} lobby ${lobbyId}`);
+      return;
+    }
+    // A shared tournament match link: `#tournament=<id>&match=<id>`.
+    const tournamentLink = parseTournamentHash(hash);
+    if (tournamentLink !== null) {
+      openTournamentsLazy(tournamentLink.tournament, tournamentLink.match);
       return;
     }
     // A shared profile link (`/player/<id>`) opens that profile.

@@ -5,6 +5,7 @@
 import { getApiBase } from "../ApiBase";
 import { getAuthHeader } from "../Auth";
 import { isFrontlinerApi } from "../FrontlinerFlag";
+import { noteHostLocked } from "./HostSession";
 
 export type SignupFormat = "solo" | "duos" | "trios" | "squads";
 export type SignupStatus = "draft" | "open" | "closed" | "live" | "finished";
@@ -71,6 +72,8 @@ export interface SignupInvite {
 export interface SignupMe {
   verified: boolean;
   admin: boolean;
+  /** Admins: the host-panel session (HostSession.ts). */
+  host?: { unlocked: boolean; expiresAt: number | null };
   invites: SignupInvite[];
   teams: SignupTeam[];
   captainOf: string[];
@@ -128,6 +131,8 @@ async function call<T>(
   }
   if (!res.ok) {
     const code = (data as { code?: unknown } | null)?.code;
+    // The host session ended (expired, locked elsewhere): show the lock.
+    if (code === "host_locked") noteHostLocked();
     throw new SignupError(typeof code === "string" ? code : "error");
   }
   return data as T;

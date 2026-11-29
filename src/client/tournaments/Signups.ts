@@ -1,6 +1,7 @@
 // Community tournaments from the edge, shown on the Tournaments page under the
 // static ones: sign-ups (Verified accounts only), invites, the captain's view
-// and, for admins, the Organiser panel. Kept apart from clans on purpose.
+// and, for admins, the Organiser panel (behind the host password, "Host panel
+// 🔒", HostLock.ts). Kept apart from clans on purpose.
 
 import type { UserMeResponse } from "@openfront/shared/ApiSchemas";
 import { css, html, LitElement, nothing } from "lit";
@@ -8,6 +9,8 @@ import { customElement, state } from "lit/decorators.js";
 import { getUserMe } from "../Api";
 import { getCurrentLanguage, translateText } from "../Translate";
 import { renderVerificationStatus } from "../Verification";
+import { hostEvents, hostState, setHostState } from "./HostSession";
+import "./HostLock";
 import {
   type AdminTournament,
   type InviteResult,
@@ -23,6 +26,7 @@ import {
   type SignupTeam,
   type SignupTournament,
 } from "./SignupsApi";
+import "./TournamentMatches";
 
 const t = (key: string, params?: Record<string, string | number>) =>
   translateText(`tournament_signup.${key}`, params);
@@ -123,14 +127,43 @@ export class TournamentSignups extends LitElement {
   @state() private registering = false;
   @state() private organiser = false;
   @state() private admin: AdminTournament[] = [];
+  /** The host password session is open (HostSession.ts). */
+  @state() private hostOpen = hostState().unlocked;
   @state() private busy = false;
   @state() private message: { text: string; bad: boolean } | null = null;
   @state() private inviteResults: InviteResult[] = [];
   @state() private confirmWithdraw = false;
+  /** A shared match link's match, for the Matches list. */
+  @state() private focusMatch: string | null = null;
+  /** A tournament to open once the list has loaded (a shared link). */
+  private pendingOpen: string | null = null;
+
+  private readonly onHost = () => {
+    const open = hostState().unlocked;
+    if (open === this.hostOpen) return;
+    this.hostOpen = open;
+    if (!open) {
+      this.organiser = false;
+      this.admin = [];
+    } else if (this.selected) {
+      void this.loadAdmin();
+    }
+  };
 
   connectedCallback() {
     super.connectedCallback();
+    hostEvents.addEventListener("change", this.onHost);
     if (signupsAvailable()) void this.load();
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    hostEvents.removeEventListener("change", this.onHost);
+  }
+
+  /** An admin with the host panel unlocked. */
+  private isHost(): boolean {
+    return this.me?.admin === true && this.hostOpen;
   }
 
   private async load() {
@@ -141,8 +174,18 @@ export class TournamentSignups extends LitElement {
     this.list = list;
     this.userMe = userMe;
     this.me = userMe ? await signupApi.me().catch(() => null) : null;
+    if (this.me?.host) setHostState(this.me.host);
+    if (this.pendingOpen !== null) {
+      const id = this.pendingOpen;
+      this.pendingOpen = null;
+      if (this.list.some((x) => x.id === id)) this.open(id);
+    }
     if (this.selected) await this.loadDetail(this.selected);
-    if (this.organiser) await this.loadAdmin();
+    // Admins: the Organiser panel, and the approved team ids the Host
+    // panel's registered-teams matches pick from.
+    if (this.isHost() && (this.organiser || this.selected)) {
+      await this.loadAdmin();
+    }
   }
 
   private async loadDetail(id: string) {
@@ -150,6 +193,7 @@ export class TournamentSignups extends LitElement {
   }
 
   private async loadAdmin() {
+    if (!this.isHost()) return;
     this.admin = await signupApi.adminList().catch(() => []);
   }
 
@@ -172,7 +216,17 @@ export class TournamentSignups extends LitElement {
     }
   }
 
+  /** Opens a tournament's page (a shared `#tournament=<id>&match=` link). */
+  openTournament(id: string, match: string | null = null) {
+    this.focusMatch = match;
+    if (this.list.some((x) => x.id === id)) this.open(id);
+    else this.pendingOpen = id;
+  }
+
   private open(id: string) {
+    if (this.isHost() && this.admin.length === 0) {
+      void this.loadAdmin();
+    }
     this.selected = id;
     this.registering = false;
     this.message = null;
@@ -207,8 +261,9 @@ export class TournamentSignups extends LitElement {
     return html`<section class="wrap" data-tournament-signups>
       <div class="head">
         <h2 class="group-title">${t("heading")}</h2>
+        ${isAdmin ? html`<host-panel-lock></host-panel-lock>` : nothing}
         ${
-          isAdmin
+          this.isHost()
             ? html`<button
                 class="ghost"
                 data-organiser-toggle
@@ -224,7 +279,7 @@ export class TournamentSignups extends LitElement {
         }
       </div>
       ${this.renderInvites()}
-      ${this.organiser ? this.renderOrganiser() : nothing}
+      ${this.organiser && this.isHost() ? this.renderOrganiser() : nothing}
       ${
         this.selected && this.detail
           ? this.renderDetail(this.detail.tournament, this.detail.teams)
@@ -383,7 +438,7 @@ export class TournamentSignups extends LitElement {
             : nothing
         }
       </div>
-      ${this.renderMessage()}
+      ${this.renderMatches(x)} ${this.renderMessage()}
       ${
         team
           ? this.renderMyTeam(x, team)
@@ -418,6 +473,23 @@ export class TournamentSignups extends LitElement {
               </ul>`
         }
       </div>
+    </div>`;
+  }
+
+  /** The host's games inside this tournament (TournamentMatches.ts). */
+  private renderMatches(x: SignupTournament) {
+    const adminT = this.admin.find((a) => a.id === x.id);
+    return html`<div class="box">
+      <tournament-matches
+        .tournament=${x.id}
+        .tournamentName=${x.name}
+        .teamSize=${x.teamSize}
+        .focusMatch=${this.focusMatch}
+        .noLock=${true}
+        .teams=${(adminT?.teams ?? [])
+          .filter((tm) => tm.status === "approved")
+          .map((tm) => ({ id: tm.id, tag: tm.tag, name: tm.name }))}
+      ></tournament-matches>
     </div>`;
   }
 

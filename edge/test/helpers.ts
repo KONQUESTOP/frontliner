@@ -9,6 +9,7 @@ import {
   newUserStatements,
   type UserRole,
 } from "../src/core/db";
+import { HOST_COOKIE, mintHostSession } from "../src/core/hostSession";
 
 /** Splits the generated seed (one statement per line) and runs it as one batch. */
 export async function applySeed(db: D1Database, sql: string): Promise<void> {
@@ -102,4 +103,10 @@ export async function tokenFor(
 
 export function authHeaders(token: string): Record<string, string> {
   return { authorization: `Bearer ${token}` };
+}
+
+/** A Cookie header value holding an open host-panel session for the account. */
+export async function hostCookieFor(u: Pick<TestUser, "id">): Promise<string> {
+  const { token } = await mintHostSession(env, u.id);
+  return `${HOST_COOKIE}=${token}`;
 }

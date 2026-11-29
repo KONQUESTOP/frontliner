@@ -2,13 +2,21 @@
 
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { authHeaders, createUser, tokenFor, type TestUser } from "./helpers";
+import {
+  authHeaders,
+  createUser,
+  hostCookieFor,
+  tokenFor,
+  type TestUser,
+} from "./helpers";
 
 const BASE = "http://localhost:8787";
 const DAY = 86_400_000;
 
 interface Who extends TestUser {
   token: string;
+  /** Admins: a Cookie header with an open host-panel session. */
+  host?: string;
 }
 
 async function who(
@@ -19,7 +27,8 @@ async function who(
     role: opts.role,
     username: opts.username,
   });
-  return { ...u, token: await tokenFor(u) };
+  const host = opts.role === "admin" ? await hostCookieFor(u) : undefined;
+  return { ...u, token: await tokenFor(u), host };
 }
 
 interface Res {
@@ -34,6 +43,7 @@ async function api(
   body?: unknown,
 ): Promise<Res> {
   const headers: Record<string, string> = as ? authHeaders(as.token) : {};
+  if (as?.host) headers.cookie = as.host;
   if (body !== undefined) headers["content-type"] = "application/json";
   const res = await SELF.fetch(`${BASE}/papi/tournaments${path}`, {
     method,

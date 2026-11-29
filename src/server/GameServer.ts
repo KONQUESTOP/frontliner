@@ -159,6 +159,12 @@ export interface GameServerOptions {
   matchmakingTeams?: string[][];
   // Clan wars: the clan each matchmade team plays for, in team order.
   matchmakingClanTags?: string[];
+  // With allowedPublicIds set: anyone may still join to watch (a spectator
+  // takes no seat); only a seat needs the allowlist. Tournament matches.
+  allowlistSpectators?: boolean;
+  // Only the host (or startsAt) starts it: filling up never does, even
+  // though it has no creator. Tournament matches.
+  hostStarts?: boolean;
 }
 
 // Everything a GameServer reaches outside itself for. The Node server passes
@@ -318,6 +324,7 @@ export class GameServer {
   public readonly createdAt: number;
   public gameConfig: GameConfig;
   private creatorPersistentID?: string;
+  private readonly hostStarts: boolean;
   private startsAt?: number;
   private publicGameType?: PublicGameType;
   // Scheduled public lobbies only: when a player paid to boost the lobby to
@@ -339,6 +346,7 @@ export class GameServer {
   // team. At start each client is stamped with its team's index.
   private matchmakingTeams?: string[][];
   private matchmakingClanTags?: string[];
+  private allowlistSpectators: boolean;
   // Anonymized (non-matchmade) Team games: the team index every human is
   // pinned to at start, computed from the REAL clan tags and friends so
   // clan-mates play together even though no client ever sees the tags that
@@ -359,6 +367,8 @@ export class GameServer {
     this.publicGameType = opts.publicGameType;
     this.matchmakingTeams = opts.matchmakingTeams;
     this.matchmakingClanTags = opts.matchmakingClanTags;
+    this.allowlistSpectators = opts.allowlistSpectators === true;
+    this.hostStarts = opts.hostStarts === true;
     this.deps = deps;
     this.groupToken = this.deps.mintGroupToken();
     this.gatekeeper = this.deps.gatekeeper.matchOpened({ gameID: opts.id });
@@ -402,9 +412,11 @@ export class GameServer {
 
   // Filling up starts host-less games (public, matchmade, admin bot) and
   // listed lobbies. An unlisted lobby's player limit only turns players
-  // away: its host still starts it.
+  // away: its host still starts it. A hostStarts game (tournament match) is
+  // never started by filling up.
   private markFullIfAutoStarting(): void {
     if (
+      !this.hostStarts &&
       (this.creatorPersistentID === undefined || this.isListed()) &&
       this.playerCount() >= (this.gameConfig.maxPlayers ?? Infinity)
     ) {
@@ -591,7 +603,12 @@ export class GameServer {
     // OFM: if an allowlist is set, only those publicIds may join. Re-checked on
     // every join attempt. Admins/root bypass it so moderation can reach any
     // private lobby; a kick still applies (checked above).
-    if (!this.passesAllowlist(client)) {
+    // A spectator of an allowlistSpectators game only watches; the seat
+    // toggle (setSpectator) still checks the allowlist before seating them.
+    if (
+      !this.passesAllowlist(client) &&
+      !(this.allowlistSpectators && client.spectator)
+    ) {
       this.log.warn("client not on allowlist, rejecting", {
         clientID: client.clientID,
       });

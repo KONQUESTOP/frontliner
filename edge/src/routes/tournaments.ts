@@ -1,11 +1,13 @@
 // Tournament sign-up routes. Rules and D1 work live in core/tournaments.ts;
 // this file parses requests, authenticates, checks Verified and takes the
 // mutation token. Admin paths sit under /papi/tournaments/admin and are
-// registered before the `:id` ones.
+// registered before the `:id` ones; an admin account also needs an open host
+// session for them (requireHost, core/hostSession.ts).
 
 import { z } from "zod";
 import { loadActor } from "../core/clans";
 import { first } from "../core/db";
+import { hostSessionExpiry, requireHost } from "../core/hostSession";
 import {
   adminTournaments,
   createTeam,
@@ -27,13 +29,13 @@ import { isVerified, requireVerified } from "../core/verification";
 import {
   json,
   readJson,
-  requireAdmin,
   requireUser,
   takeMutation,
   type Handler,
   type RequestContext,
   type Router,
 } from "../http";
+import { register as registerMatches } from "./tournamentMatches";
 
 const MAX_INVITES = 7;
 
@@ -88,7 +90,8 @@ async function mutatingCaller(c: RequestContext, { verified = false } = {}) {
 
 /** Admin, and (for an account) a mutation token. */
 async function admin(c: RequestContext, { mutating = true } = {}) {
-  const p = await requireAdmin(c);
+  // requireAdmin, then (for an account) an open host session.
+  const p = await requireHost(c);
   if (mutating && p.kind === "user") await takeMutation(c.env, p.userId);
   return p;
 }
@@ -120,7 +123,18 @@ const me: Handler = async (c) => {
     isAdminUser(c.env.DB, actor.id),
     myTournaments(c.env.DB, actor.id),
   ]);
-  return json({ verified, admin: isAdmin, ...mine });
+  // Admins: whether the host panel is unlocked (core/hostSession.ts).
+  const hostUntil = isAdmin
+    ? await hostSessionExpiry(c.env, c.req, actor.id)
+    : null;
+  return json({
+    verified,
+    admin: isAdmin,
+    ...(isAdmin
+      ? { host: { unlocked: hostUntil !== null, expiresAt: hostUntil } }
+      : {}),
+    ...mine,
+  });
 };
 
 const createTeamH: Handler = async (c) => {
@@ -226,6 +240,8 @@ const adminRemoveTeam: Handler = async (c) => {
 };
 
 export function register(r: Router): void {
+  // Matches first: /papi/tournaments/matches would otherwise be an `:id`.
+  registerMatches(r);
   r.get("/papi/tournaments", list);
   r.get("/papi/tournaments/me", me);
   r.get("/papi/tournaments/admin", adminList);

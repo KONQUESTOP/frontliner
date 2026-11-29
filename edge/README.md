@@ -204,6 +204,26 @@ and deploy. While `GOOGLE_CLIENT_ID` is empty the Google button is hidden.
    ```
    npx wrangler d1 execute frontliner --remote -c edge/wrangler.toml --command "UPDATE users SET role='admin' WHERE public_id='YOUR_PUBLIC_ID'"
    ```
+   Or, once the admin key is in `~/.frontliner/admin_api_key` (the same file
+   the bot scripts read; it is never printed), in one line by name or id:
+   ```
+   npx tsx scripts/frontliner/makeAdmin.ts YOUR_USERNAME
+   ```
+   (`--revoke` takes it back; `FRONTLINER_ORIGIN=http://localhost:8787` for
+   a local `npm run edge:dev`). An admin sees the **Host panel** on the
+   Tournaments page: **Create match** makes a tournament game (a private
+   lobby listed only on that tournament's page) that players join from its
+   Matches list; the host starts, edits or cancels it there.
+4. The host and organiser controls are behind a second password. Set it once
+   (typed twice, hidden; at least 10 characters; never printed or saved):
+   ```
+   npx tsx scripts/frontliner/setHostPassword.ts
+   ```
+   Then on the Tournaments page press **Host panel 🔒** and type it. The
+   unlock lasts 12 hours (**Lock** ends it sooner); 5 wrong tries lock that
+   account on that network for 15 minutes. Without the secret nobody can
+   unlock (scripts using `ADMIN_API_KEY` still work). Its try counter is
+   migration `0018_host_unlock.sql`, which the deploy workflow applies.
 
 ### 1.9 Decisions (defaults in brackets)
 

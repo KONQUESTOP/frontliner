@@ -72,6 +72,14 @@ export interface Env {
    * compute future rotations. Changing it reshuffles today's rotation.
    */
   STORE_ROTATION_SEED?: string;
+  /**
+   * The tournament host-panel password, "pbkdf2-sha256$<iterations>$<salt
+   * b64>$<hash b64>" (core/hostSession.ts; set with
+   * scripts/frontliner/setHostPassword.ts). Optional: without it the host
+   * panel cannot be unlocked by any account (fail closed); the
+   * ADMIN_API_KEY still works.
+   */
+  HOST_PANEL_PASSWORD_HASH?: string;
 }
 
 /** The dev origin cookie routes and redirects also accept when GAME_ENV=dev. */

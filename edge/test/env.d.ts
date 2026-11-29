@@ -10,6 +10,7 @@ declare global {
       TEST_MIGRATIONS: D1Migration[];
       TEST_SEED_SQL: string;
       TEST_PREVIOUS_PRIVATE_JWK: string;
+      TEST_HOST_PASSWORD: string;
     }
   }
 }

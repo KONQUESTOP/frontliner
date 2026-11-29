@@ -2,6 +2,8 @@
 //
 //   fl_oauth  the stateless OAuth state cookie, Path=/papi/auth/callback, 10 min
 //   fl_rt     the refresh-session cookie `<id>.<secret>`, Path=/papi/auth, 30 days
+//   fl_host   the host-panel session (core/hostSession.ts), a signed blob,
+//             Path=/papi, SameSite=Strict, 12 h
 //   fl_did    a random first-party device id (anti-alt signal, verification.ts),
 //             Path=/papi/auth, 400 days; only its salted hash is stored
 //
@@ -71,13 +73,13 @@ export function serializeCookie(
   env: Pick<Env, "GAME_ENV" | "PUBLIC_ORIGIN">,
   name: string,
   value: string,
-  opts: { path: string; maxAge: number },
+  opts: { path: string; maxAge: number; sameSite?: "Lax" | "Strict" },
 ): string {
   const parts = [
     `${name}=${value}`,
     "HttpOnly",
     ...(secureCookies(env) ? ["Secure"] : []),
-    "SameSite=Lax",
+    `SameSite=${opts.sameSite ?? "Lax"}`,
     `Path=${opts.path}`,
     `Max-Age=${opts.maxAge}`,
   ];
@@ -88,8 +90,9 @@ export function clearCookie(
   env: Pick<Env, "GAME_ENV" | "PUBLIC_ORIGIN">,
   name: string,
   path: string,
+  sameSite?: "Lax" | "Strict",
 ): string {
-  return serializeCookie(env, name, "", { path, maxAge: 0 });
+  return serializeCookie(env, name, "", { path, maxAge: 0, sameSite });
 }
 
 export function sessionCookie(

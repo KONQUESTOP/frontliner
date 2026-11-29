@@ -15,6 +15,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { hashHostPassword } from "./src/auth/hostPassword";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -55,6 +56,10 @@ export default defineConfig(async () => {
   const migrations = await readD1Migrations(join(here, "migrations"));
   const seedSql = readFileSync(join(here, "seed/0001_catalog.sql"), "utf8");
   const keys = await testKeys();
+  // The host-panel password (core/hostSession.ts); few iterations keep the
+  // suite fast. test/hostSession.test.ts reads TEST_HOST_PASSWORD.
+  const hostPassword = "test-host-password-123";
+  const hostHash = await hashHostPassword(hostPassword, 1000);
 
   // The tsconfig `paths` the repo's code relies on (tsconfig.base.json).
   const resolve = {
@@ -111,6 +116,8 @@ export default defineConfig(async () => {
                   IP_HASH_SALT: "test-ip-salt",
                   VERIFIER_KEY: "test-verifier-key",
                   ADMIN_API_KEY: "test-admin-api-key",
+                  HOST_PANEL_PASSWORD_HASH: hostHash,
+                  TEST_HOST_PASSWORD: hostPassword,
                   ...keys,
                 },
               },

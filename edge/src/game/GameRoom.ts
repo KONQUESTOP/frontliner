@@ -17,7 +17,11 @@
 // connected to for 60 s is ended. On end the room tells the LobbyDirectory,
 // closes its sockets and clears its timers; it then idles and is evicted.
 
-import { isValidGameID } from "@openfront/engine-api/Schemas";
+import {
+  type GameConfig,
+  type GameConfigPatch,
+  isValidGameID,
+} from "@openfront/engine-api/Schemas";
 import { CloseCode, CloseReason } from "@openfront/shared/CloseCodes";
 import { GameEnv } from "@openfront/shared/configuration/Env";
 import { replacer } from "@openfront/shared/SharedUtil";
@@ -49,9 +53,16 @@ import {
   type RoomEndStats,
   type RoomPhase,
   type RoomUpdate,
+  type TournamentRoomSummary,
 } from "../core/contracts";
 import { writeGameArchive } from "../core/gameArchive";
 import { ingestGameRecord } from "../core/ingest";
+import {
+  markMatchEnded,
+  markMatchLive,
+  recordMatchWinner,
+  winnerOf,
+} from "../core/tournamentMatches";
 import type { Env } from "../env";
 import { clientIp, ipGroup } from "../http";
 import { WebSocketShim } from "../shim/ws";
@@ -77,6 +88,11 @@ export const ABANDON_MS = 60_000;
 export const MAX_LOBBY_MS = 15 * 60 * 1000;
 /** A room nobody has joined this long after init is ended (audit #7). */
 export const UNJOINED_MS = 30_000;
+/**
+ * A tournament match lobby stays open this long (empty or not), so players
+ * have time to come from the tournament page; its host starts it.
+ */
+export const TOURNAMENT_LOBBY_MS = 60 * 60 * 1000;
 /** A started game with fewer than 2 players is ended after this long (audit #13). */
 export const MAX_SOLO_GAME_MS = 40 * 60 * 1000;
 /** A socket that has not joined after this long is closed (audit #14). */
@@ -270,6 +286,11 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
           publicGameType: params.publicGameType,
           matchmakingTeams: params.matchmakingTeams,
           matchmakingClanTags: params.matchmakingClanTags,
+          // A registered-teams match lets anyone watch.
+          allowlistSpectators: params.tournament !== undefined,
+          // The host's Start (or the scheduled time) starts a match, never
+          // the lobby filling up.
+          hostStarts: params.tournament !== undefined,
         },
         this.deps(),
       );
@@ -374,6 +395,118 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
   /** Not in GameRoomRpc: records and announces the successor lobby. */
   async setSuccessorLobby(gameID: string): Promise<void> {
     if (this.live()) this.gs!.setSuccessorLobby(gameID);
+  }
+
+  // --- Tournament matches (core/tournamentMatches.ts) -------------------------
+
+  /** Not in GameRoomRpc: the tournament page's view of this match room. */
+  async tournamentSummary(): Promise<TournamentRoomSummary | null> {
+    if (this.params?.tournament === undefined || this.gs === null) return null;
+    const clients = this.live() ? this.gs.activeClients() : [];
+    return {
+      phase: this.roomPhase(),
+      players: clients.filter((c) => !c.spectator).length,
+      spectators: clients.filter((c) => c.spectator).length,
+      startsAt: this.live() ? this.gs.gameInfo().startsAt : undefined,
+    };
+  }
+
+  /** Not in GameRoomRpc: the host starts the match now. */
+  async tournamentStart(): Promise<"ok" | "not_open" | "started" | "empty"> {
+    if (this.params?.tournament === undefined || !this.live()) {
+      return "not_open";
+    }
+    const gs = this.gs!;
+    if (gs.hasStarted()) return "started";
+    if (gs.activeClients().filter((c) => !c.spectator).length === 0) {
+      return "empty";
+    }
+    gs.setStartsAt(Date.now());
+    void this.pushIfChanged();
+    return "ok";
+  }
+
+  /** Not in GameRoomRpc: a scheduled start moved (null: the host starts it). */
+  async tournamentStartsAt(startsAt: number | null): Promise<void> {
+    if (this.params?.tournament === undefined || !this.live()) return;
+    if (this.gs!.hasStarted()) return;
+    this.gs!.setStartsAt(startsAt ?? (undefined as unknown as number));
+    void this.pushIfChanged();
+  }
+
+  /** Not in GameRoomRpc: the host changed the settings of the open lobby. */
+  async tournamentConfig(config: Partial<GameConfig>): Promise<void> {
+    if (this.params?.tournament === undefined || !this.live()) return;
+    if (this.gs!.hasStarted()) return;
+    this.gs!.updateGameConfig(config as GameConfigPatch);
+  }
+
+  /** Not in GameRoomRpc: the host cancelled the match; everyone leaves. */
+  async tournamentCancel(): Promise<void> {
+    if (this.params?.tournament === undefined || !this.live()) return;
+    await this.gs!.end();
+    this.finishing ??= { at: Date.now() };
+    void this.pushIfChanged();
+  }
+
+  /** Not in GameRoomRpc: who is in the room, for the host (no account ids). */
+  async tournamentRoster(): Promise<
+    | {
+        username: string;
+        clanTag: string | null;
+        spectator: boolean;
+        team: string | null;
+      }[]
+    | null
+  > {
+    if (this.params?.tournament === undefined || !this.live()) return null;
+    return this.gs!.activeClients().map((c) => ({
+      username: c.username,
+      clanTag: c.clanTag,
+      spectator: c.spectator,
+      team: this.tournamentTeamOf(c.publicId)?.tag ?? null,
+    }));
+  }
+
+  private tournamentTeamOf(
+    publicId: string | undefined,
+  ): { tag: string; name: string } | undefined {
+    const teams = this.params?.tournament?.teams;
+    const pins = this.params?.matchmakingTeams;
+    if (publicId === undefined || teams === undefined || pins === undefined) {
+      return undefined;
+    }
+    const i = pins.findIndex((t) => t.includes(publicId));
+    return i === -1 ? undefined : teams[i];
+  }
+
+  /** Tells tournament_matches what happened to its room; never throws. */
+  private async tournamentHook(
+    what: "live" | "ended",
+    started = false,
+  ): Promise<void> {
+    const t = this.params?.tournament;
+    if (t === undefined) return;
+    try {
+      if (what === "live") {
+        await markMatchLive(
+          this.env.DB,
+          t.matchId,
+          this.params!.gameID,
+          Date.now(),
+        );
+      } else {
+        await markMatchEnded(
+          this.env.DB,
+          t.matchId,
+          this.params!.gameID,
+          started,
+          Date.now(),
+        );
+      }
+    } catch (error) {
+      this.log.warn(`tournament match update failed: ${error}`);
+    }
   }
 
   // --- WebSocket ------------------------------------------------------------------
@@ -611,11 +744,14 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
       this.log.error(`tick failed: ${error}`);
       state = "active";
     }
+    const tournamentLobby =
+      this.params?.tournament !== undefined && !gs.hasStarted();
     if (
       state === "active" &&
       this.sockets.size === 0 &&
       this.emptySince !== null &&
-      now - this.emptySince > ABANDON_MS
+      now - this.emptySince >
+        (tournamentLobby ? TOURNAMENT_LOBBY_MS : ABANDON_MS)
     ) {
       this.log.info("room abandoned, ending", { gameID: gs.id });
       gs.end().catch((error) => this.log.error(`end failed: ${error}`));
@@ -623,12 +759,13 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
     }
     if (state === "active" && gs.hasStarted() && this.startedAt === null) {
       this.startedAt = now;
+      void this.tournamentHook("live");
     }
     if (
       state === "active" &&
       !gs.hasStarted() &&
       this.clients.size === 0 &&
-      now - this.initAt > UNJOINED_MS
+      now - this.initAt > (tournamentLobby ? TOURNAMENT_LOBBY_MS : UNJOINED_MS)
     ) {
       this.log.info("nobody joined, ending", { gameID: gs.id });
       gs.end().catch((error) => this.log.error(`end failed: ${error}`));
@@ -649,7 +786,8 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
     if (
       state === "active" &&
       !gs.hasStarted() &&
-      now - this.createdAt > MAX_LOBBY_MS
+      now - this.createdAt >
+        (tournamentLobby ? TOURNAMENT_LOBBY_MS : MAX_LOBBY_MS)
     ) {
       this.log.info("lobby never started, ending", { gameID: gs.id });
       gs.end().catch((error) => this.log.error(`end failed: ${error}`));
@@ -688,6 +826,10 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
       tickP50Ms: t.p50,
       tickP99Ms: t.p99,
     };
+    await this.tournamentHook(
+      "ended",
+      this.startedAt !== null || this.gs?.hasStarted() === true,
+    );
     try {
       await lobbyDirectoryStub(this.env).roomEnded(this.params!.gameID, stats);
     } catch (error) {
@@ -781,6 +923,7 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
       domain: this.env.DOMAIN,
     };
     const opts = await this.archiveOpts(record);
+    await this.recordTournamentWinner(record);
     const json = JSON.stringify(record, replacer);
     if (opts.turnsKept) {
       this.putChunks("turn_chunks", await gzipText(json));
@@ -806,6 +949,33 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
     }
     await archived;
     await this.scheduleAlarm();
+  }
+
+  /** A tournament match's winner, from its record; never throws. */
+  private async recordTournamentWinner(record: GameRecord): Promise<void> {
+    const t = this.params?.tournament;
+    if (t === undefined) return;
+    try {
+      const pins = this.params!.matchmakingTeams ?? [];
+      const teams = t.teams?.map((x, i) => ({
+        ...x,
+        publicIds: pins[i] ?? [],
+      }));
+      const winner = winnerOf(
+        record,
+        (clientID) => this.clients.get(clientID)?.publicId,
+        teams,
+      );
+      await recordMatchWinner(
+        this.env.DB,
+        t.matchId,
+        this.params!.gameID,
+        winner,
+        Date.now(),
+      );
+    } catch (error) {
+      this.log.warn(`tournament winner not recorded: ${error}`);
+    }
   }
 
   /** Stores the game's public record in the KV archive; never throws. */
