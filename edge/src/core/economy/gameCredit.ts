@@ -18,6 +18,7 @@ import {
   gameRankedXp,
   utcDay,
 } from "@openfront/shared/FrontlinerRewards";
+import { botIdsAmong } from "../bots";
 import type { GameBucket } from "../contracts";
 import { all, currentSeason, type GamePlayerRow, type GameRow } from "../db";
 import { eloDeltas, simpleRatingDeltas, type RatedPlayer } from "../rating";
@@ -78,7 +79,9 @@ export const RANKED_DAILY_XP_CAP = 2000;
  * Matchmade ranked games per UTC day that two accounts can earn ranked credit
  * from against each other (audit #4, #17). From the next one on, neither gets
  * ranked XP, Elo or a ladder win/loss for that game; battle-pass XP stays
- * under its own daily cap.
+ * under its own daily cap. Two bot accounts (users.is_bot) are exempt
+ * against each other: they are one operator's accounts, playing so the
+ * ladders have games. A bot and a person count as usual.
  */
 export const RANKED_PAIR_DAILY_GAMES = 2;
 
@@ -245,8 +248,16 @@ async function repeatedPairUsers(
     f.gameId,
   );
   const teamOf = new Map(accounts.map((p) => [p.userId, p.team]));
+  const bots =
+    rows.length === 0
+      ? new Set<string>()
+      : await botIdsAmong(
+          db,
+          accounts.map((p) => p.userId),
+        );
   const out = new Set<string>();
   for (const r of rows) {
+    if (bots.has(r.u) && bots.has(r.o)) continue;
     // Only this game's opponents count (2v2 teammates may queue together).
     const tu = teamOf.get(r.u);
     const to = teamOf.get(r.o);

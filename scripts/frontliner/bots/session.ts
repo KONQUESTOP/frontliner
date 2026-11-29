@@ -99,6 +99,18 @@ const LOBBY_GIVE_UP_MS = 6 * 60_000;
 const PROGRESS_LOG_MS = Number(process.env.BOT_PROGRESS_S ?? 60) * 1000;
 /** Longest a bot stays in one game (people get bored too). */
 const MAX_GAME_MS = 75 * 60_000;
+/**
+ * Ranked: an eliminated bot stays (watching) this long at most, so it is
+ * still there to vote the winner when the game ends. Ranked games end by
+ * their max timer (10-15 min) at the latest; without a second agreeing vote
+ * the result waits for the offline verifier.
+ */
+const RANKED_STAY_MS = 25 * 60_000;
+
+export interface SessionOptions {
+  /** A matchmade ranked game (stay until the end to vote, see above). */
+  ranked?: boolean;
+}
 
 export class GameSession {
   private ws: WebSocket | null = null;
@@ -122,6 +134,7 @@ export class GameSession {
   private winVoted = false;
   private lastProgressLog = 0;
   private leaveTimer: NodeJS.Timeout | null = null;
+  private leaveAt = Infinity;
   private desyncs = 0;
 
   constructor(
@@ -130,6 +143,7 @@ export class GameSession {
     private readonly gameID: string,
     private readonly log: Logger,
     private readonly shouldStop: () => boolean,
+    private readonly opts: SessionOptions = {},
   ) {}
 
   run(): Promise<SessionResult> {
@@ -496,7 +510,10 @@ export class GameSession {
           tick: game.ticks(),
           maxTiles: this.maxTiles,
         });
-        this.leaveSoon("eliminated", rand(10_000, 45_000));
+        this.leaveSoon(
+          "eliminated",
+          this.opts.ranked ? RANKED_STAY_MS : rand(10_000, 45_000),
+        );
       }
       if (
         !game.inSpawnPhase() &&
@@ -550,7 +567,13 @@ export class GameSession {
   }
 
   private leaveSoon(outcome: SessionResult["outcome"], delayMs: number): void {
-    if (this.leaveTimer !== null || this.done) return;
+    if (this.done) return;
+    if (this.leaveTimer !== null) {
+      // Ranked: an eliminated bot waiting to vote leaves soon after the end.
+      if (!this.opts.ranked || Date.now() + delayMs >= this.leaveAt) return;
+      clearTimeout(this.leaveTimer);
+    }
+    this.leaveAt = Date.now() + delayMs;
     this.leaveTimer = setTimeout(() => this.finish(outcome), delayMs);
   }
 

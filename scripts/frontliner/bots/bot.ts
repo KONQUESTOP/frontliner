@@ -5,6 +5,12 @@
 // Loop: look at the public lobby list -> ask the supervisor for a seat in a
 // lobby (it caps bots per lobby) -> play it to the end / elimination -> take
 // a 1-5 minute break -> repeat, until the supervisor says stop.
+//
+// With --ranked (the supervisor passes it), each cycle first asks the
+// supervisor for a plan: a public lobby as above, or a ranked queue (1v1 or
+// 2v2; ranked.ts). A ranked match is played the same way, staying until the
+// end to vote; a queue that finds nobody within --ranked-wait-s falls back
+// to a public lobby. Run alone, --ranked-mode 1v1|2v2 queues that mode.
 
 import { argValue, chance, makeLogger, rand, sleep } from "./common";
 import { loadIdentity } from "./identities";
@@ -15,6 +21,7 @@ import {
   resolveTarget,
   type TargetInfo,
 } from "./lobbies";
+import { queueRanked, RANKED_MODES, type RankedMode } from "./ranked";
 import { GameSession } from "./session";
 
 // The engine logs a lot per tick; a bot only wants warnings and its own lines.
@@ -33,6 +40,15 @@ const targetUrl = argValue(argv, "--target") ?? "http://localhost:9000";
 const minBreak = Number(argValue(argv, "--min-break-s") ?? 60) * 1000;
 const maxBreak = Number(argValue(argv, "--max-break-s") ?? 300) * 1000;
 const types = (argValue(argv, "--types") ?? "ffa,team,special").split(",");
+const ranked = argv.includes("--ranked");
+const rankedWaitMs = Number(argValue(argv, "--ranked-wait-s") ?? 240) * 1000;
+const soloRankedMode = argValue(argv, "--ranked-mode") as
+  | RankedMode
+  | undefined;
+if (soloRankedMode !== undefined && !RANKED_MODES.includes(soloRankedMode)) {
+  process.stderr.write("--ranked-mode must be 1v1 or 2v2\n");
+  process.exit(2);
+}
 if (!key) {
   process.stderr.write("usage: bot.ts --key <botKey> [--target <origin>]\n");
   process.exit(2);
@@ -45,14 +61,45 @@ process.on("SIGTERM", () => (stopping = true));
 
 // --- supervisor IPC (optional) ----------------------------------------------
 
-type Reply = { type: "claim_result"; reqId: number; ok: boolean };
+/** What the supervisor has this bot do next (run.ts rounds). */
+type Plan = { kind: "public" } | { kind: "ranked"; mode: RankedMode };
+
+type Reply =
+  | { type: "claim_result"; reqId: number; ok: boolean }
+  | { type: "plan"; reqId: number; plan: Plan };
 let reqSeq = 0;
 const waiting = new Map<number, (ok: boolean) => void>();
+const waitingPlan = new Map<number, (plan: Plan) => void>();
 process.on("message", (m: unknown) => {
   const msg = m as Reply | { type: "stop" };
-  if (msg.type === "stop") stopping = true;
+  if (msg.type === "stop") {
+    stopping = true;
+    // A bot waiting for its next plan stops waiting.
+    for (const r of waitingPlan.values()) r({ kind: "public" });
+  }
   if (msg.type === "claim_result") waiting.get(msg.reqId)?.(msg.ok);
+  if (msg.type === "plan") waitingPlan.get(msg.reqId)?.(msg.plan);
 });
+/** The next cycle's plan: from the supervisor's round, or this bot's flags. */
+function nextPlan(): Promise<Plan> {
+  if (!ranked || !process.send) {
+    return Promise.resolve(
+      soloRankedMode !== undefined
+        ? { kind: "ranked", mode: soloRankedMode }
+        : { kind: "public" },
+    );
+  }
+  const reqId = ++reqSeq;
+  return new Promise((resolve) => {
+    waitingPlan.set(reqId, (plan) => {
+      waitingPlan.delete(reqId);
+      resolve(plan);
+    });
+    process.send!({ type: "next", reqId, bot: key });
+  });
+}
+/** Ranked refused this account (not Verified, banned): public only from now. */
+let rankedRefused = false;
 function claim(lobby: LobbyChoice): Promise<boolean> {
   if (!process.send) return Promise.resolve(true);
   const reqId = ++reqSeq;
@@ -96,6 +143,49 @@ async function findLobby(target: TargetInfo): Promise<LobbyChoice | null> {
   return null;
 }
 
+/**
+ * One ranked cycle: queue, then play the match. "fallback" when the queue
+ * found nobody (or refused us): the caller plays a public lobby instead.
+ */
+async function playRanked(
+  target: TargetInfo,
+  mode: RankedMode,
+): Promise<"played" | "fallback" | "error"> {
+  // People don't all click "find match" at the same second.
+  await sleepUnlessStopping(rand(0, 8_000));
+  if (stopping) return "played";
+  const q = await queueRanked(
+    id,
+    target,
+    mode,
+    rankedWaitMs,
+    () => stopping,
+    log,
+  );
+  if (q.status === "stopped") return "played";
+  if (q.status === "refused") {
+    rankedRefused = true;
+    log("error", "ranked refused; public lobbies only", { detail: q.detail });
+    return "fallback";
+  }
+  if (q.status !== "matched") {
+    log("info", "no ranked match; playing a public lobby", {
+      mode,
+      status: q.status,
+      detail: q.detail,
+    });
+    return "fallback";
+  }
+  log("info", "ranked match", { mode, gameID: q.gameID, waitedS: q.waitedS });
+  const session = new GameSession(id, target, q.gameID, log, () => stopping, {
+    ranked: true,
+  });
+  const result = await session.run();
+  log("info", "session ended", { ...result, ranked: mode });
+  report({ ...result, outcome: `ranked_${mode}_${result.outcome}` });
+  return result.outcome === "error" ? "error" : "played";
+}
+
 async function main(): Promise<void> {
   log("info", "bot starting", {
     target: targetUrl,
@@ -103,11 +193,34 @@ async function main(): Promise<void> {
   });
   let target: TargetInfo | null = null;
   let failures = 0;
+  // The current cycle is public and still looking for a lobby.
+  let pendingPublic = false;
   // People don't all show up at the same second.
   await sleepUnlessStopping(rand(0, 20_000));
   while (!stopping) {
     try {
       target ??= await resolveTarget(targetUrl);
+      if (!pendingPublic) {
+        const plan = await nextPlan();
+        if (stopping) break;
+        if (plan.kind === "ranked" && !rankedRefused) {
+          const played = await playRanked(target, plan.mode);
+          if (played !== "fallback") {
+            if (played === "error") target = null;
+            if (!stopping) {
+              const pause = rand(minBreak, maxBreak);
+              log("info", "taking a break", {
+                seconds: Math.round(pause / 1000),
+              });
+              await sleepUnlessStopping(pause);
+            }
+            continue;
+          }
+        }
+        // A public cycle (or a ranked queue that found nobody): look for a
+        // lobby until one is joined, without asking for a new plan.
+        pendingPublic = true;
+      }
       const lobby = await findLobby(target);
       if (lobby === null) {
         await sleepUnlessStopping(rand(5_000, 15_000));
@@ -137,6 +250,9 @@ async function main(): Promise<void> {
         () => stopping,
       );
       const result = await session.run();
+      // A lobby that refused us or never started: keep looking.
+      if (result.outcome !== "rejected" && result.outcome !== "never_started")
+        pendingPublic = false;
       release(lobby.gameID);
       log("info", "session ended", { ...result });
       report(result);

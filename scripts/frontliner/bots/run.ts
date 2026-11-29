@@ -11,6 +11,19 @@
 //                        cap public games enforce; keep <= 3)
 //   --min-break-s / --max-break-s   pause between games (default 60 / 300)
 //   --types ffa,team,special  public lobby types to play (default: all three)
+//   --together           all bots pile into one public lobby at a time
+//   --ranked             also play ranked (1v1 / 2v2 matchmaking), in rounds:
+//                        a ranked round sends 4 bots to the 2v2 queue (they
+//                        meet each other) and the rest to 1v1 (paired with
+//                        each other, a leftover waits for a person), or every
+//                        bot to 1v1; a public round is the usual lobby play
+//   --ranked-share <f>   share of rounds that are ranked (default 0.5: they
+//                        alternate)
+//   --ranked-modes 1v1,2v2  ranked round types, taken in turn (default both)
+//   --ranked-wait-s <s>  longest a bot waits in a ranked queue before it
+//                        plays a public lobby instead (default 240)
+//   --round-wait-s <s>   longest a bot that finished waits for the others
+//                        before the next round starts without them (default 240)
 //
 // Logs: scripts/frontliner/bots/.state/logs/bots-<date>.log (JSON lines, all
 // bots) and the same lines on stdout. Ctrl-C stops gracefully: each bot leaves
@@ -33,6 +46,7 @@ import {
   ROOT,
 } from "./common";
 import { loadIdentity, ROSTER } from "./identities";
+import { RANKED_MODES, type RankedMode } from "./ranked";
 
 const argv = process.argv.slice(2);
 const target = argValue(argv, "--target") ?? "http://localhost:9000";
@@ -51,12 +65,28 @@ const perLobby = together
 let groupGame: string | null = null;
 let groupSince = 0;
 const GROUP_WINDOW_MS = 4 * 60_000;
-const passThrough = ["--min-break-s", "--max-break-s", "--types"].flatMap(
-  (f) => {
-    const v = argValue(argv, f);
-    return v === undefined ? [] : [f, v];
-  },
+const ranked = argv.includes("--ranked");
+const rankedShare = Math.min(
+  1,
+  Math.max(0, Number(argValue(argv, "--ranked-share") ?? 0.5)),
 );
+const rankedModes = (argValue(argv, "--ranked-modes") ?? "1v1,2v2")
+  .split(",")
+  .filter((m): m is RankedMode => RANKED_MODES.includes(m as RankedMode));
+if (ranked && rankedModes.length === 0) {
+  process.stderr.write("--ranked-modes: give 1v1 and/or 2v2\n");
+  process.exit(2);
+}
+const roundWaitMs = Number(argValue(argv, "--round-wait-s") ?? 240) * 1000;
+const passThrough = [
+  ...["--min-break-s", "--max-break-s", "--types", "--ranked-wait-s"].flatMap(
+    (f) => {
+      const v = argValue(argv, f);
+      return v === undefined ? [] : [f, v];
+    },
+  ),
+  ...(ranked ? ["--ranked"] : []),
+];
 
 ensureDirs();
 const logFile = path.join(
@@ -79,6 +109,108 @@ function slog(msg: string, extra?: Record<string, unknown>): void {
     }),
   );
 }
+
+// --- rounds (--ranked) ----------------------------------------------------------
+//
+// Every bot asks for its next plan when it is ready for a game. A round gives
+// each bot one plan. A bot that already had this round's plan waits for the
+// next round, which starts once every bot is waiting, or once one has waited
+// --round-wait-s (a bot stuck in a long game is not waited for). So the bots
+// that queue for ranked together are the ones ready at the same time.
+
+type Plan = { kind: "public" } | { kind: "ranked"; mode: RankedMode };
+interface Round {
+  n: number;
+  plans: Map<string, Plan>;
+  served: Set<string>;
+}
+let round: Round | null = null;
+let roundSeq = 0;
+let rankedRounds = 0;
+// Error diffusion: share 0.5 alternates ranked and public rounds.
+let rankedDebt = 0;
+// bot key -> its pending "next" request
+const waitingNext = new Map<
+  string,
+  { reqId: number; child: ChildProcess; since: number }
+>();
+
+function shuffle<T>(xs: T[]): T[] {
+  for (let i = xs.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [xs[i], xs[j]] = [xs[j], xs[i]];
+  }
+  return xs;
+}
+
+/** The plans of a new round over these bots (ready ones first). */
+function planRound(ready: string[], busy: string[]): Map<string, Plan> {
+  const plans = new Map<string, Plan>();
+  const all = [...shuffle([...ready]), ...shuffle([...busy])];
+  rankedDebt += rankedShare;
+  const isRanked = rankedDebt >= 1 - 1e-9;
+  if (!isRanked) {
+    for (const k of all) plans.set(k, { kind: "public" });
+    return plans;
+  }
+  rankedDebt -= 1;
+  let mode = rankedModes[rankedRounds++ % rankedModes.length];
+  // A 2v2 needs four bots ready now; otherwise this round is 1v1.
+  if (mode === "2v2" && ready.length < 4) mode = "1v1";
+  if (mode === "2v2") {
+    all.forEach((k, i) =>
+      plans.set(k, { kind: "ranked", mode: i < 4 ? "2v2" : "1v1" }),
+    );
+  } else {
+    for (const k of all) plans.set(k, { kind: "ranked", mode: "1v1" });
+  }
+  return plans;
+}
+
+function servePlan(key: string, reqId: number, child: ChildProcess): void {
+  const plan = round!.plans.get(key) ?? { kind: "public" };
+  round!.served.add(key);
+  if (child.connected) child.send({ type: "plan", reqId, plan });
+}
+
+function maybeStartRound(): void {
+  if (stopping || waitingNext.size === 0) return;
+  const live = [...children.keys()];
+  const oldest = Math.min(...[...waitingNext.values()].map((w) => w.since));
+  const allReady = live.every((k) => waitingNext.has(k));
+  if (!allReady && Date.now() - oldest < roundWaitMs) return;
+  const ready = live.filter((k) => waitingNext.has(k));
+  const busy = live.filter((k) => !waitingNext.has(k));
+  round = { n: ++roundSeq, plans: planRound(ready, busy), served: new Set() };
+  slog("round", {
+    n: round.n,
+    plans: Object.fromEntries(
+      [...round.plans].map(([k, p]) => [
+        k,
+        p.kind === "public" ? "public" : p.mode,
+      ]),
+    ),
+    waitingFor: busy,
+  });
+  for (const [k, w] of [...waitingNext]) {
+    waitingNext.delete(k);
+    servePlan(k, w.reqId, w.child);
+  }
+}
+
+function onNext(key: string, reqId: number, child: ChildProcess): void {
+  if (round !== null && !round.served.has(key)) {
+    // A bot that was busy when the round was planned, or new since (a
+    // restarted bot plays public).
+    if (!round.plans.has(key)) round.plans.set(key, { kind: "public" });
+    servePlan(key, reqId, child);
+    return;
+  }
+  waitingNext.set(key, { reqId, child, since: Date.now() });
+  maybeStartRound();
+}
+
+if (ranked) setInterval(maybeStartRound, 5_000).unref();
 
 // gameID -> bot keys seated there
 const seats = new Map<string, Set<string>>();
@@ -128,8 +260,11 @@ function spawnBot(key: string): void {
     const msg = m as
       | { type: "claim"; reqId: number; gameID: string; bot: string }
       | { type: "release"; gameID: string; bot: string }
+      | { type: "next"; reqId: number; bot: string }
       | { type: "result"; bot: string; result: { outcome: string } };
-    if (msg.type === "claim") {
+    if (msg.type === "next") {
+      onNext(key, msg.reqId, child);
+    } else if (msg.type === "claim") {
       const s = seats.get(msg.gameID) ?? new Set<string>();
       // Spread out: a second bot joins a lobby 60 % of the time, a third
       // 30 %, so games usually have 1-2 of them and sometimes 3.
@@ -167,6 +302,7 @@ function spawnBot(key: string): void {
   });
   child.on("exit", (code, signal) => {
     children.delete(key);
+    waitingNext.delete(key);
     for (const s of seats.values()) s.delete(key);
     if (stopping) {
       if (children.size === 0) finish();
@@ -226,6 +362,7 @@ slog("supervisor starting", {
   target,
   bots: ids.map((i) => i.username),
   perLobby,
+  ranked: ranked ? { share: rankedShare, modes: rankedModes } : false,
   duration: durationArg ?? "forever",
   logFile: path.relative(ROOT, logFile),
 });

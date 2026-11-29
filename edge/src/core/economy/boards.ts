@@ -58,12 +58,15 @@ export async function buildLadder(
     losses: number;
     elo: number;
     peak_elo: number;
+    verified: number;
   }>(
     db,
-    `SELECT u.public_id, u.username, s.wins, s.losses, s.elo, s.peak_elo
+    `SELECT u.public_id, u.username, s.wins, s.losses, s.elo, s.peak_elo,
+            (v.status = 'verified') AS verified
        FROM player_stats s JOIN users u ON u.id = s.user_id
-       JOIN account_verification v ON v.user_id = u.id AND v.status = 'verified'
-      WHERE s.mode = ? AND s.wins + s.losses >= ${LADDER_INDEX_MIN_GAMES}
+       LEFT JOIN account_verification v ON v.user_id = u.id
+      WHERE (v.status = 'verified' OR u.is_bot = 1)
+        AND s.mode = ? AND s.wins + s.losses >= ${LADDER_INDEX_MIN_GAMES}
         AND s.wins + s.losses >= ?
         AND u.deleted_at IS NULL AND u.role NOT IN ('banned', 'flagged')
       ORDER BY s.elo DESC, s.wins DESC, u.public_id
@@ -81,8 +84,9 @@ export async function buildLadder(
     total: r.wins + r.losses,
     public_id: r.public_id,
     accountUsername: r.username,
-    // Only Verified accounts are placed on the ladder.
-    verified: true,
+    // Only Verified accounts are placed on the ladder, plus the admin's bot
+    // accounts (no Discord to verify with; core/bots.ts), which get no badge.
+    verified: r.verified === 1,
   }));
 }
 

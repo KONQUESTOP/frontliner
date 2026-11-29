@@ -159,10 +159,19 @@ export const ingestGameRecord: IngestGameRecord = async (db, record, opts) => {
   const ineligible = ineligibleReason(facts);
   // A matchmade ranked game waits for the offline verifier even when every
   // vote agreed (audit #4): two colluding accounts can agree on anything.
+  // Not a game of bots only: they are the admin's own accounts, so nobody is
+  // colluding, and their agreed votes stand. A game with any person in it,
+  // or whose votes did not agree, is held as usual.
+  // Every player in the record must be a live bot account: a player with no
+  // account here (unauthenticated, or banned/deleted since) is not a bot.
+  const botsOnly =
+    facts.players.length > 0 &&
+    facts.players.every((p) => p.userId !== null && bots.has(p.userId));
   const holdRanked =
     ineligible === null &&
     facts.matchmade &&
-    (facts.bucket === "1v1" || facts.bucket === "2v2");
+    (facts.bucket === "1v1" || facts.bucket === "2v2") &&
+    !botsOnly;
   const pending =
     facts.rankedType !== null &&
     opts.turnsKept &&

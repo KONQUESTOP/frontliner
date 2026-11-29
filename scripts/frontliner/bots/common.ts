@@ -8,8 +8,13 @@ import { fileURLToPath } from "node:url";
 
 export const BOTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(BOTS_DIR, "../../..");
-/** Gitignored: identities, tokens, logs. */
-export const STATE_DIR = path.join(BOTS_DIR, ".state");
+/**
+ * Gitignored: identities, tokens, logs. BOT_STATE_DIR points a run somewhere
+ * else (a local test run must not read the live bots' .token files).
+ */
+export const STATE_DIR = process.env.BOT_STATE_DIR
+  ? path.resolve(process.env.BOT_STATE_DIR)
+  : path.join(BOTS_DIR, ".state");
 export const LOG_DIR = path.join(STATE_DIR, "logs");
 
 export function ensureDirs(): void {

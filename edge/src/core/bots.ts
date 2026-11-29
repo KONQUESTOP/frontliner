@@ -5,7 +5,15 @@
 //   - the per-IP seat cap of a game (GameServer seatExempt) and the 6 h
 //     Turnstile join pass (game/join.ts);
 //   - the same-network credit rule: its game ip group is not stored (ingest),
-//     so it counts as its own person and records no anti-alt signal.
+//     so it counts as its own person and records no anti-alt signal;
+//   - ranked matchmaking (lobby/Matchmaking.ts): a bot passes the Verified
+//     gate, counts as its own network, and two bots skip the rematch
+//     cooldown, so the bots can play each other from one machine;
+//   - ranked credit between two bots (economy/gameCredit.ts): no daily
+//     repeated-opponent limit, and a matchmade game of bots only whose votes
+//     agreed is credited at once instead of waiting for the verifier
+//     (ingest.ts). A game with a person in it follows the normal rules;
+//   - the ladders (economy/boards.ts) list bots without Verified status.
 
 import { ApiErrorCode } from "@openfront/shared/FrontlinerApiSchemas";
 import { signAccessToken } from "../auth/jwt";

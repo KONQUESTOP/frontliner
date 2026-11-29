@@ -20,7 +20,11 @@
 //     (the client re-queues), so nothing waits forever.
 // Players are paired by Elo (player_stats) with a window that widens the
 // longer they wait; players from one network are never put in one match. A
-// match mints a game id, creates the GameRoom (allowlist, team split, clan
+// bot account (users.is_bot, core/bots.ts) counts as its own network: the
+// admin's bots all run from one machine, and must still meet each other so
+// the ranked ladders have games. Two bots are also exempt from the rematch
+// cooldown (they are one operator's accounts either way); a bot and a person
+// follow the normal rules. A match mints a game id, creates the GameRoom (allowlist, team split, clan
 // tags, a 15 s start deadline) and then tells the players.
 
 import { CloseCode, CloseReason } from "@openfront/shared/CloseCodes";
@@ -89,6 +93,8 @@ export interface QueueEntry {
   clanTag?: string;
   /** Salted /24 (/48) of the socket's IP; unset in dev. */
   ipGroup?: string;
+  /** An admin-created bot account (users.is_bot). */
+  bot?: boolean;
 }
 
 export interface MatchCandidate {
@@ -97,20 +103,31 @@ export interface MatchCandidate {
   joinedAt: number;
   clanTag?: string;
   ipGroup?: string;
+  /** A bot account: its own network, and no rematch cooldown against bots. */
+  bot?: boolean;
 }
 
-/** Two players on one network are never put in one match (audit #4). */
-function sameNetwork(a: MatchCandidate, b: MatchCandidate): boolean {
+/**
+ * Two players on one network are never put in one match (audit #4). A bot
+ * is its own network, whoever shares its IP.
+ */
+export function sameNetwork(a: MatchCandidate, b: MatchCandidate): boolean {
+  if (a.bot === true || b.bot === true) return false;
   return a.ipGroup !== undefined && a.ipGroup === b.ipGroup;
 }
 
-/** Two players that may not meet: one network, or matched too recently. */
+/**
+ * Two players that may not meet: one network, or matched too recently
+ * (unless both are bots).
+ */
 function apart(
   a: MatchCandidate,
   b: MatchCandidate,
   recent: ReadonlySet<string>,
 ): boolean {
-  return sameNetwork(a, b) || recent.has(pairKey(a.publicId, b.publicId));
+  if (sameNetwork(a, b)) return true;
+  if (a.bot === true && b.bot === true) return false;
+  return recent.has(pairKey(a.publicId, b.publicId));
 }
 
 function anyApart(
@@ -328,7 +345,7 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
       Record<string, unknown>
     >([
       this.env.DB.prepare(
-        `SELECT public_id, role, deleted_at FROM users WHERE id = ?`,
+        `SELECT public_id, role, deleted_at, is_bot FROM users WHERE id = ?`,
       ).bind(userId),
       this.env.DB.prepare(
         `SELECT elo FROM player_stats WHERE user_id = ? AND mode = ?`,
@@ -341,7 +358,12 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
       ).bind(userId),
     ]);
     const u = user.results[0] as
-      | { public_id: string; role: string; deleted_at: number | null }
+      | {
+          public_id: string;
+          role: string;
+          deleted_at: number | null;
+          is_bot: number;
+        }
       | undefined;
     if (u === undefined || u.deleted_at !== null) {
       ws.close(CloseCode.Unauthorized, CloseReason.InvalidToken);
@@ -351,10 +373,12 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
       ws.close(CloseCode.Banned, CloseReason.Banned);
       return;
     }
-    // Ranked (every queue here) is for Verified accounts only.
+    // Ranked (every queue here) is for Verified accounts only. A bot
+    // account (admin-created, no Discord to verify with) counts as Verified.
+    const bot = u.is_bot === 1;
     const status = (verification.results[0] as { status: string } | undefined)
       ?.status;
-    if (status !== "verified" || u.role === "flagged") {
+    if ((status !== "verified" && !bot) || u.role === "flagged") {
       ws.close(CloseCode.NotTrusted, CloseReason.NotTrusted);
       return;
     }
@@ -388,6 +412,7 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
       elo: (stats.results[0] as { elo: number } | undefined)?.elo ?? 1000,
       joinedAt: Date.now(),
       clanTag,
+      ...(bot ? { bot: true } : {}),
     } satisfies QueueEntry);
     await this.pairAndBroadcast();
   }
@@ -483,6 +508,7 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
       joinedAt: q.entry.joinedAt ?? now,
       clanTag: q.entry.clanTag,
       ipGroup: q.entry.ipGroup,
+      bot: q.entry.bot,
     }));
   }
 
