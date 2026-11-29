@@ -98,7 +98,7 @@ const LOBBY_GIVE_UP_MS = 6 * 60_000;
 /** How often a bot logs its tick / territory / troops. */
 const PROGRESS_LOG_MS = Number(process.env.BOT_PROGRESS_S ?? 60) * 1000;
 /** Longest a bot stays in one game (people get bored too). */
-const MAX_GAME_MS = 75 * 60_000;
+const MAX_GAME_MS = 120 * 60_000;
 /**
  * Ranked: an eliminated bot stays (watching) this long at most, so it is
  * still there to vote the winner when the game ends. Ranked games end by
@@ -106,6 +106,11 @@ const MAX_GAME_MS = 75 * 60_000;
  * the result waits for the offline verifier.
  */
 const RANKED_STAY_MS = 25 * 60_000;
+/**
+ * Public games: an eliminated bot also stays watching until the game ends
+ * (at most this long) so its vote helps the result count for stats.
+ */
+const PUBLIC_STAY_MS = 90 * 60_000;
 
 export interface SessionOptions {
   /** A matchmade ranked game (stay until the end to vote, see above). */
@@ -512,7 +517,7 @@ export class GameSession {
         });
         this.leaveSoon(
           "eliminated",
-          this.opts.ranked ? RANKED_STAY_MS : rand(10_000, 45_000),
+          this.opts.ranked ? RANKED_STAY_MS : PUBLIC_STAY_MS,
         );
       }
       if (
@@ -569,8 +574,8 @@ export class GameSession {
   private leaveSoon(outcome: SessionResult["outcome"], delayMs: number): void {
     if (this.done) return;
     if (this.leaveTimer !== null) {
-      // Ranked: an eliminated bot waiting to vote leaves soon after the end.
-      if (!this.opts.ranked || Date.now() + delayMs >= this.leaveAt) return;
+      // An eliminated bot waiting to vote leaves soon after the end.
+      if (Date.now() + delayMs >= this.leaveAt) return;
       clearTimeout(this.leaveTimer);
     }
     this.leaveAt = Date.now() + delayMs;
