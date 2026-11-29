@@ -66,6 +66,12 @@ export interface Env {
   VERIFIER_KEY: string;
   /** Long random key the admin routes accept in place of an admin JWT (deploy gate). */
   ADMIN_API_KEY: string;
+  /**
+   * Seeds the daily store rotation (core/economy/store.ts). Optional: without
+   * it the public DEFAULT_STORE_ROTATION_SEED is used, which lets anyone
+   * compute future rotations. Changing it reshuffles today's rotation.
+   */
+  STORE_ROTATION_SEED?: string;
 }
 
 /** The dev origin cookie routes and redirects also accept when GAME_ENV=dev. */

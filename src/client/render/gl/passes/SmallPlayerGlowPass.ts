@@ -12,6 +12,7 @@ import fullscreenVertSrc from "../shaders/shared/fullscreen.vert.glsl?raw";
 import compositeVertSrc from "../shaders/shared/map-quad.vert.glsl?raw";
 import compositeFragSrc from "../shaders/small-player-glow/composite.frag.glsl?raw";
 import extractFragSrc from "../shaders/small-player-glow/extract.frag.glsl?raw";
+import lavaFragSrc from "../shaders/small-player-glow/lava.frag.glsl?raw";
 import { getPaletteSize } from "../utils/ColorUtils";
 import {
   createFullscreenQuad,
@@ -27,6 +28,8 @@ import {
 import { TILE_DEFINES } from "../utils/TileCodec";
 
 const SET_TEX_WIDTH = getPaletteSize(); // 1 px per owner smallID
+// Lava mask channels (RGBA): highlighted players are spread over them.
+const OWNER_CLASSES = 4;
 
 /**
  * The pass's settings slice. `edge` (0-1, default 0) shifts the aura from a
@@ -38,6 +41,10 @@ const SET_TEX_WIDTH = getPaletteSize(); // 1 px per owner smallID
  * smaller = a finer, narrower aura (the blur kernel is a few cells wide).
  * `inside` (default false) clips the aura to the territory: a band just
  * inside the border, nothing drawn over neighbours.
+ * `lights` (the legendary lava border) swaps the composite for the lava
+ * shader: the glow is clipped to the highlighted players' own tiles, and two
+ * bright lights travel around each one's border, opposite each other, each
+ * with a cooling comet trail. It needs the players' centres (`setCentre`).
  */
 export type GlowSettings = RenderSettings["smallPlayerGlow"] & {
   edge?: number;
@@ -45,8 +52,36 @@ export type GlowSettings = RenderSettings["smallPlayerGlow"] & {
   pulseFloor?: number;
   tileScale?: number;
   inside?: boolean;
+  lights?: LavaLightSettings;
 };
+
+export interface LavaLightSettings {
+  speed: number; // light angular speed, radians per second
+  headWidth: number; // angular half-width of a light head (radians)
+  trailLength: number; // angular fade length of the trail behind it (radians)
+  alpha: number; // peak opacity of a light head (0-1)
+  minBandPx: number; // the border band never gets thinner than this on screen
+  headBandPx: number; // how deep (screen px) a light head reaches inside
+}
+
+// Mask mip levels the lava composite may use (2^6: a band ~160 tiles deep).
+const LAVA_MAX_LOD = 6;
+// Centre easing time constant (ms): name locations move in steps.
+const CENTRE_EASE_MS = 600;
 const DEFAULT_BLOOM_TILE_SCALE = 4; // bloom buffers run at 1/scale tile resolution
+// Zoom (screen px per tile) below which the lava lights are fully toned down,
+// and above which they are at full size and heat.
+const LAVA_FAR_ZOOM = 1.2;
+const LAVA_NEAR_ZOOM = 4;
+
+/** 0 (zoomed out) .. 1 (zoomed in): how close the camera is, for the lava lights. */
+export function lavaNearness(zoom: number): number {
+  const k = Math.min(
+    1,
+    Math.max(0, (zoom - LAVA_FAR_ZOOM) / (LAVA_NEAR_ZOOM - LAVA_FAR_ZOOM)),
+  );
+  return k * k * (3 - 2 * k);
+}
 
 export class SmallPlayerGlowPass {
   private gl: WebGL2RenderingContext;
@@ -65,8 +100,28 @@ export class SmallPlayerGlowPass {
   private uCompositeMapSize: WebGLUniformLocation;
   private uGlowColor: WebGLUniformLocation;
   private uIntensity: WebGLUniformLocation;
-  private uEdge: WebGLUniformLocation;
-  private uInside: WebGLUniformLocation;
+  private uEdge: WebGLUniformLocation | null;
+  private uInside: WebGLUniformLocation | null;
+
+  // Lava lights (settings.lights only).
+  private lights: LavaLightSettings | null;
+  private centreTex: WebGLTexture | null = null;
+  private uLod: WebGLUniformLocation | null = null;
+  private uWideLod: WebGLUniformLocation | null = null;
+  private uPhase: WebGLUniformLocation | null = null;
+  private uHeadWidth: WebGLUniformLocation | null = null;
+  private uTrailLength: WebGLUniformLocation | null = null;
+  private uLightAlpha: WebGLUniformLocation | null = null;
+  private uNear: WebGLUniformLocation | null = null;
+  private mipmapped = false;
+  private highlighted: number[] = []; // smallIDs in the current set
+  private isHighlighted = new Uint8Array(SET_TEX_WIDTH); // 1 per smallID in it
+  // Lava: the set as uploaded, class + 1 per highlighted smallID.
+  private classSet = new Uint8Array(SET_TEX_WIDTH);
+  // Per smallID: eased centre (x, y) and target (x, y); NaN = none yet.
+  private centres = new Map<number, Float32Array>();
+  private centrePixel = new Float32Array(4);
+  private lightPhase = 0;
 
   private setTex: WebGLTexture;
   private targetA: RenderTarget;
@@ -102,6 +157,8 @@ export class SmallPlayerGlowPass {
       shaderSrc(extractFragSrc, {
         ...TILE_DEFINES,
         TILE_SCALE: tileScale,
+        // The lava pass: one mask channel per owner class (see update).
+        ...(settings.lights ? { OWNER_CLASSES: 1 } : {}),
       }),
       "SmallPlayerGlowPass.extractProg",
     );
@@ -120,10 +177,13 @@ export class SmallPlayerGlowPass {
     gl.useProgram(this.blurProg);
     gl.uniform1i(gl.getUniformLocation(this.blurProg, "uTex"), 0);
 
+    this.lights = settings.lights ?? null;
     this.compositeProg = createProgram(
       gl,
       compositeVertSrc,
-      compositeFragSrc,
+      this.lights !== null
+        ? shaderSrc(lavaFragSrc, TILE_DEFINES)
+        : compositeFragSrc,
       "SmallPlayerGlowPass.compositeProg",
     );
     this.uCompositeCam = gl.getUniformLocation(this.compositeProg, "uCamera")!;
@@ -133,10 +193,33 @@ export class SmallPlayerGlowPass {
     )!;
     this.uGlowColor = gl.getUniformLocation(this.compositeProg, "uGlowColor")!;
     this.uIntensity = gl.getUniformLocation(this.compositeProg, "uIntensity")!;
-    this.uEdge = gl.getUniformLocation(this.compositeProg, "uEdge")!;
-    this.uInside = gl.getUniformLocation(this.compositeProg, "uInside")!;
+    // Null in the lava shader, which has neither (it is always "inside").
+    this.uEdge = gl.getUniformLocation(this.compositeProg, "uEdge");
+    this.uInside = gl.getUniformLocation(this.compositeProg, "uInside");
     gl.useProgram(this.compositeProg);
     gl.uniform1i(gl.getUniformLocation(this.compositeProg, "uTex"), 0);
+    if (this.lights !== null) {
+      const p = this.compositeProg;
+      gl.uniform1i(gl.getUniformLocation(p, "uTileTex"), 1);
+      gl.uniform1i(gl.getUniformLocation(p, "uHighlightSet"), 2);
+      gl.uniform1i(gl.getUniformLocation(p, "uCentres"), 3);
+      this.uLod = gl.getUniformLocation(p, "uLod");
+      this.uWideLod = gl.getUniformLocation(p, "uWideLod");
+      this.uPhase = gl.getUniformLocation(p, "uPhase");
+      this.uHeadWidth = gl.getUniformLocation(p, "uHeadWidth");
+      this.uTrailLength = gl.getUniformLocation(p, "uTrailLength");
+      this.uLightAlpha = gl.getUniformLocation(p, "uLightAlpha");
+      this.uNear = gl.getUniformLocation(p, "uNear");
+      this.centreTex = createTexture2D(gl, {
+        width: SET_TEX_WIDTH,
+        height: 1,
+        internalFormat: gl.RGBA32F,
+        format: gl.RGBA,
+        type: gl.FLOAT,
+        data: new Float32Array(SET_TEX_WIDTH * 4),
+        filter: gl.NEAREST,
+      });
+    }
 
     this.setTex = createTexture2D(gl, {
       width: SET_TEX_WIDTH,
@@ -159,11 +242,39 @@ export class SmallPlayerGlowPass {
     this.quadVao = createFullscreenQuad(gl);
   }
 
-  /** Push the highlight set (1 byte per owner smallID), or null to disable. */
+  /**
+   * Push the highlight set (1 byte per owner smallID, non-zero = highlighted),
+   * or null to disable.
+   */
   update(set: Uint8Array | null): void {
     if (set === null) {
       this.active = false;
+      this.highlighted = [];
+      this.isHighlighted.fill(0);
+      this.centres.clear();
       return;
+    }
+    let upload = set;
+    if (this.lights !== null) {
+      const ids: number[] = [];
+      const n = Math.min(set.length, SET_TEX_WIDTH);
+      this.isHighlighted.fill(0);
+      const classes = this.classSet;
+      classes.fill(0);
+      for (let i = 1; i < n; i++) {
+        if (set[i] === 0) continue;
+        // Class 1-4 by order in the set: players of different classes get
+        // separate mask channels, so a border two of them share still
+        // reads as a border (with 4 or fewer legendary players, always).
+        classes[i] = (ids.length % OWNER_CLASSES) + 1;
+        ids.push(i);
+        this.isHighlighted[i] = 1;
+      }
+      this.highlighted = ids;
+      upload = classes;
+      // Forget the centres of players who left the set.
+      for (const id of this.centres.keys())
+        if (this.isHighlighted[id] === 0) this.centres.delete(id);
     }
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.setTex);
@@ -172,14 +283,60 @@ export class SmallPlayerGlowPass {
       0,
       0,
       0,
-      Math.min(set.length, SET_TEX_WIDTH),
+      Math.min(upload.length, SET_TEX_WIDTH),
       1,
       gl.RED_INTEGER,
       gl.UNSIGNED_BYTE,
-      set,
+      upload,
     );
     this.active = true;
     this.dirty = true;
+  }
+
+  /**
+   * The centre a highlighted player's lava lights circle (its name location,
+   * tile coords; size 0 = none yet). Ignored for other players and without
+   * `lights`. The lights ease towards a moved centre instead of jumping.
+   */
+  setCentre(smallID: number, x: number, y: number, size: number): void {
+    if (
+      this.lights === null ||
+      smallID <= 0 ||
+      smallID >= SET_TEX_WIDTH ||
+      this.isHighlighted[smallID] === 0
+    ) {
+      return;
+    }
+    if (!(size > 0) || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    let c = this.centres.get(smallID);
+    if (c === undefined) {
+      c = new Float32Array([x, y, x, y]); // snap on first sight
+      this.centres.set(smallID, c);
+    }
+    c[2] = x;
+    c[3] = y;
+  }
+
+  // Ease each highlighted player's centre towards its target and upload it.
+  private uploadCentres(dtMs: number): void {
+    const gl = this.gl;
+    const k = 1 - Math.exp(-dtMs / CENTRE_EASE_MS);
+    const px = this.centrePixel;
+    gl.bindTexture(gl.TEXTURE_2D, this.centreTex);
+    for (const id of this.highlighted) {
+      const c = this.centres.get(id);
+      if (c === undefined) {
+        px.fill(0); // no centre: the shader falls back to diagonal sweeps
+      } else {
+        c[0] += (c[2] - c[0]) * k;
+        c[1] += (c[3] - c[1]) * k;
+        px[0] = c[0];
+        px[1] = c[1];
+        px[2] = 0;
+        px[3] = 1;
+      }
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, id, 0, 1, 1, gl.RGBA, gl.FLOAT, px);
+    }
   }
 
   // One separable-blur axis: sample `src`, write the blurred result into `dst`.
@@ -198,7 +355,11 @@ export class SmallPlayerGlowPass {
     });
   }
 
-  draw(cameraMatrix: Float32Array): void {
+  /**
+   * `zoom` (screen pixels per tile) keeps the lava band a few pixels wide when
+   * zoomed out; the plain glow ignores it.
+   */
+  draw(cameraMatrix: Float32Array, zoom = 1): void {
     // Strength is a graphics override read from the live settings slice each
     // frame (not tick-gated), so a slider change is live even while the sim is
     // paused (e.g. the graphics settings modal is open). Clamped to 1 so a
@@ -213,11 +374,10 @@ export class SmallPlayerGlowPass {
     const b = this.targetB;
 
     const now = performance.now();
-    if (this.lastTime > 0) {
-      // Clamp the delta so a long gap (grace period, or a backgrounded tab
-      // pausing rAF) doesn't leap the pulse to a random phase on resume.
-      this.animTime += Math.min(now - this.lastTime, 100) * s.pulseSpeed;
-    }
+    // Clamp the delta so a long gap (grace period, or a backgrounded tab
+    // pausing rAF) doesn't leap the pulse to a random phase on resume.
+    const dt = this.lastTime > 0 ? Math.min(now - this.lastTime, 100) : 0;
+    this.animTime += dt * s.pulseSpeed;
     this.lastTime = now;
     const floor = Math.min(1, Math.max(0, s.pulseFloor ?? 0));
     const pulse = floor + (1 - floor) * (0.5 + 0.5 * Math.sin(this.animTime));
@@ -247,6 +407,20 @@ export class SmallPlayerGlowPass {
         this.blurAxis(a, b, 1 / a.w, 0); // horizontal A->B
         this.blurAxis(b, a, 0, 1 / b.h); // vertical B->A
       }
+      if (this.lights !== null) {
+        // Mips of the blurred mask: a coarser level puts the border band
+        // further inside, which keeps it visible when zoomed out.
+        gl.bindTexture(gl.TEXTURE_2D, a.tex);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        if (!this.mipmapped) {
+          gl.texParameteri(
+            gl.TEXTURE_2D,
+            gl.TEXTURE_MIN_FILTER,
+            gl.LINEAR_MIPMAP_LINEAR,
+          );
+          this.mipmapped = true;
+        }
+      }
       this.dirty = false;
     }
 
@@ -265,6 +439,7 @@ export class SmallPlayerGlowPass {
       gl.uniform1f(this.uIntensity, s.alpha * pulse * strength);
       gl.uniform1f(this.uEdge, Math.min(1, Math.max(0, s.edge ?? 0)));
       gl.uniform1f(this.uInside, s.inside ? 1 : 0);
+      if (this.lights !== null) this.bindLights(dt, zoom, strength);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, a.tex);
       gl.bindVertexArray(this.mapVao);
@@ -274,12 +449,47 @@ export class SmallPlayerGlowPass {
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); // restore overlay default
   }
 
+  // Lava-shader uniforms and textures (units 1-3; the caller binds unit 0).
+  private bindLights(dt: number, zoom: number, strength: number): void {
+    const gl = this.gl;
+    const l = this.lights!;
+    this.lightPhase = (this.lightPhase + (dt / 1000) * l.speed) % (2 * Math.PI);
+    this.uploadCentres(dt);
+    // At mip 0 the band is ~2.5 tiles deep (two blur passes); each mip level
+    // doubles it.
+    const z = Math.max(1e-3, zoom);
+    const lodFor = (px: number): number =>
+      Math.min(LAVA_MAX_LOD, Math.max(0, Math.log2(px / (2.5 * z))));
+    // 1 zoomed in (the full white-hot heads), 0 zoomed out: there a head
+    // would cover a whole region of the map, so it shrinks towards the
+    // border band, dims and stays orange instead of blooming white.
+    const near = lavaNearness(z);
+    const headPx = l.minBandPx + (l.headBandPx - l.minBandPx) * near;
+    gl.uniform1f(this.uLod, lodFor(l.minBandPx));
+    gl.uniform1f(this.uWideLod, lodFor(Math.max(l.minBandPx, headPx)));
+    gl.uniform1f(this.uNear, near);
+    gl.uniform1f(this.uPhase, this.lightPhase);
+    gl.uniform1f(this.uHeadWidth, Math.max(0.01, l.headWidth));
+    gl.uniform1f(this.uTrailLength, Math.max(0.01, l.trailLength));
+    gl.uniform1f(
+      this.uLightAlpha,
+      Math.min(1, l.alpha) * strength * (0.55 + 0.45 * near),
+    );
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.tileTex);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.setTex);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.centreTex);
+  }
+
   dispose(): void {
     const gl = this.gl;
     gl.deleteProgram(this.extractProg);
     gl.deleteProgram(this.blurProg);
     gl.deleteProgram(this.compositeProg);
     gl.deleteTexture(this.setTex);
+    if (this.centreTex !== null) gl.deleteTexture(this.centreTex);
     gl.deleteTexture(this.targetA.tex);
     gl.deleteTexture(this.targetB.tex);
     gl.deleteFramebuffer(this.targetA.fbo);

@@ -19,11 +19,12 @@ import type {
 import { ApiErrorCode } from "@openfront/shared/FrontlinerApiSchemas";
 import {
   catalogSkin,
+  CRATE_KINDS,
   cratePoolSkins,
-  LEGENDARY_SKIN_ID,
   type CrateKind,
 } from "@openfront/shared/FrontlinerCatalog";
 import {
+  CRATE_BONUS,
   CRATE_ODDS,
   DUPLICATE_REFUND_CAPS,
   drawCrateRandoms,
@@ -153,7 +154,9 @@ export async function openCrate(
         requestId,
         kind,
         rollPpm,
-        roll.kind === "skin" && roll.skinId !== LEGENDARY_SKIN_ID
+        // NULL marks the bonus band (and nothing): the observed counters
+        // below tell a bonus drop from a pool drop by it.
+        roll.kind === "skin" && roll.skinId !== CRATE_BONUS[kind].skinId
           ? pickInt
           : null,
         skin,
@@ -202,16 +205,44 @@ async function replay(
   return { outcome: outcomeFromRow(row), wallet: await readWallet(db, userId) };
 }
 
-/** board_cache key of the observed crate counters (cron-filled). */
-export const CRATE_ODDS_KEY = "crateodds";
+/**
+ * board_cache key of the observed crate counters (cron-filled). "crateodds"
+ * held the single-legendary counters before the per-crate bonus; the new key
+ * rebuilds them once from crate_opens.
+ */
+export const CRATE_ODDS_KEY = "crateodds2";
 
-/** The observed counters, and the last crate_opens rowid they include. */
-interface CrateCounters {
+interface KindCounters {
   opens: number;
   nothing: number;
-  legendary: number;
+  /** Drops from the 1% bonus band: the crate's bonus skin, pick NULL. */
+  bonus: number;
+}
+
+/**
+ * A bonus-band row (skin set, pick NULL) whose skin is not the crate's bonus
+ * today: dropped before the tier swap, when both crates' 1% was
+ * sovereign_aurum (then the legendary). The odds counters leave these out,
+ * and the history marks them `preSwap`.
+ */
+export function isPreSwapRow(
+  row: Pick<CrateOpenRow, "kind" | "pick" | "result_skin">,
+): boolean {
+  return (
+    row.result_skin !== null &&
+    row.pick === null &&
+    row.result_skin !== CRATE_BONUS[row.kind].skinId
+  );
+}
+
+/** The observed counters per crate, and the last crate_opens rowid they include. */
+interface CrateCounters {
+  common: KindCounters;
+  rare: KindCounters;
   rowid: number;
 }
+
+const zero = (): KindCounters => ({ opens: 0, nothing: 0, bonus: 0 });
 
 async function readCounters(db: D1Database): Promise<CrateCounters | null> {
   const row = await first<{ json: string }>(
@@ -232,32 +263,46 @@ export async function refreshCrateOdds(
   now: number = Date.now(),
 ): Promise<CrateCounters> {
   const prev = (await readCounters(db)) ?? {
-    opens: 0,
-    nothing: 0,
-    legendary: 0,
+    common: zero(),
+    rare: zero(),
     rowid: 0,
   };
-  const add = await first<{
+  const rows = await all<{
+    kind: CrateKind;
     n_opens: number;
     n_nothing: number;
-    n_legendary: number;
+    n_bonus: number;
     last: number | null;
   }>(
     db,
-    `SELECT count(*) AS n_opens,
-            coalesce(sum(result_skin IS NULL), 0) AS n_nothing,
-            coalesce(sum(result_skin = ?), 0) AS n_legendary,
-            max(rowid) AS last
-       FROM crate_opens WHERE rowid > ?`,
-    LEGENDARY_SKIN_ID,
+    // ?2 / ?3: each crate's bonus skin. Pre-swap bonus rows (isPreSwapRow)
+    // count toward neither crate's odds, but do move `last` on.
+    `WITH b(kind, skin) AS (VALUES ('common', ?2), ('rare', ?3))
+     SELECT o.kind,
+            coalesce(sum(NOT (o.pick IS NULL AND o.result_skin IS NOT NULL
+                              AND o.result_skin IS NOT b.skin)), 0) AS n_opens,
+            coalesce(sum(o.result_skin IS NULL), 0) AS n_nothing,
+            coalesce(sum(o.pick IS NULL AND o.result_skin = b.skin), 0) AS n_bonus,
+            max(o.rowid) AS last
+       FROM crate_opens o LEFT JOIN b ON b.kind = o.kind
+      WHERE o.rowid > ?1 GROUP BY o.kind`,
     prev.rowid,
+    CRATE_BONUS.common.skinId,
+    CRATE_BONUS.rare.skinId,
   );
   const next: CrateCounters = {
-    opens: prev.opens + (add?.n_opens ?? 0),
-    nothing: prev.nothing + (add?.n_nothing ?? 0),
-    legendary: prev.legendary + (add?.n_legendary ?? 0),
-    rowid: add?.last ?? prev.rowid,
+    common: { ...prev.common },
+    rare: { ...prev.rare },
+    rowid: prev.rowid,
   };
+  for (const r of rows) {
+    if (!(CRATE_KINDS as readonly string[]).includes(r.kind)) continue;
+    const c = next[r.kind];
+    c.opens += r.n_opens;
+    c.nothing += r.n_nothing;
+    c.bonus += r.n_bonus;
+    next.rowid = Math.max(next.rowid, r.last ?? 0);
+  }
   // Only moves forward: a slower concurrent run never rolls the counters back.
   await db
     .prepare(
@@ -277,27 +322,22 @@ export async function refreshCrateOdds(
  */
 export async function crateOdds(db: D1Database): Promise<CrateOddsResponse> {
   const obs = (await readCounters(db)) ?? (await refreshCrateOdds(db));
-  const { opens, nothing, legendary } = obs;
+  const kind = (k: CrateKind) => {
+    const { opens, nothing, bonus } = obs[k] ?? zero();
+    return {
+      nothing: CRATE_ODDS.nothing,
+      sameRarity: CRATE_ODDS.sameRarity,
+      bonus: CRATE_ODDS.bonus,
+      bonusSkin: CRATE_BONUS[k].skinId,
+      bonusRarity: CRATE_BONUS[k].rarity,
+      pool: cratePoolSkins(k).map((s) => s.id),
+      observed: { opens, nothing, bonus, skin: opens - nothing - bonus },
+    };
+  };
   return {
-    nothing: CRATE_ODDS.nothing,
-    legendary: CRATE_ODDS.legendary,
-    sameRarity: CRATE_ODDS.sameRarity,
-    pools: {
-      common: cratePoolSkins("common").map((s) => s.id),
-      rare: cratePoolSkins("rare").map((s) => s.id),
-    },
-    legendarySkins: [LEGENDARY_SKIN_ID],
-    duplicateRefund: {
-      common: DUPLICATE_REFUND_CAPS.common,
-      rare: DUPLICATE_REFUND_CAPS.rare,
-      legendary: DUPLICATE_REFUND_CAPS.legendary,
-    },
-    observed: {
-      opens,
-      nothing,
-      legendary,
-      skin: opens - nothing - legendary,
-    },
+    common: kind("common"),
+    rare: kind("rare"),
+    duplicateRefund: { ...DUPLICATE_REFUND_CAPS },
   };
 }
 
@@ -318,6 +358,7 @@ export async function crateHistory(
       kind: r.kind,
       at: r.at,
       outcome: outcomeFromRow(r),
+      ...(isPreSwapRow(r) ? { preSwap: true } : {}),
     })),
   };
 }

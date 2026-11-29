@@ -25,6 +25,11 @@ import {
   RankedClaimResponseSchema,
   type RankedProgressResponse,
   RankedProgressResponseSchema,
+  type StorePurchaseRequest,
+  type StorePurchaseResponse,
+  StorePurchaseResponseSchema,
+  type StoreRotationResponse,
+  StoreRotationResponseSchema,
   type Wallet,
 } from "@openfront/shared/FrontlinerApiSchemas";
 import {
@@ -163,6 +168,29 @@ export function claimRankedRemote(
   return papi("/ranked/claim", RankedClaimResponseSchema, {
     method: "POST",
     body: { levels },
+  });
+}
+
+// --- Store -----------------------------------------------------------------------
+
+/** Today's store rotation (public, the same for everyone). */
+export function fetchStoreRotation(): Promise<
+  PapiResult<StoreRotationResponse>
+> {
+  return papi("/store", StoreRotationResponseSchema, { auth: false });
+}
+
+/**
+ * Buys a skin from today's rotation. `price` is the price the player saw (the
+ * server refuses any other), `requestId` the idempotency key: a retry with
+ * the same id returns the recorded purchase instead of charging again.
+ */
+export function purchaseStoreSkin(
+  req: StorePurchaseRequest,
+): Promise<PapiResult<StorePurchaseResponse>> {
+  return papi("/store/purchase", StorePurchaseResponseSchema, {
+    method: "POST",
+    body: req,
   });
 }
 

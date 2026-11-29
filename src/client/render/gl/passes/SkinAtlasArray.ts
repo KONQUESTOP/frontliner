@@ -20,6 +20,7 @@
  *    per tile, sampled from the continuous world position. The shader wraps
  *    with fract() and passes the unwrapped gradients (textureGrad), so the
  *    mip level stays continuous across the wrap and there is no seam.
+ *  - SKIN_MODE_MOLTEN (the legendary): tiled, plus the molten treatment.
  */
 
 /** Per-side dimension for every atlas layer. Larger images are downscaled. */
@@ -29,6 +30,12 @@ const SKIN_DIM = 1024;
 export const SKIN_MODE_STAMP = 0;
 /** Skin table mode: seamless repeat over the whole territory (test skins). */
 export const SKIN_MODE_TILED = 1;
+/**
+ * Skin table mode: tiled, drawn as molten rock (the legendary skin): the
+ * plates turn to dark basalt tinted with the player's colour, and the lava
+ * veins flicker like embers (territory.frag.glsl).
+ */
+export const SKIN_MODE_MOLTEN = 2;
 
 export class SkinAtlasArray {
   private gl: WebGL2RenderingContext;

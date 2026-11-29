@@ -30,12 +30,16 @@ import {
 import { ServerEnv } from "./ServerEnv";
 
 /**
- * Dev builds only: a battle-pass test skin (packages/shared/TestSkins.ts) is
- * owned by everyone and resolved to its static texture, with or without the
- * cosmetics catalogue. Undefined for any other name, and always in prod.
+ * The Node dev server only (GameEnv.Dev): a battle-pass test skin
+ * (packages/shared/TestSkins.ts) is accepted for everyone and resolved to its
+ * static texture, with or without the cosmetics catalogue, because the dev
+ * client's battle-pass sandbox keeps ownership in memory where no server can
+ * check it. Undefined for any other name, always outside dev, and always when
+ * `enabled` is false (the edge passes false: it has D1 and checks flares).
  */
-function devTestSkin(name: string): PlayerSkin | undefined {
-  if (ServerEnv.env() !== GameEnv.Dev || !isTestSkin(name)) return undefined;
+function devTestSkin(name: string, enabled = true): PlayerSkin | undefined {
+  if (!enabled || ServerEnv.env() !== GameEnv.Dev || !isTestSkin(name))
+    return undefined;
   return { name, url: testSkinUrl(name) };
 }
 
@@ -110,6 +114,10 @@ export class PrivilegeCheckerImpl implements PrivilegeChecker {
     // Every registered clan tag (uppercase). Polled by PrivilegeRefresher so
     // ownership is resolved in memory — no per-join existence probe.
     private reservedClanTags: Set<string> = new Set(),
+    // The dev-only test-skin pass (devTestSkin). Hosts that know ownership
+    // (the edge, from D1's owned_skins) turn it off so a client can never
+    // wear a skin it doesn't own, whatever GAME_ENV says.
+    private readonly devTestSkins: boolean = true,
   ) {}
 
   resolveClanTag(
@@ -244,7 +252,7 @@ export class PrivilegeCheckerImpl implements PrivilegeChecker {
   }
 
   isSkinAllowed(flares: string[], name: string): PlayerSkin {
-    const testSkin = devTestSkin(name);
+    const testSkin = devTestSkin(name, this.devTestSkins);
     if (testSkin) return testSkin;
     const found = this.cosmetics.skins?.[name];
     if (!found) throw new Error(`Skin ${name} not found`);

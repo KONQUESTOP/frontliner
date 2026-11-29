@@ -1,13 +1,16 @@
 // Every way to earn a skin, enumerated: epic skins come ONLY from the ranked
-// track's level 100, legendary skins ONLY from the Frontliner Pass (premium)
-// level 100 reward or a crate's 1% legendary band, and crates otherwise drop
-// only their own rarity. Also checks every catalog skin has its territory
-// texture (1024x1024 RGBA PNG, as SkinAtlasArray expects).
+// track's level 100 or a COMMON crate's 1% bonus band, legendary skins ONLY
+// from the Frontliner Pass (premium) level 100 reward or a RARE crate's 1%
+// bonus band, and crates otherwise drop only their own rarity. (The daily
+// store sells skins too: storeRotation.test.ts.) Also checks every catalog
+// skin has its territory texture (1024x1024 RGBA PNG, as SkinAtlasArray
+// expects), and that only the pass tracks pay crate tickets.
 
 import {
   catalogSkin,
   CRATE_KINDS,
   cratePoolSkins,
+  EPIC_SKIN_ID,
   FRONTLINER_SKINS,
   LEGENDARY_SKIN_ID,
   RANKED_EPIC_SKIN_ID,
@@ -23,8 +26,8 @@ import {
   ownedExtraFlares,
 } from "@openfront/shared/FrontlinerCosmetics";
 import {
+  BONUS_PPM,
   BP_MAX_LEVEL,
-  LEGENDARY_PPM,
   NOTHING_PPM,
   PASS_LEGENDARY_LEVEL,
   PASS_TRACKS,
@@ -64,8 +67,8 @@ function allSkinSources(): { source: string; skinId: string }[] {
     0,
     NOTHING_PPM - 1,
     NOTHING_PPM,
-    NOTHING_PPM + LEGENDARY_PPM - 1,
-    NOTHING_PPM + LEGENDARY_PPM,
+    NOTHING_PPM + BONUS_PPM - 1,
+    NOTHING_PPM + BONUS_PPM,
     ROLL_RANGE - 1,
   ];
   for (const kind of CRATE_KINDS) {
@@ -74,8 +77,7 @@ function allSkinSources(): { source: string; skinId: string }[] {
       for (let pick = 0; pick < n * 2; pick++) {
         const o = rollCrateOutcome(kind, ppm, pick);
         if (o.kind !== "skin") continue;
-        const band =
-          ppm < NOTHING_PPM + LEGENDARY_PPM ? "legendary-band" : "pool";
+        const band = ppm < NOTHING_PPM + BONUS_PPM ? "bonus-band" : "pool";
         out.push({ source: `crate:${kind}:${band}`, skinId: o.skinId });
       }
     }
@@ -98,23 +100,24 @@ describe("skin sources", () => {
     for (const s of sources) expect(rarityOf(s.skinId), s.source).toBeDefined();
   });
 
-  it("epic skins come only from ranked level 100", () => {
-    expect(sourcesOf("epic")).toEqual([`ranked:${RANKED_MAX_LEVEL}`]);
+  it("epic skins come only from ranked level 100 or the common crate's 1% roll", () => {
+    expect(sourcesOf("epic").sort()).toEqual(
+      [`ranked:${RANKED_MAX_LEVEL}`, "crate:common:bonus-band"].sort(),
+    );
     expect(rankedReward(RANKED_MAX_LEVEL)).toEqual({
       type: "skin",
       skinId: RANKED_EPIC_SKIN_ID,
     });
-    expect(rarityOf(RANKED_EPIC_SKIN_ID)).toBe("epic");
+    expect(RANKED_EPIC_SKIN_ID).toBe(EPIC_SKIN_ID);
+    expect(rarityOf(EPIC_SKIN_ID)).toBe("epic");
+    expect(EPIC_SKIN_ID).toBe("sovereign_aurum");
   });
 
-  it("legendary skins come only from Frontliner Pass level 100 or the 1% roll", () => {
+  it("legendary skins come only from Frontliner Pass level 100 or the rare crate's 1% roll", () => {
     expect(sourcesOf("legendary").sort()).toEqual(
-      [
-        `pass:premium:${PASS_LEGENDARY_LEVEL}`,
-        "crate:common:legendary-band",
-        "crate:rare:legendary-band",
-      ].sort(),
+      [`pass:premium:${PASS_LEGENDARY_LEVEL}`, "crate:rare:bonus-band"].sort(),
     );
+    expect(LEGENDARY_SKIN_ID).toBe("inferno_vanguard");
     expect(passReward("premium", PASS_LEGENDARY_LEVEL)).toEqual({
       type: "skin",
       skinId: LEGENDARY_SKIN_ID,
@@ -124,8 +127,18 @@ describe("skin sources", () => {
       common: 0,
       rare: 0,
       skin: LEGENDARY_SKIN_ID,
+      plutonium: 0,
     });
     expect(PASS_LEGENDARY_LEVEL).toBe(BP_MAX_LEVEL);
+  });
+
+  it("a common crate never gives the legendary, a rare crate never the epic", () => {
+    const crate = (kind: string) =>
+      sources.filter((s) => s.source.startsWith(`crate:${kind}:`));
+    for (const s of crate("common"))
+      expect(rarityOf(s.skinId), s.source).not.toBe("legendary");
+    for (const s of crate("rare"))
+      expect(rarityOf(s.skinId), s.source).not.toBe("epic");
   });
 
   it("the free pass never pays a skin; premium only at level 100", () => {

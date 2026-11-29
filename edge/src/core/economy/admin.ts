@@ -10,7 +10,7 @@ import type {
 import { ApiErrorCode } from "@openfront/shared/FrontlinerApiSchemas";
 import type { SeasonDef } from "@openfront/shared/FrontlinerCatalog";
 import type { z } from "zod";
-import { HttpError } from "../../http";
+import { HttpError, type AdminPrincipal } from "../../http";
 import {
   currentSeason,
   first,
@@ -24,16 +24,34 @@ import { LedgerReason, walletFromResult, walletStatement } from "./common";
 export interface GrantResult {
   publicId: string;
   wallet: Wallet;
+  /**
+   * False when this requestId was already granted to this player: nothing
+   * changed (a retry after a timeout), and `wallet` is the current one.
+   */
+  applied: boolean;
+}
+
+/** ledger.actor for a requireAdmin principal. */
+export function grantActor(p: AdminPrincipal): string {
+  return p.kind === "api_key" ? "api_key" : `user:${p.userId}`;
 }
 
 /**
  * Applies an admin grant. Every grant writes one ledger row (reason 'admin',
- * a fresh ref) carrying the CAPS and ticket deltas, so the ledger always sums
- * to the wallet.
+ * ref = the request's requestId or a fresh UUID; ledger.note and
+ * ledger.actor record why and who) carrying the CAPS, ticket and Plutonium
+ * deltas, so the ledger always sums to the wallet. This is the only way to
+ * grant Plutonium outside the reward tracks (tournament prizes), and the only
+ * way outside the battle pass to grant crate tickets.
+ *
+ * With a requestId the grant is idempotent per player: every statement is
+ * guarded by "no ledger row for this ref yet" and the ledger row is written
+ * last (economy/common.ts), so a retried prize is credited once.
  */
 export async function adminGrant(
   db: D1Database,
   req: AdminGrantRequest,
+  actor: AdminPrincipal | null = null,
   now: number = Date.now(),
 ): Promise<GrantResult> {
   const user = await first<UserRow>(
@@ -55,7 +73,12 @@ export async function adminGrant(
   const caps = req.caps ?? 0;
   const common = req.tickets?.common ?? 0;
   const rare = req.tickets?.rare ?? 0;
+  const plutonium = req.plutonium ?? 0;
   const uid = user.id;
+  const ref = req.requestId ?? crypto.randomUUID();
+  const reason = LedgerReason.Admin;
+  // Binds ?1 = user id, ?2 = ref (every statement below starts with them).
+  const open = `NOT EXISTS (SELECT 1 FROM ledger WHERE user_id = ?1 AND reason = '${reason}' AND ref = ?2)`;
 
   const stmts: D1PreparedStatement[] = [
     db
@@ -65,26 +88,21 @@ export async function adminGrant(
       .bind(uid),
     db
       .prepare(
-        `UPDATE wallets SET caps = caps + ?, common_tickets = common_tickets + ?,
-                rare_tickets = rare_tickets + ? WHERE user_id = ?`,
+        `UPDATE wallets SET caps = caps + ?3, common_tickets = common_tickets + ?4,
+                rare_tickets = rare_tickets + ?5, plutonium = plutonium + ?6
+          WHERE user_id = ?1 AND ${open}`,
       )
-      .bind(caps, common, rare, uid),
-    db
-      .prepare(
-        `INSERT INTO ledger (user_id, d_caps, d_common, d_rare, reason, ref, at)
-         VALUES (?, ?, ?, ?, '${LedgerReason.Admin}', ?, ?)`,
-      )
-      .bind(uid, caps, common, rare, crypto.randomUUID(), now),
+      .bind(uid, ref, caps, common, rare, plutonium),
   ];
   if (req.skin !== undefined) {
     stmts.push(
       db
         .prepare(
           `INSERT INTO owned_skins (user_id, skin_id, count, source, first_at)
-           VALUES (?, ?, 1, 'admin', ?)
+           SELECT ?1, ?3, 1, 'admin', ?4 WHERE ${open}
            ON CONFLICT (user_id, skin_id) DO UPDATE SET count = count + 1`,
         )
-        .bind(uid, req.skin, now),
+        .bind(uid, ref, req.skin, now),
     );
   }
   if (req.xp !== undefined || req.premium !== undefined) {
@@ -96,27 +114,49 @@ export async function adminGrant(
         .bind(uid, season.id),
       db
         .prepare(
-          `UPDATE bp_progress SET xp = xp + ?, premium = max(premium, ?)
-            WHERE user_id = ? AND season_id = ?`,
+          `UPDATE bp_progress SET xp = xp + ?3, premium = max(premium, ?4)
+            WHERE user_id = ?1 AND season_id = ?5 AND ${open}`,
         )
-        .bind(req.xp ?? 0, req.premium ? 1 : 0, uid, season.id),
+        .bind(uid, ref, req.xp ?? 0, req.premium ? 1 : 0, season.id),
     );
   }
   if (req.rankedXp !== undefined) {
     stmts.push(
       db
         .prepare(
-          `INSERT INTO ranked_progress (user_id, xp) VALUES (?, ?)
+          `INSERT INTO ranked_progress (user_id, xp) SELECT ?1, ?3 WHERE ${open}
            ON CONFLICT (user_id) DO UPDATE SET xp = xp + excluded.xp`,
         )
-        .bind(uid, req.rankedXp.xp),
+        .bind(uid, ref, req.rankedXp.xp),
     );
   }
+  // Last: closes `open` for every statement above.
+  const ledgerAt = stmts.length;
+  stmts.push(
+    db
+      .prepare(
+        `INSERT INTO ledger (user_id, d_caps, d_common, d_rare, d_plutonium, reason, ref, at, actor, note)
+         VALUES (?1, ?3, ?4, ?5, ?6, '${reason}', ?2, ?7, ?8, ?9)
+         ON CONFLICT DO NOTHING`,
+      )
+      .bind(
+        uid,
+        ref,
+        caps,
+        common,
+        rare,
+        plutonium,
+        now,
+        actor ? grantActor(actor) : null,
+        req.note ?? null,
+      ),
+  );
   stmts.push(walletStatement(db, uid));
   const results = await db.batch(stmts);
   return {
     publicId: user.public_id,
     wallet: walletFromResult(results[results.length - 1]),
+    applied: (results[ledgerAt].meta?.changes ?? 0) === 1,
   };
 }
 

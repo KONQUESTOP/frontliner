@@ -619,6 +619,7 @@ export class WebGLFrameBuilder {
         smallID,
         skin?.url ? assetUrl(skin.url) : null,
         isDevTestSkin(skin?.name),
+        isDevLegendarySkin(skin?.name),
       );
     }
 

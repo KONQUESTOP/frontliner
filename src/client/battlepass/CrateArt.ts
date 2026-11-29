@@ -49,47 +49,47 @@ const rareCrate = (): SVGTemplateResult => svg`
   <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" class="crate-svg">
     <defs>
       <linearGradient id="rc-body" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#3a3547"/>
-        <stop offset=".5" stop-color="#16141d"/>
-        <stop offset="1" stop-color="#2b2736"/>
+        <stop offset="0" stop-color="#2f3b4f"/>
+        <stop offset=".5" stop-color="#121a26"/>
+        <stop offset="1" stop-color="#26324a"/>
       </linearGradient>
       <linearGradient id="rc-lid" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0" stop-color="#2a2635"/>
-        <stop offset=".5" stop-color="#4a4459"/>
-        <stop offset="1" stop-color="#2a2635"/>
+        <stop offset="0" stop-color="#232d3e"/>
+        <stop offset=".5" stop-color="#435069"/>
+        <stop offset="1" stop-color="#232d3e"/>
       </linearGradient>
       <radialGradient id="rc-light" cx=".5" cy=".5" r=".5">
-        <stop offset="0" stop-color="#d9a3ff" stop-opacity=".95"/>
-        <stop offset="1" stop-color="#9b4dff" stop-opacity="0"/>
+        <stop offset="0" stop-color="#a8d4ff" stop-opacity=".95"/>
+        <stop offset="1" stop-color="#2f7fe0" stop-opacity="0"/>
       </radialGradient>
       <filter id="rc-blur"><feGaussianBlur stdDeviation="3"/></filter>
     </defs>
-    <ellipse cx="100" cy="182" rx="76" ry="10" fill="#7d3cff" opacity=".35" filter="url(#rc-blur)"/>
+    <ellipse cx="100" cy="182" rx="76" ry="10" fill="#2b74ff" opacity=".35" filter="url(#rc-blur)"/>
     <g class="crate-glow"><ellipse cx="100" cy="78" rx="80" ry="34" fill="url(#rc-light)"/></g>
     <g class="crate-body">
-      <path d="M34 80h132l8 12v76l-8 8H34l-8-8V92z" fill="url(#rc-body)" stroke="#0c0b10" stroke-width="3"/>
-      <g fill="none" stroke="#b26bff" stroke-width="2.5">
+      <path d="M34 80h132l8 12v76l-8 8H34l-8-8V92z" fill="url(#rc-body)" stroke="#090d14" stroke-width="3"/>
+      <g fill="none" stroke="#3b9cff" stroke-width="2.5">
         <path d="M40 98h40l8 8h24l8-8h40"/>
         <path d="M40 160h30l6-6h48l6 6h30"/>
       </g>
-      <g fill="none" stroke="#e7c6ff" stroke-width="6" filter="url(#rc-blur)" opacity=".7">
+      <g fill="none" stroke="#cfe6ff" stroke-width="6" filter="url(#rc-blur)" opacity=".7">
         <path d="M40 98h40l8 8h24l8-8h40">
           <animate attributeName="opacity" values=".3;1;.3" dur="2s" repeatCount="indefinite"/>
         </path>
       </g>
-      <path d="M100 114l18 16-18 16-18-16z" fill="#0f0d15" stroke="#c48bff" stroke-width="3"/>
-      <circle cx="100" cy="130" r="6" fill="#f0d6ff">
+      <path d="M100 114l18 16-18 16-18-16z" fill="#0b111b" stroke="#6cb6ff" stroke-width="3"/>
+      <circle cx="100" cy="130" r="6" fill="#e6f3ff">
         <animate attributeName="r" values="4;7;4" dur="1.6s" repeatCount="indefinite"/>
       </circle>
-      <g fill="#8d84a3">
+      <g fill="#8493aa">
         <rect x="30" y="96" width="6" height="64" rx="2"/><rect x="164" y="96" width="6" height="64" rx="2"/>
       </g>
     </g>
     <g class="crate-lid">
-      <path d="M30 58h140l10 14v12H20V72z" fill="url(#rc-lid)" stroke="#0c0b10" stroke-width="3"/>
-      <path d="M36 74h128" stroke="#b26bff" stroke-width="3"/>
-      <path d="M36 74h128" stroke="#e7c6ff" stroke-width="7" opacity=".55" filter="url(#rc-blur)"/>
-      <path d="M86 50h28l6 8H80z" fill="#1c1925" stroke="#c48bff" stroke-width="2"/>
+      <path d="M30 58h140l10 14v12H20V72z" fill="url(#rc-lid)" stroke="#090d14" stroke-width="3"/>
+      <path d="M36 74h128" stroke="#3b9cff" stroke-width="3"/>
+      <path d="M36 74h128" stroke="#cfe6ff" stroke-width="7" opacity=".55" filter="url(#rc-blur)"/>
+      <path d="M86 50h28l6 8H80z" fill="#18202d" stroke="#6cb6ff" stroke-width="2"/>
     </g>
   </svg>`;
 

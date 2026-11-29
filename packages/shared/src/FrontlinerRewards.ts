@@ -9,21 +9,31 @@
 // levels 1..100, and the crate odds over 10^6 seeded rolls.
 //
 // Skin sources (edge/test/node/skinSources.test.ts enumerates them):
-//   epic      ONLY rankedReward(RANKED_MAX_LEVEL)
+//   epic      ONLY rankedReward(RANKED_MAX_LEVEL) and the BONUS_PPM band of
+//             a COMMON crate
 //   legendary ONLY passReward("premium", PASS_LEGENDARY_LEVEL) and the
-//             LEGENDARY_PPM band of rollCrateOutcome
-// Crates otherwise drop only their own rarity (common or rare). The admin
+//             BONUS_PPM band of a RARE crate
+// Crates otherwise drop only their own rarity (common or rare). The daily
+// store (FrontlinerStore.ts) sells skins for Plutonium or CAPS. The admin
 // grant tool is an operator tool outside these rules.
+//
+// Crate tickets come ONLY from the battle pass tracks (passReward): ranked,
+// the store, game ingest and new accounts never grant one (the admin grant
+// tool can, as an operator tool). Plutonium has no real-money source: it is
+// earned on a few pass levels (passPlutonium), every 25th ranked level
+// (rankedPlutonium) and from admin grants (tournament prizes).
 
 import {
   type CatalogSkin,
   type CrateKind,
   cratePoolSkins,
+  EPIC_SKIN_ID,
   LEGENDARY_SKIN_ID,
   RANKED_EPIC_SKIN_ID,
   type SkinRarity,
   catalogSkin,
 } from "./FrontlinerCatalog";
+import { STORE_PRICES } from "./FrontlinerStore";
 
 // --- Battle pass -------------------------------------------------------------
 
@@ -61,18 +71,74 @@ export function passReward(track: PassTrack, level: number): PassReward {
   return { type: "caps", amount: premium ? 150 : 50 };
 }
 
-/** The same reward as wallet deltas plus the skin it grants (or null). */
+/**
+ * Free Pass levels that also pay Plutonium, on top of their CAPS: the 5s that
+ * are not ticket levels. 50 Plutonium over the season.
+ */
+const FREE_PLUTONIUM: Readonly<Record<number, number>> = {
+  5: 5,
+  15: 5,
+  35: 5,
+  45: 10,
+  55: 5,
+  65: 5,
+  85: 5,
+  95: 10,
+};
+
+/**
+ * Frontliner Pass levels that also pay Plutonium: 25 on the same eight levels
+ * as the free track, 20 on every level ending in 8. 400 over the season, so
+ * both tracks together (450) buy two rares and the epic (2 x 100 + 250).
+ */
+function premiumPlutonium(level: number): number {
+  if (FREE_PLUTONIUM[level] !== undefined) return 25;
+  if (level % 10 === 8) return 20;
+  return 0;
+}
+
+/**
+ * The Plutonium a pass level pays, in addition to its passReward (0 on most
+ * levels). Never on ticket levels or the level 100 skin.
+ */
+export function passPlutonium(track: PassTrack, level: number): number {
+  if (!Number.isInteger(level) || level < 1 || level > BP_MAX_LEVEL) return 0;
+  return track === "premium"
+    ? premiumPlutonium(level)
+    : (FREE_PLUTONIUM[level] ?? 0);
+}
+
+/** Plutonium a whole season of one track pays. */
+export function seasonPlutonium(track: PassTrack): number {
+  let sum = 0;
+  for (let level = 1; level <= BP_MAX_LEVEL; level++)
+    sum += passPlutonium(track, level);
+  return sum;
+}
+
+/**
+ * The same reward as wallet deltas plus the skin it grants (or null), with
+ * the level's Plutonium.
+ */
 export function passRewardDelta(
   track: PassTrack,
   level: number,
-): { caps: number; common: number; rare: number; skin: string | null } {
+): {
+  caps: number;
+  common: number;
+  rare: number;
+  plutonium: number;
+  skin: string | null;
+} {
   const r = passReward(track, level);
+  const plutonium = passPlutonium(track, level);
   if (r.type === "caps")
-    return { caps: r.amount, common: 0, rare: 0, skin: null };
-  if (r.type === "skin") return { caps: 0, common: 0, rare: 0, skin: r.skinId };
+    return { caps: r.amount, common: 0, rare: 0, plutonium, skin: null };
+  if (r.type === "skin")
+    return { caps: 0, common: 0, rare: 0, plutonium, skin: r.skinId };
   return r.crate === "rare"
-    ? { caps: 0, common: 0, rare: r.count, skin: null }
-    : { caps: 0, common: r.count, rare: 0, skin: null };
+    ? { caps: 0, common: 0, rare: r.count, plutonium, skin: null }
+    : { caps: 0, common: r.count, rare: 0, plutonium, skin: null };
 }
 
 /**
@@ -133,6 +199,9 @@ export const RANKED_MAX_LEVEL = 100;
 export const RANKED_XP_PER_LEVEL = 1000;
 export const RANKED_CAPS_NORMAL = 25;
 export const RANKED_CAPS_MILESTONE = 100;
+/** Plutonium every RANKED_PLUTONIUM_EVERY-th ranked level pays, on top. */
+export const RANKED_PLUTONIUM = 25;
+export const RANKED_PLUTONIUM_EVERY = 25;
 
 /** Common skins at levels 10, 20, ... 90, in that order. */
 export const RANKED_COMMON_SKINS = [
@@ -164,6 +233,16 @@ export function rankedReward(level: number): RankedReward {
   return { type: "caps", amount: RANKED_CAPS_NORMAL };
 }
 
+/**
+ * The Plutonium a ranked level pays in addition to its rankedReward: 25 at
+ * levels 25, 50, 75 and 100 (100 over the whole track).
+ */
+export function rankedPlutonium(level: number): number {
+  if (!Number.isInteger(level) || level < 1 || level > RANKED_MAX_LEVEL)
+    return 0;
+  return level % RANKED_PLUTONIUM_EVERY === 0 ? RANKED_PLUTONIUM : 0;
+}
+
 export function rankedLevelForXp(totalXp: number): number {
   return levelForXp(totalXp, RANKED_XP_PER_LEVEL, RANKED_MAX_LEVEL);
 }
@@ -182,15 +261,36 @@ export function gameRankedXp(args: {
 export const ROLL_RANGE = 1_000_000;
 /** rollPpm below this: nothing. */
 export const NOTHING_PPM = 500_000;
-/** rollPpm in [NOTHING_PPM, NOTHING_PPM + LEGENDARY_PPM): the legendary. */
-export const LEGENDARY_PPM = 10_000;
+/**
+ * rollPpm in [NOTHING_PPM, NOTHING_PPM + BONUS_PPM): the crate's bonus skin,
+ * the epic from a common crate, the legendary from a rare one.
+ */
+export const BONUS_PPM = 10_000;
 
-/** The odds as shown to players. No hidden weighting anywhere. */
+/** The skin a crate's 1% bonus band drops (crateBonusSkin) and its rarity. */
+export const CRATE_BONUS: Readonly<
+  Record<CrateKind, { skinId: string; rarity: "epic" | "legendary" }>
+> = {
+  common: { skinId: EPIC_SKIN_ID, rarity: "epic" },
+  rare: { skinId: LEGENDARY_SKIN_ID, rarity: "legendary" },
+};
+
+export function crateBonusSkin(kind: CrateKind): string {
+  return CRATE_BONUS[kind].skinId;
+}
+
+/** The odds as shown to players, the same for both crates. No hidden weighting. */
 export const CRATE_ODDS = {
   nothing: NOTHING_PPM / ROLL_RANGE,
-  legendary: LEGENDARY_PPM / ROLL_RANGE,
-  sameRarity: (ROLL_RANGE - NOTHING_PPM - LEGENDARY_PPM) / ROLL_RANGE,
+  /** The bonus band: epic (common crate) or legendary (rare crate). */
+  bonus: BONUS_PPM / ROLL_RANGE,
+  sameRarity: (ROLL_RANGE - NOTHING_PPM - BONUS_PPM) / ROLL_RANGE,
 } as const;
+
+/** "50%", "49%", "1%": the odds as the crate cards print them. */
+export function oddsPercent(p: number): string {
+  return `${Math.round(p * 1000) / 10}%`;
+}
 
 /** CAPS refunded for a duplicate, by the rarity of the skin dropped. */
 export const DUPLICATE_REFUND_CAPS: Readonly<Record<SkinRarity, number>> = {
@@ -200,12 +300,20 @@ export const DUPLICATE_REFUND_CAPS: Readonly<Record<SkinRarity, number>> = {
   legendary: 100,
 };
 
+// The catalog is a frozen const, so each crate's pool is computed once (a roll
+// is on the hot path of the 10^6-roll parity test and of every open).
+const POOLS: Readonly<Record<CrateKind, readonly CatalogSkin[]>> = {
+  common: cratePoolSkins("common"),
+  rare: cratePoolSkins("rare"),
+};
+
 export type CrateRoll =
   | { kind: "nothing" }
   | { kind: "skin"; skinId: string; rarity: SkinRarity };
 
 /**
- * The crate rule: below 50% nothing, the next 1% the legendary, otherwise
+ * The crate rule: below 50% nothing, the next 1% the crate's bonus skin (a
+ * common crate the epic, a rare crate the legendary), otherwise
  * `pool[pickInt % pool.length]` from the crate's own-rarity pool (ranked-only
  * skins excluded). `pickInt` must be uniform over a multiple of the pool size
  * (see uniformInt) for the pick to be even.
@@ -219,12 +327,25 @@ export function rollCrateOutcome(
     throw new RangeError(`rollPpm out of range: ${rollPpm}`);
   }
   if (rollPpm < NOTHING_PPM) return { kind: "nothing" };
-  if (rollPpm < NOTHING_PPM + LEGENDARY_PPM) {
-    return { kind: "skin", skinId: LEGENDARY_SKIN_ID, rarity: "legendary" };
+  if (rollPpm < NOTHING_PPM + BONUS_PPM) {
+    const bonus = CRATE_BONUS[kind];
+    return { kind: "skin", skinId: bonus.skinId, rarity: bonus.rarity };
   }
-  const pool = cratePoolSkins(kind);
+  const pool = POOLS[kind];
   const picked: CatalogSkin = pool[Math.abs(Math.floor(pickInt)) % pool.length];
   return { kind: "skin", skinId: picked.id, rarity: picked.rarity };
+}
+
+/**
+ * Plutonium a reward track pays instead when its skin (the Frontliner Pass
+ * level 100 legendary, the ranked level 100 epic) is already owned, e.g.
+ * bought in the store or pulled from a crate first: the skin's store price,
+ * so the capstone is never worth nothing. The skin still lands (count + 1),
+ * as a crate duplicate does.
+ */
+export function trackDuplicatePlutonium(skinId: string): number {
+  const s = catalogSkin(skinId);
+  return s ? STORE_PRICES[s.rarity] : 0;
 }
 
 export function duplicateRefund(skinId: string): number {
@@ -265,6 +386,6 @@ export function drawCrateRandoms(
 ): { rollPpm: number; pickInt: number } {
   return {
     rollPpm: uniformInt(ROLL_RANGE, words),
-    pickInt: uniformInt(cratePoolSkins(kind).length, words),
+    pickInt: uniformInt(POOLS[kind].length, words),
   };
 }

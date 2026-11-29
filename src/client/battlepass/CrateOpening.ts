@@ -1,17 +1,14 @@
+import { crateBonusSkin } from "@openfront/shared/FrontlinerRewards";
 import { css, html, LitElement, nothing, PropertyValues } from "lit";
 import { customElement, property, query, state } from "lit/decorators.js";
 import { translateText } from "../Translate";
 import { CrateKind, crateArt } from "./CrateArt";
 import { CrateAudio, logCrateVisual } from "./CrateAudio";
 import { crateDevHooksEnabled } from "./OpenLab";
-import {
-  LEGENDARY_SKIN_ID,
-  skinById,
-  skinPool,
-  SkinRarity,
-  TestSkin,
-} from "./Skins";
-import { skinSwatch } from "./SkinSwatch";
+import { RARITY_PALETTE, rarityHostVars } from "./Rarity";
+import { crateOddsLine } from "./SeasonOffer";
+import { skinById, skinPool, SkinRarity, TestSkin } from "./Skins";
+import { skinSwatch, skinSwatchStyles } from "./SkinSwatch";
 import { CrateOutcome } from "./TestState";
 
 type Phase = "ticket" | "crate" | "spin" | "reveal" | "empty";
@@ -57,7 +54,10 @@ type Bezier = [number, number, number, number];
 const CRATE_EASE: Bezier = [0.2, 0.8, 0.2, 1];
 const SPIN_EASE: Bezier = [0.06, 0.62, 0.1, 1];
 const SETTLE_EASE: Bezier = [0.45, 0, 0.2, 1];
-/** How often a non-legendary opening puts the legendary next to the result. */
+/**
+ * How often an opening that did not win the crate's bonus skin (the epic in a
+ * common crate, the legendary in a rare one) puts it next to the result.
+ */
 const TEASE_CHANCE = 0.2;
 
 /**
@@ -94,9 +94,11 @@ function forcedTease(): boolean | null {
  *   4. the reward is revealed with its rarity (or an empty result).
  *
  * The tease is visual only. Now and then (TEASE_CHANCE) when the result is
- * not the legendary, the reel puts the legendary right next to the winning card and stops at the
- * edge nearest to it, creeping toward it before settling back. The card that
- * lands is always the rolled one; the odds never change.
+ * not the crate's bonus skin, the reel puts that skin right next to the
+ * winning card and stops at the edge nearest to it, creeping toward it before
+ * settling back. Only a skin this crate can really drop is ever teased or
+ * scrolls past. The card that lands is always the rolled one; the odds never
+ * change.
  */
 @customElement("bp-crate-opening")
 export class CrateOpening extends LitElement {
@@ -121,9 +123,9 @@ export class CrateOpening extends LitElement {
   private reel: ReelItem[] = [];
   /** Where on the winning card the marker stops, 0..1 from its left edge. */
   private landAt = 0.5;
-  /** Overshoot toward the legendary before settling, as a card fraction. */
+  /** Overshoot toward the bonus skin before settling, as a card fraction. */
   private creepTo: number | null = null;
-  /** Whether the legendary was placed next to the winner to tease. */
+  /** Whether the bonus skin was placed next to the winner to tease. */
   private teased = false;
   private timers: ReturnType<typeof setTimeout>[] = [];
   private raf = 0;
@@ -269,11 +271,11 @@ export class CrateOpening extends LitElement {
 
   private buildReel() {
     const pool = skinPool(this.crate);
-    const legendary = skinById(LEGENDARY_SKIN_ID);
+    const bonus = skinById(this.bonusId());
     const filler = (): ReelItem => {
       const r = Math.random();
       // What scrolls past is decoration; the result is already decided.
-      if (r < 0.04 && legendary) return { kind: "skin", skin: legendary };
+      if (r < 0.04 && bonus) return { kind: "skin", skin: bonus };
       if (r < 0.42) return { kind: "nothing" };
       return {
         kind: "skin",
@@ -283,28 +285,27 @@ export class CrateOpening extends LitElement {
     const reel = Array.from({ length: REEL_LENGTH }, filler);
     const winner = this.winnerItem();
     reel[WIN_INDEX] = winner;
-    const wonLegendary =
-      winner.kind === "skin" && winner.skin.id === LEGENDARY_SKIN_ID;
+    const wonBonus = winner.kind === "skin" && winner.skin.id === bonus?.id;
 
-    // Keep the legendary off the cards beside the winner unless placed on
+    // Keep the bonus skin off the cards beside the winner unless placed on
     // purpose below, so the tease is always deliberate.
     for (const i of [WIN_INDEX - 1, WIN_INDEX + 1]) {
-      if (this.isLegendary(reel[i])) reel[i] = { kind: "nothing" };
+      if (this.isBonus(reel[i])) reel[i] = { kind: "nothing" };
     }
 
     // Only sometimes: a tease every time stops being exciting (about 1 in 5).
     const tease = forcedTease() ?? Math.random() < TEASE_CHANCE;
-    if (!wonLegendary && legendary && tease) {
+    if (!wonBonus && bonus && tease) {
       this.teased = true;
       if (Math.random() < 0.7) {
-        // "It almost made it": the legendary is the NEXT card, and the reel
+        // "It almost made it": the bonus skin is the NEXT card, and the reel
         // stops at the right edge of the winner, creeping almost onto it.
-        reel[WIN_INDEX + 1] = { kind: "skin", skin: legendary };
+        reel[WIN_INDEX + 1] = { kind: "skin", skin: bonus };
         this.landAt = 0.86 + Math.random() * 0.08;
         this.creepTo = 0.995;
       } else {
-        // "Just went past": the legendary is the card BEFORE the winner.
-        reel[WIN_INDEX - 1] = { kind: "skin", skin: legendary };
+        // "Just went past": the bonus skin is the card BEFORE the winner.
+        reel[WIN_INDEX - 1] = { kind: "skin", skin: bonus };
         this.landAt = 0.06 + Math.random() * 0.08;
       }
     } else {
@@ -313,8 +314,19 @@ export class CrateOpening extends LitElement {
     this.reel = reel;
   }
 
-  private isLegendary(item: ReelItem | undefined): boolean {
-    return item?.kind === "skin" && item.skin.id === LEGENDARY_SKIN_ID;
+  /** This crate's 1% bonus skin (FrontlinerRewards.CRATE_BONUS). */
+  private bonusId(): string {
+    return crateBonusSkin(this.crate);
+  }
+
+  private isBonus(item: ReelItem | undefined): boolean {
+    return item?.kind === "skin" && item.skin.id === this.bonusId();
+  }
+
+  /** "So close!", naming the rarity of the skin that was teased. */
+  private soClose(): string {
+    const rarity = skinById(this.bonusId())?.rarity ?? "legendary";
+    return t("so_close", { rarity: t(`rarity_${rarity}`).toLowerCase() });
   }
 
   /** translateX that puts `frac` of card `index` under the centre marker. */
@@ -428,7 +440,7 @@ export class CrateOpening extends LitElement {
           // Several centres in one frame (very fast, or a dropped frame)
           // make one tick; the audio side also caps the rate.
           if (
-            this.audio.tick(slowness, this.isLegendary(this.reel[centre]), {
+            this.audio.tick(slowness, this.isBonus(this.reel[centre]), {
               card: centre,
               cards: n,
             })
@@ -565,12 +577,16 @@ export class CrateOpening extends LitElement {
   }
 
   private makeParticles(n: number, minR: number, maxR: number): Particle[] {
+    const top = this.winnerRarity();
+    const epic = RARITY_PALETTE.epic;
     const hues =
-      this.winnerRarity() === "legendary"
-        ? ["#fff4c2", "#ffd34d", "#ffb703", "#ffffff"]
-        : this.crate === "rare"
-          ? ["#d9a3ff", "#b26bff", "#ff8bf0", "#ffffff"]
-          : ["#e2e8f0", "#94a3b8", "#ffffff", "#7dd3fc"];
+      top === "legendary"
+        ? ["#ffe0bf", "#ff9a3c", "#ff7a1a", "#ffffff"]
+        : top === "epic"
+          ? [epic.light, epic.color, "#d9a8ff", "#ffffff"]
+          : this.crate === "rare"
+            ? ["#cfe6ff", "#3b9cff", "#7cc0ff", "#ffffff"]
+            : ["#e2e8f0", "#94a3b8", "#ffffff", "#7dd3fc"];
     return Array.from({ length: n }, (_, i) => {
       const a = (i / n) * Math.PI * 2 + Math.random() * 0.4;
       const r = minR + Math.random() * (maxR - minR);
@@ -651,7 +667,7 @@ export class CrateOpening extends LitElement {
         <div class="fade left"></div>
         <div class="fade right"></div>
       </div>
-      <div class="reel-odds">${t("odds_short")}</div>
+      <div class="reel-odds">${crateOddsLine(this.crate, t)}</div>
       <div class="skip-hint">${t("skip_hint")}</div>
     </div>`;
   }
@@ -661,7 +677,7 @@ export class CrateOpening extends LitElement {
       return html`<div class="result empty">
         <div class="empty-icon">∅</div>
         <h2>${t("empty_title")}</h2>
-        <p>${this.teased ? t("so_close") : t("empty_body")}</p>
+        <p>${this.teased ? this.soClose() : t("empty_body")}</p>
         <button class="collect" @click=${() => this.collect()}>
           ${t("continue")}
         </button>
@@ -690,8 +706,8 @@ export class CrateOpening extends LitElement {
       </div>
       <h2>${t(`skins.${skin.nameKey}`)}</h2>
       ${
-        this.teased && skin.rarity !== "legendary"
-          ? html`<p>${t("so_close")}</p>`
+        this.teased && skin.id !== this.bonusId()
+          ? html`<p>${this.soClose()}</p>`
           : nothing
       }
       ${this.preview ? html`<p class="note">${t("preview_note")}</p>` : nothing}
@@ -703,11 +719,13 @@ export class CrateOpening extends LitElement {
 
   render() {
     const done = this.phase === "reveal" || this.phase === "empty";
-    const legendaryWin = done && this.winnerRarity() === "legendary";
+    // The crate's 1% bonus (the epic from a common crate, the legendary
+    // from a rare one) gets its own backdrop, rays and particles.
+    const top = done ? this.winnerRarity() : null;
+    const win =
+      top === "legendary" ? "legendary-win" : top === "epic" ? "epic-win" : "";
     return html`<div
-      class="stage ${this.crate} phase-${this.phase} ${
-        legendaryWin ? "legendary-win" : ""
-      }"
+      class="stage ${this.crate} phase-${this.phase} ${win}"
       @click=${() => this.skip()}
       @animationstart=${(e: AnimationEvent) => this.onAnimationStart(e)}
       role="dialog"
@@ -730,6 +748,8 @@ export class CrateOpening extends LitElement {
   }
 
   static styles = css`
+    ${rarityHostVars}
+    ${skinSwatchStyles}
     :host {
       --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
       --accent: #3fa9f5;
@@ -766,15 +786,22 @@ export class CrateOpening extends LitElement {
     .rare .backdrop {
       background: radial-gradient(
         circle at 50% 45%,
-        rgb(46 20 80 / 0.985),
-        rgb(4 2 12 / 0.995)
+        rgb(10 34 72 / 0.985),
+        rgb(2 6 15 / 0.995)
       );
     }
     .legendary-win .backdrop {
       background: radial-gradient(
         circle at 50% 45%,
-        rgb(90 60 8 / 0.985),
-        rgb(10 6 0 / 0.995)
+        rgb(88 28 6 / 0.985),
+        rgb(12 4 0 / 0.995)
+      );
+    }
+    .epic-win .backdrop {
+      background: radial-gradient(
+        circle at 50% 45%,
+        rgb(52 16 92 / 0.985),
+        rgb(8 3 16 / 0.995)
       );
     }
 
@@ -966,36 +993,41 @@ export class CrateOpening extends LitElement {
       background: #94a3b8;
     }
     .card.rare .card-bar {
-      background: #a855f7;
-      box-shadow: 0 0 10px #a855f7;
+      background: var(--r-rare);
+      box-shadow: 0 0 10px var(--r-rare);
     }
     .card.rare {
-      background: linear-gradient(180deg, #24163d, #110b1e);
+      background: linear-gradient(180deg, #0f2340, #07101e);
     }
-    /* Epic (ranked-only today, styled here in case one is ever shown). */
+    /* Epic: the common crate's 1% bonus skin. */
     .card.epic {
-      background: linear-gradient(180deg, #3d0d0a, #170404);
-      border: 2px solid #ff4d2e;
-      box-shadow: 0 0 10px rgb(255 77 46 / 0.55);
+      background: linear-gradient(180deg, #2a0f45, #10061d);
+      border: 2px solid var(--r-epic);
+      box-shadow: 0 0 10px rgb(179 92 255 / 0.55);
     }
     .card.epic .card-bar {
-      background: linear-gradient(90deg, #e11d48, #ff7a2e);
-      box-shadow: 0 0 12px #ff4d2e;
+      background: linear-gradient(90deg, var(--r-epic-deep), var(--r-epic));
+      box-shadow: 0 0 12px var(--r-epic);
     }
     .card.legendary {
-      background: linear-gradient(180deg, #3d2a06, #160e02);
-      border: 2px solid #ffcf40;
+      background: linear-gradient(180deg, #3d1706, #160802);
+      border: 2px solid var(--r-legendary);
       box-shadow:
-        0 0 12px rgb(255 207 64 / 0.7),
-        inset 0 0 14px rgb(255 207 64 / 0.35);
+        0 0 12px rgb(255 122 26 / 0.7),
+        inset 0 0 14px rgb(255 122 26 / 0.35);
       animation: legendary-glow 1.6s ease-in-out infinite;
     }
     .card.legendary .card-bar {
-      background: linear-gradient(90deg, #ffe58a, #ffb703, #ffe58a);
-      box-shadow: 0 0 14px #ffcf40;
+      background: linear-gradient(
+        90deg,
+        var(--r-legendary-light),
+        var(--r-legendary),
+        var(--r-legendary-light)
+      );
+      box-shadow: 0 0 14px var(--r-legendary);
     }
     .card.legendary .card-name {
-      color: #ffe7a0;
+      color: var(--r-legendary-light);
     }
     .card.nothing .card-name {
       color: rgb(255 255 255 / 0.4);
@@ -1094,10 +1126,20 @@ export class CrateOpening extends LitElement {
         spin 30s linear infinite;
       pointer-events: none;
     }
+    .result.epic .rays {
+      background: repeating-conic-gradient(
+        from 0deg,
+        rgb(179 92 255 / 0.34) 0deg 6deg,
+        transparent 6deg 14deg
+      );
+      animation:
+        fade-in 0.8s var(--ease),
+        spin 18s linear infinite;
+    }
     .result.legendary .rays {
       background: repeating-conic-gradient(
         from 0deg,
-        rgb(255 207 64 / 0.38) 0deg 6deg,
+        rgb(255 122 26 / 0.38) 0deg 6deg,
         transparent 6deg 14deg
       );
       animation:
@@ -1134,20 +1176,30 @@ export class CrateOpening extends LitElement {
       border: 1px solid rgb(148 163 184 / 0.45);
     }
     .rarity.rare {
-      background: rgb(168 85 247 / 0.25);
-      color: #f3e8ff;
-      border: 1px solid rgb(192 132 252 / 0.6);
-      box-shadow: 0 0 16px rgb(168 85 247 / 0.45);
+      background: rgb(59 156 255 / 0.25);
+      color: var(--r-rare-light);
+      border: 1px solid rgb(59 156 255 / 0.6);
+      box-shadow: 0 0 16px rgb(59 156 255 / 0.45);
     }
     .rarity.epic {
-      background: linear-gradient(90deg, #9f1239, #ff4d2e, #9f1239);
-      color: #fff1ec;
-      box-shadow: 0 0 20px rgb(255 77 46 / 0.6);
+      background: linear-gradient(
+        90deg,
+        var(--r-epic-deep),
+        var(--r-epic),
+        var(--r-epic-deep)
+      );
+      color: #fff;
+      box-shadow: 0 0 20px rgb(179 92 255 / 0.6);
     }
     .rarity.legendary {
-      background: linear-gradient(90deg, #b7791f, #ffcf40, #b7791f);
-      color: #2a1900;
-      box-shadow: 0 0 24px rgb(255 207 64 / 0.7);
+      background: linear-gradient(
+        90deg,
+        var(--r-legendary-deep),
+        var(--r-legendary),
+        var(--r-legendary-deep)
+      );
+      color: #fff;
+      box-shadow: 0 0 24px rgb(255 122 26 / 0.7);
     }
     .result-card {
       position: relative;
@@ -1163,17 +1215,17 @@ export class CrateOpening extends LitElement {
     }
     .result-card.epic {
       border-width: 3px;
-      border-color: #ff4d2e;
+      border-color: var(--r-epic);
       box-shadow:
         0 20px 50px rgb(0 0 0 / 0.5),
-        0 0 50px rgb(255 77 46 / 0.65);
+        0 0 50px rgb(179 92 255 / 0.65);
     }
     .result-card.legendary {
       border-width: 3px;
-      border-color: #ffcf40;
+      border-color: var(--r-legendary);
       box-shadow:
         0 20px 50px rgb(0 0 0 / 0.5),
-        0 0 60px rgb(255 207 64 / 0.75);
+        0 0 60px rgb(255 122 26 / 0.75);
       animation:
         card-in 0.9s var(--ease) both,
         gold-pulse 2s 0.9s ease-in-out infinite;
@@ -1187,9 +1239,13 @@ export class CrateOpening extends LitElement {
       letter-spacing: 0.05em;
       animation: rise 0.5s 0.3s var(--ease) both;
     }
+    .result.epic h2 {
+      color: var(--r-epic-light);
+      text-shadow: 0 0 18px rgb(179 92 255 / 0.6);
+    }
     .result.legendary h2 {
-      color: #ffe7a0;
-      text-shadow: 0 0 18px rgb(255 207 64 / 0.6);
+      color: var(--r-legendary-light);
+      text-shadow: 0 0 18px rgb(255 122 26 / 0.6);
     }
     p {
       position: relative;
@@ -1327,17 +1383,17 @@ export class CrateOpening extends LitElement {
     }
     @keyframes legendary-glow {
       50% {
-        border-color: #fff1b8;
+        border-color: var(--r-legendary-light);
         box-shadow:
-          0 0 26px rgb(255 207 64 / 0.95),
-          inset 0 0 20px rgb(255 207 64 / 0.55);
+          0 0 26px rgb(255 122 26 / 0.95),
+          inset 0 0 20px rgb(255 122 26 / 0.55);
       }
     }
     @keyframes gold-pulse {
       50% {
         box-shadow:
           0 20px 50px rgb(0 0 0 / 0.5),
-          0 0 90px rgb(255 207 64 / 0.95);
+          0 0 90px rgb(255 122 26 / 0.95);
       }
     }
     @keyframes settle {

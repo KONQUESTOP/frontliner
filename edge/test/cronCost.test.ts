@@ -1,8 +1,14 @@
 // WP3: keeping public reads and the */5 cron inside the D1 free budget
 // (5M rows read per day): the crate odds counters and the board refresh gate.
 
-import { CrateOddsResponseSchema } from "@openfront/shared/FrontlinerApiSchemas";
-import { LEGENDARY_SKIN_ID } from "@openfront/shared/FrontlinerCatalog";
+import {
+  CrateHistoryResponseSchema,
+  CrateOddsResponseSchema,
+} from "@openfront/shared/FrontlinerApiSchemas";
+import {
+  EPIC_SKIN_ID,
+  LEGENDARY_SKIN_ID,
+} from "@openfront/shared/FrontlinerCatalog";
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
@@ -13,20 +19,27 @@ import {
 } from "../src/core/economy/boards";
 import { CRATE_ODDS_KEY, refreshCrateOdds } from "../src/core/economy/crates";
 import { ingest } from "./gameFixtures";
-import { createUser } from "./helpers";
+import { authHeaders, createUser, tokenFor } from "./helpers";
 
 const BASE = "http://localhost:8787";
 
-async function addOpens(
-  userId: string,
-  results: (string | null)[],
-): Promise<void> {
+/** An open as openCrate records it: a pool drop has a pick, a bonus drop none. */
+type Open = { kind: "common" | "rare"; skin: string | null; pick?: number };
+
+async function addOpens(userId: string, opens: Open[]): Promise<void> {
   await env.DB.batch(
-    results.map((skin) =>
+    opens.map((o) =>
       env.DB.prepare(
-        `INSERT INTO crate_opens (id, user_id, kind, roll_ppm, result_skin, at)
-         VALUES (?, ?, 'common', 0, ?, ?)`,
-      ).bind(crypto.randomUUID(), userId, skin, Date.now()),
+        `INSERT INTO crate_opens (id, user_id, kind, roll_ppm, pick, result_skin, at)
+         VALUES (?, ?, ?, 0, ?, ?, ?)`,
+      ).bind(
+        crypto.randomUUID(),
+        userId,
+        o.kind,
+        o.pick ?? null,
+        o.skin,
+        Date.now(),
+      ),
     ),
   );
 }
@@ -35,39 +48,65 @@ async function odds() {
   const res = await SELF.fetch(`${BASE}/papi/crates/odds`);
   expect(res.status).toBe(200);
   expect(res.headers.get("cache-control")).toBe("public, max-age=60");
-  return CrateOddsResponseSchema.parse(await res.json()).observed;
+  const body = CrateOddsResponseSchema.parse(await res.json());
+  return { common: body.common.observed, rare: body.rare.observed };
 }
 
 describe("GET /crates/odds", () => {
-  it("serves the cron's counters and never scans crate_opens itself", async () => {
+  it("serves the cron's counters per crate and never scans crate_opens itself", async () => {
     const u = await createUser();
-    await addOpens(u.id, [null, null, LEGENDARY_SKIN_ID, "some_skin"]);
+    await addOpens(u.id, [
+      { kind: "common", skin: null },
+      { kind: "common", skin: null },
+      { kind: "common", skin: EPIC_SKIN_ID },
+      { kind: "common", skin: "field_olive", pick: 0 },
+      { kind: "rare", skin: LEGENDARY_SKIN_ID },
+      // Before the tier swap both crates' 1% dropped sovereign_aurum (then
+      // the legendary). Today it is the epic, which a rare crate never
+      // drops: such a row counts toward neither crate's odds.
+      { kind: "rare", skin: EPIC_SKIN_ID },
+    ]);
     // The first request ever builds the counters once.
     expect(await odds()).toEqual({
-      opens: 4,
-      nothing: 2,
-      legendary: 1,
-      skin: 1,
+      common: { opens: 4, nothing: 2, bonus: 1, skin: 1 },
+      rare: { opens: 1, nothing: 0, bonus: 1, skin: 0 },
+    });
+    const history = CrateHistoryResponseSchema.parse(
+      await (
+        await SELF.fetch(`${BASE}/papi/crates/history?limit=10`, {
+          headers: authHeaders(await tokenFor(u)),
+        })
+      ).json(),
+    );
+    const marked = history.opens.filter((o) => o.preSwap);
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toMatchObject({
+      kind: "rare",
+      outcome: { kind: "skin", skinId: EPIC_SKIN_ID },
     });
     // Later opens show up only after the cron adds them.
-    await addOpens(u.id, [null, "some_skin"]);
-    expect((await odds()).opens).toBe(4);
+    await addOpens(u.id, [
+      { kind: "common", skin: null },
+      { kind: "rare", skin: "plasma_rift", pick: 3 },
+    ]);
+    expect((await odds()).common.opens).toBe(4);
     await refreshCrateOdds(env.DB);
     expect(await odds()).toEqual({
-      opens: 6,
-      nothing: 3,
-      legendary: 1,
-      skin: 2,
+      common: { opens: 5, nothing: 3, bonus: 1, skin: 1 },
+      rare: { opens: 2, nothing: 0, bonus: 1, skin: 1 },
     });
     // A refresh with nothing new changes nothing (only new rowids are read).
     await refreshCrateOdds(env.DB);
-    expect((await odds()).opens).toBe(6);
+    expect((await odds()).common.opens).toBe(5);
     const row = await env.DB.prepare(
       `SELECT json FROM board_cache WHERE key = ?`,
     )
       .bind(CRATE_ODDS_KEY)
       .first<{ json: string }>();
-    expect(JSON.parse(row!.json)).toMatchObject({ opens: 6 });
+    expect(JSON.parse(row!.json)).toMatchObject({
+      common: { opens: 5 },
+      rare: { opens: 2 },
+    });
   });
 });
 

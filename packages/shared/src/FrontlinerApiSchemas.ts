@@ -10,6 +10,7 @@
 import { WinnerSchema } from "@openfront/engine-api/Schemas";
 import { z } from "zod";
 import { CRATE_KINDS, SKIN_RARITIES } from "./FrontlinerCatalog";
+import { STORE_CURRENCIES } from "./FrontlinerStore";
 
 const Count = z.number().int().nonnegative();
 const Level = z.number().int().min(1);
@@ -45,6 +46,14 @@ export const ApiErrorCode = {
   NotForSale: "not_for_sale",
   NoTicket: "no_ticket",
   NotOwned: "not_owned",
+  /** Store: the skin is not in today's rotation (or the day just rolled over). */
+  NotInRotation: "not_in_rotation",
+  /** Store: the offer does not take this currency, or its price changed. */
+  PriceMismatch: "price_mismatch",
+  /** Store: the account already owns this skin. */
+  AlreadyOwned: "already_owned",
+  /** Store: today's purchase cap is reached. */
+  DailyLimit: "daily_limit",
   LeaderMustTransfer: "leader_must_transfer",
   BadOrigin: "bad_origin",
   Internal: "internal",
@@ -97,6 +106,8 @@ export const WalletSchema = z.object({
   caps: Count,
   commonTickets: Count,
   rareTickets: Count,
+  /** Earn-only premium currency (no real-money source). Absent before 0012. */
+  plutonium: Count.default(0),
 });
 export type Wallet = z.infer<typeof WalletSchema>;
 
@@ -118,6 +129,8 @@ export const BattlePassMeResponseSchema = z.object({
   claimed: z.array(z.object({ track: PassTrackSchema, level: Level })),
   tickets: z.object({ common: Count, rare: Count }),
   caps: Count,
+  /** The wallet's Plutonium, so the pass can show it. Absent from older edges. */
+  plutonium: Count.default(0),
   xpToday: Count,
   xpDailyCap: z.number().int().positive(),
 });
@@ -141,6 +154,16 @@ export const BattlePassClaimResponseSchema = z.object({
     rareTickets: Count,
     /** Skins the claim granted (the Frontliner Pass level 100 legendary). */
     skins: z.array(z.string()).optional(),
+    /**
+     * Those of `skins` the player already owned: each also paid its store
+     * price in Plutonium (FrontlinerRewards.trackDuplicatePlutonium).
+     */
+    duplicates: z.array(z.string()).optional(),
+    /**
+     * Plutonium the claim paid: the claimed levels' (passPlutonium), any
+     * earlier claimed level's still owed, and duplicate skins'.
+     */
+    plutonium: Count.default(0),
   }),
   wallet: WalletSchema,
 });
@@ -178,21 +201,35 @@ export const CrateOpenResponseSchema = z.object({
 });
 export type CrateOpenResponse = z.infer<typeof CrateOpenResponseSchema>;
 
-/** GET /papi/crates/odds (public). */
-export const CrateOddsResponseSchema = z.object({
+const CrateKindOddsSchema = z.object({
   nothing: z.number(),
-  legendary: z.number(),
+  /** The crate's own-rarity pool. */
   sameRarity: z.number(),
-  pools: z.object({ common: z.array(z.string()), rare: z.array(z.string()) }),
-  legendarySkins: z.array(z.string()),
-  /** CAPS refunded for a duplicate, by the dropped skin's rarity. */
-  duplicateRefund: z.object({ common: Count, rare: Count, legendary: Count }),
-  /** Every open ever recorded, so players can check the stated odds. */
+  /** The 1% bonus band. */
+  bonus: z.number(),
+  /** The bonus band's skin and rarity: epic (common crate), legendary (rare). */
+  bonusSkin: z.string(),
+  bonusRarity: SkinRaritySchema,
+  pool: z.array(z.string()),
+  /** Every open of this kind ever recorded, so players can check the odds. */
   observed: z.object({
     opens: Count,
     nothing: Count,
-    legendary: Count,
+    bonus: Count,
     skin: Count,
+  }),
+});
+
+/** GET /papi/crates/odds (public). */
+export const CrateOddsResponseSchema = z.object({
+  common: CrateKindOddsSchema,
+  rare: CrateKindOddsSchema,
+  /** CAPS refunded for a duplicate, by the dropped skin's rarity. */
+  duplicateRefund: z.object({
+    common: Count,
+    rare: Count,
+    epic: Count,
+    legendary: Count,
   }),
 });
 export type CrateOddsResponse = z.infer<typeof CrateOddsResponseSchema>;
@@ -205,6 +242,12 @@ export const CrateHistoryResponseSchema = z.object({
       kind: CrateKindSchema,
       at: z.number().int(),
       outcome: CrateOutcomeSchema,
+      /**
+       * True on a bonus-band drop from before the epic/legendary tier swap
+       * whose skin is not the crate's bonus today (a rare crate's old
+       * legendary, now the epic): the drop was correct under the odds then.
+       */
+      preSwap: z.boolean().optional(),
     }),
   ),
 });
@@ -232,10 +275,64 @@ export const RankedClaimRequestSchema = z.object({
 export type RankedClaimRequest = z.infer<typeof RankedClaimRequestSchema>;
 
 export const RankedClaimResponseSchema = z.object({
-  granted: z.object({ caps: Count, skins: z.array(z.string()) }),
+  granted: z.object({
+    caps: Count,
+    skins: z.array(z.string()),
+    /** Those of `skins` already owned: each also paid its store price in Plutonium. */
+    duplicates: z.array(z.string()).optional(),
+    /**
+     * Plutonium the claim paid: 25 every 25th level (including an earlier
+     * claimed level still owed it) plus duplicate skins'.
+     */
+    plutonium: Count.default(0),
+  }),
   wallet: WalletSchema,
 });
 export type RankedClaimResponse = z.infer<typeof RankedClaimResponseSchema>;
+
+// --- Store --------------------------------------------------------------------
+
+export const StoreCurrencySchema = z.enum(STORE_CURRENCIES);
+
+export const StoreOfferSchema = z.object({
+  skinId: z.string(),
+  rarity: SkinRaritySchema,
+  plutonium: Count,
+  /** null: this offer is Plutonium only. */
+  caps: Count.nullable(),
+});
+export type StoreOfferJson = z.infer<typeof StoreOfferSchema>;
+
+/** GET /papi/store (public): today's rotation, the same for everyone. */
+export const StoreRotationResponseSchema = z.object({
+  day: z.number().int().nonnegative(),
+  startsAt: z.number().int(),
+  /** When the next rotation starts (UTC midnight). */
+  endsAt: z.number().int(),
+  offers: z.array(StoreOfferSchema),
+});
+export type StoreRotationResponse = z.infer<typeof StoreRotationResponseSchema>;
+
+/**
+ * POST /papi/store/purchase. `price` is what the player saw: a purchase at
+ * any other price is refused (price_mismatch). `requestId` is the
+ * idempotency key.
+ */
+export const StorePurchaseRequestSchema = z.object({
+  skinId: z.string().min(1).max(64),
+  currency: StoreCurrencySchema,
+  price: z.number().int().positive(),
+  requestId: RequestIdSchema,
+});
+export type StorePurchaseRequest = z.infer<typeof StorePurchaseRequestSchema>;
+
+export const StorePurchaseResponseSchema = z.object({
+  skinId: z.string(),
+  currency: StoreCurrencySchema,
+  price: Count,
+  wallet: WalletSchema,
+});
+export type StorePurchaseResponse = z.infer<typeof StorePurchaseResponseSchema>;
 
 // --- Equipment ----------------------------------------------------------------
 
@@ -280,6 +377,20 @@ export const ClanSkillModeSchema = z.enum(["1v1", "2v2", "ffa", "all"]);
 export const AdminGrantRequestSchema = z.object({
   publicId: z.string().min(1).max(32),
   caps: z.number().int().min(0).max(1_000_000).optional(),
+  /** Plutonium, e.g. a tournament prize. Admin-only, ledgered like the rest. */
+  plutonium: z.number().int().min(0).max(100_000).optional(),
+  /**
+   * The idempotency key: a retried grant with the same requestId (for the
+   * same player) changes nothing and answers `applied: false`. Without one,
+   * every call is a new grant.
+   */
+  requestId: RequestIdSchema.optional(),
+  /** Why (ledger.note), e.g. "tournament:spring-cup:1st". */
+  note: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9 _:.-]{1,80}$/)
+    .optional(),
   tickets: z
     .object({
       common: z.number().int().min(0).max(1000).optional(),

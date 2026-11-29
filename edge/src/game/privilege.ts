@@ -36,7 +36,15 @@ async function load(env: Env): Promise<EdgePrivilegeChecker> {
     tag: string;
   }>();
   const tags = new Set(rows.results.map((r) => r.tag.toUpperCase()));
-  return new PrivilegeCheckerImpl(edgeCosmetics(), base64url.decode, tags);
+  // devTestSkins false: the dev Node server's "every test skin is owned"
+  // pass must never apply here, not even with GAME_ENV=dev (wrangler dev,
+  // tests). Ownership is the account's skin:<id> flares and nothing else.
+  return new PrivilegeCheckerImpl(
+    edgeCosmetics(),
+    base64url.decode,
+    tags,
+    false,
+  );
 }
 
 export const privilegeFor: PrivilegeFor = async (env) => {

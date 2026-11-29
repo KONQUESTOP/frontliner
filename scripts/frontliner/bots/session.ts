@@ -49,6 +49,7 @@ import type { ZbContext } from "@openfront/zbin";
 import WebSocket from "ws";
 import { readMapFile } from "../../../src/server/MapFiles";
 import { Brain } from "./brain";
+import { Calibration } from "./calib";
 import { type Logger, rand } from "./common";
 import { type BotIdentity, getToken, ROSTER } from "./identities";
 import type { TargetInfo } from "./lobbies";
@@ -110,6 +111,7 @@ export class GameSession {
   private started = false;
   private startedAt = 0;
   private brain: Brain | null = null;
+  private calib: Calibration | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
   private draining = false;
   private awaitingRunner = false;
@@ -393,6 +395,11 @@ export class GameSession {
         (i) => this.sendIntent(i),
         new Set(ROSTER.map((r) => r.username)),
       );
+      this.calib = new Calibration(
+        this.runner.game,
+        () => this.myPlayer(),
+        this.log,
+      );
     } catch (e) {
       this.finish("error", `engine init: ${String(e)}`);
     }
@@ -500,6 +507,11 @@ export class GameSession {
         this.log("warn", "never spawned; leaving");
         this.leaveSoon("eliminated", rand(3_000, 8_000));
       }
+    }
+    try {
+      this.calib?.tick();
+    } catch (e) {
+      this.log("warn", "calib error", { err: String(e) });
     }
     const now = Date.now();
     if (now - this.lastProgressLog > PROGRESS_LOG_MS && me !== null) {

@@ -158,17 +158,29 @@ export async function bpXp(userId: string) {
 export async function wallet(userId: string) {
   return env.DB.prepare(`SELECT * FROM wallets WHERE user_id = ?`)
     .bind(userId)
-    .first<{ caps: number; common_tickets: number; rare_tickets: number }>();
+    .first<{
+      caps: number;
+      common_tickets: number;
+      rare_tickets: number;
+      plutonium: number;
+    }>();
 }
 
 export async function ledgerSum(userId: string) {
   return env.DB.prepare(
     `SELECT coalesce(sum(d_caps), 0) AS caps, coalesce(sum(d_common), 0) AS common,
-            coalesce(sum(d_rare), 0) AS rare, count(*) AS n
+            coalesce(sum(d_rare), 0) AS rare,
+            coalesce(sum(d_plutonium), 0) AS plutonium, count(*) AS n
        FROM ledger WHERE user_id = ?`,
   )
     .bind(userId)
-    .first<{ caps: number; common: number; rare: number; n: number }>();
+    .first<{
+      caps: number;
+      common: number;
+      rare: number;
+      plutonium: number;
+      n: number;
+    }>();
 }
 
 /** A clan with the given members (first is leader). Direct D1 rows. */

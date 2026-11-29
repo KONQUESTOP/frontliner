@@ -455,6 +455,108 @@ once more to everyone.
 
 ---
 
+## 5b. The economy: skins, crates, Plutonium and the store
+
+The numbers live in code (`packages/shared/src/FrontlinerRewards.ts`,
+`FrontlinerStore.ts`, `FrontlinerCatalog.ts`); the edge grants and sells
+from exactly those tables, and the tests (`edge/test/store.test.ts`,
+`edge/test/node/economyRules.test.ts`, `skinSources.test.ts`,
+`rewardsParity.test.ts`) pin every rule below. Change a number there, never
+by hand in the database.
+
+**Skins.** 22: 10 common, 10 rare, 1 epic, 1 legendary.
+
+| Tier      | Skin                                | Where it comes from                                                  |
+| --------- | ----------------------------------- | -------------------------------------------------------------------- |
+| Legendary | Molten Core (`inferno_vanguard`)    | Frontliner Pass level 100, the rare crate's 1% roll, the store (600) |
+| Epic      | Sovereign Aurum (`sovereign_aurum`) | ranked track level 100, the common crate's 1% roll, the store (250)  |
+| Rare      | 10 skins                            | rare crates, the store                                               |
+| Common    | 10 skins (5 of them ranked-only)    | common crates, the ranked track every 10 levels, the store           |
+
+(The two top skins swapped tiers; their ids never change, so everyone keeps
+what they own. The deploy's catalog seed step applies the new rarities.)
+
+**Crates** (server-side random numbers, odds shown to players):
+
+| Crate  | Nothing | Own-rarity skin (even pick)    | 1% bonus         |
+| ------ | ------- | ------------------------------ | ---------------- |
+| Common | 50%     | 49% one of the 5 crate commons | 1% the epic      |
+| Rare   | 50%     | 49% one of the 10 rares        | 1% the legendary |
+
+A common crate never gives the legendary; a rare crate never gives the epic.
+A duplicate refunds CAPS (common 25, rare/epic/legendary 100).
+
+**Crate tickets** come only from the two battle-pass rows: the Free Pass pays
+a common ticket every 10th level and a rare one every 25th (25, 50, 75, 100);
+the Frontliner Pass pays two of each. Ranked, the store, finished games and
+new accounts never give tickets. Only the admin grant tool can add them by
+hand.
+
+**Plutonium** is earn-only: nothing sells it for money. It comes from:
+
+| Source          | Levels                                       | Amount         | Per season |
+| --------------- | -------------------------------------------- | -------------- | ---------- |
+| Free Pass       | 5, 15, 35, 55, 65, 85 / 45, 95               | 5 / 10         | 50         |
+| Frontliner Pass | 5, 15, 35, 45, 55, 65, 85, 95 / 8, 18, …, 98 | 25 / 20        | 400        |
+| Ranked track    | 25, 50, 75, 100                              | 25             | 100        |
+| Admin grant     | tournament prizes                            | any (≤100,000) | –          |
+
+Both pass rows together (450) buy two rares and the epic. These are paid on
+top of the level's normal CAPS reward. A season maxed on every track pays
+550, less than the legendary's 600: the legendary in the store is a
+multi-season (or tournament-prize) goal, and the store's "earn Plutonium"
+panel says so. Players who finish the Frontliner Pass get it at level 100
+anyway.
+
+A level's Plutonium is ledgered on its own (reason `bp_pu` / `ranked_pu`, the
+level's ref), apart from the claim itself: levels claimed before Plutonium
+existed were back-paid by migration 0013, and every later claim pays any
+claimed level still owed it.
+
+**Level 100 skins already owned.** If the Frontliner Pass legendary or the
+ranked epic is already owned when its level 100 is claimed (bought in the
+store, or a crate's 1% roll), the claim still adds the copy and also pays
+the skin's store price in Plutonium (600 / 250), so the capstone is never
+worth nothing.
+
+**The store** (`GET /papi/store`, `POST /papi/store/purchase`): every day at
+00:00 UTC a new rotation, the same for everyone: 3 commons, 2 rares and one
+slot that is the epic (2 days in 3) or the legendary (1 day in 3). The
+ranked-only commons are never sold.
+
+| Rarity    | Plutonium | CAPS (some offers)                  |
+| --------- | --------- | ----------------------------------- |
+| Common    | 75        | 1,000 (2 of the 3 commons each day) |
+| Rare      | 100       | 3,000 (1 of the 2 rares each day)   |
+| Epic      | 250       | –                                   |
+| Legendary | 600       | –                                   |
+
+A purchase is checked on the server: the skin must be in today's rotation,
+at the price the player saw, in a currency that offer takes; not already
+owned; affordable; at most 6 purchases per account per day. Each purchase is
+one ledger row (reason `store`) and is safe to retry (the request id).
+
+The rotation is shuffled from a seed. Optional: set your own so nobody can
+work out future days (`npx wrangler secret put STORE_ROTATION_SEED -c
+edge/wrangler.toml`, any long random text). Setting or changing it
+reshuffles the current day too, so do it right after midnight UTC.
+
+**Granting Plutonium (tournament prizes):**
+
+```bash
+curl -X POST -H "Authorization: Bearer $ADMIN_API_KEY" -H "content-type: application/json" \
+  -d '{"publicId":"<publicId>","plutonium":250,"note":"tournament:winter-cup:1st","requestId":"'"$(uuidgen)"'"}' \
+  $URL/papi/admin/grant
+```
+
+Generate the `requestId` (any UUID) once per prize and reuse it if you
+retry: a repeated request with the same id for the same player changes
+nothing and answers `"applied": false`. Without one, every call is a new
+grant. The `note` (letters, digits, spaces and `_:.-`) and who made the grant
+(`api_key` or `user:<id>`) are kept in the ledger row (`note`, `actor`).
+
+---
+
 ## 6. For developers
 
 ```

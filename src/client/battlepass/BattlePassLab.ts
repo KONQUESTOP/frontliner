@@ -1,6 +1,11 @@
 import { assetUrl } from "@openfront/shared/AssetUrls";
 import type { AdminGrantRequest } from "@openfront/shared/FrontlinerApiSchemas";
-import { RANKED_COMMON_SKINS } from "@openfront/shared/FrontlinerRewards";
+import {
+  crateBonusSkin,
+  passPlutonium,
+  RANKED_COMMON_SKINS,
+  trackDuplicatePlutonium,
+} from "@openfront/shared/FrontlinerRewards";
 import {
   css,
   html,
@@ -17,14 +22,19 @@ import { CrateKind, crateArt } from "./CrateArt";
 import { CrateAudio } from "./CrateAudio";
 import "./CrateOpening";
 import { battlePassLabAvailable } from "./OpenLab";
+import { rarityHostVars } from "./Rarity";
 import {
-  skinById,
-  skinPool,
-  skinsOfRarity,
-  TEST_SKINS,
-  TestSkin,
-} from "./Skins";
-import { skinSwatch } from "./SkinSwatch";
+  crateOddsLine,
+  crateOffer,
+  firstTicketLevel,
+  formatChance,
+  nextTicketLevel,
+  passOffer,
+  seasonSkinIds,
+  xpRules,
+} from "./SeasonOffer";
+import { LEGENDARY_SKIN_ID, skinById, skinPool, TestSkin } from "./Skins";
+import { skinSwatch, skinSwatchStyles } from "./SkinSwatch";
 import {
   ClaimResult,
   CrateOutcome,
@@ -37,6 +47,12 @@ import {
   Track,
   XP_PER_LEVEL,
 } from "./TestState";
+import {
+  VAULT_TIMING,
+  vaultBackground,
+  vaultDoors,
+  vaultStyles,
+} from "./VaultFx";
 
 /**
  * The sandbox's host tools: the local dev build without FRONTLINER_API only.
@@ -79,9 +95,42 @@ interface FlyingCap {
 }
 
 const CAPS_ICON = () => assetUrl("images/BottleCapIcon.svg");
+const PLUTONIUM_ICON = () => assetUrl("images/PlutoniumIcon.svg");
 const t = (key: string, params?: Record<string, string | number>) =>
   translateText(`battle_pass_lab.${key}`, params);
 const LEVELS = Array.from({ length: MAX_LEVEL }, (_, i) => i + 1);
+/** Set once the explainer has been seen (or dismissed) on this browser. */
+const EXPLAINER_SEEN_KEY = "frontliner.battlePass.explainerSeen";
+
+function explainerSeen(): boolean {
+  try {
+    return localStorage.getItem(EXPLAINER_SEEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markExplainerSeen(): void {
+  try {
+    localStorage.setItem(EXPLAINER_SEEN_KEY, "1");
+  } catch {
+    // Private mode or blocked storage: it shows again next time, no harm.
+  }
+}
+
+function reducedMotion(): boolean {
+  try {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * How the lab comes in: the vault doors, a plain fade under reduced motion,
+ * then "done" (nothing extra in the DOM).
+ */
+type Intro = "doors" | "fade" | "done";
 
 /**
  * The battle pass test lab: the pass with its level track, reward crates, the
@@ -95,6 +144,8 @@ export class BattlePassLab extends LitElement {
   @state() private previewSkin: TestSkin | null = null;
   @state() private shownCaps = testState.caps;
   @state() private floaters: { id: number; text: string }[] = [];
+  /** "+5 Plutonium" under the Plutonium chip after a claim. */
+  @state() private puFloaters: { id: number; text: string }[] = [];
   @state() private flyingCaps: FlyingCap[] = [];
   @state() private toast: {
     id: number;
@@ -110,6 +161,13 @@ export class BattlePassLab extends LitElement {
   @state() private capsInput = 500;
   @state() private previewCrate: CrateKind = "common";
   @state() private previewResult = "nothing";
+  @state() private intro: Intro = "done";
+  /** The "how it works" explainer (first visit, and the header's info button). */
+  @state() private helpOpen = false;
+  /** Set by openBattlePassLab: made inside the nav click, for the door cue. */
+  introAudioContext: AudioContext | null = null;
+  private introAudio: CrateAudio | null = null;
+  private introTimers: ReturnType<typeof setTimeout>[] = [];
   @query(".caps-chip img") private capsEl!: HTMLElement;
   @query(".track-scroller") private scroller!: HTMLElement;
 
@@ -123,6 +181,9 @@ export class BattlePassLab extends LitElement {
     testState.addEventListener(TEST_STATE_CHANGED, this.onState);
     testState.addEventListener(TEST_STATE_SYNCED, this.onSynced);
     document.addEventListener("keydown", this.onKey);
+    document.addEventListener("visibilitychange", this.onVisibility);
+    this.onVisibility();
+    this.startIntro();
     if (testState.remote) {
       // A reload (or another tab) may have changed it: always re-read.
       void testState.refresh();
@@ -137,6 +198,11 @@ export class BattlePassLab extends LitElement {
     testState.removeEventListener(TEST_STATE_CHANGED, this.onState);
     testState.removeEventListener(TEST_STATE_SYNCED, this.onSynced);
     document.removeEventListener("keydown", this.onKey);
+    document.removeEventListener("visibilitychange", this.onVisibility);
+    for (const id of this.introTimers) clearTimeout(id);
+    this.introTimers = [];
+    this.introAudio?.dispose();
+    this.introAudio = null;
     cancelAnimationFrame(this.countRaf);
     // Closing the lab mid-opening silences it at once.
     this.opening?.audio.dispose();
@@ -150,6 +216,56 @@ export class BattlePassLab extends LitElement {
   }
 
   private onState = () => this.requestUpdate();
+
+  /** The background grid stands still while the tab is hidden. */
+  private onVisibility = () => {
+    this.toggleAttribute("bg-paused", document.hidden);
+  };
+
+  /**
+   * The opening: the vault doors part (with their cue, if the nav click made
+   * an AudioContext), the content slides in, and the doors leave the DOM.
+   * They never take a click. Reduced motion: a quick fade and no sound.
+   * A first visit then opens the explainer.
+   */
+  private startIntro() {
+    const reduced = reducedMotion();
+    this.intro = reduced ? "fade" : "doors";
+    const ctx = this.introAudioContext;
+    this.introAudioContext = null;
+    if (ctx && !reduced) {
+      const audio = new CrateAudio();
+      audio.adopt(ctx);
+      this.introAudio = audio;
+      const started = performance.now();
+      const cue = () => {
+        // Too late to line up with the doors: stay silent.
+        const elapsed = performance.now() - started;
+        if (elapsed < VAULT_TIMING.partAt)
+          audio.vaultOpen((VAULT_TIMING.partAt - elapsed) / 1000);
+      };
+      if (ctx.state === "running") cue();
+      else void ctx.resume().then(cue, () => undefined);
+      // Long after the cue's tail: close the context.
+      this.later(2500, () => {
+        audio.dispose();
+        if (this.introAudio === audio) this.introAudio = null;
+      });
+    } else if (ctx) void ctx.close().catch(() => undefined);
+    this.later(reduced ? 0 : VAULT_TIMING.doneAt, () => {
+      this.intro = "done";
+      if (!explainerSeen()) this.helpOpen = true;
+    });
+  }
+
+  private later(ms: number, fn: () => void) {
+    this.introTimers.push(setTimeout(fn, ms));
+  }
+
+  private closeHelp() {
+    this.helpOpen = false;
+    markExplainerSeen();
+  }
 
   /** Remote: the server's state replaced ours; show its CAPS without a count-up. */
   private onSynced = () => {
@@ -181,7 +297,8 @@ export class BattlePassLab extends LitElement {
 
   private onKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || this.opening) return;
-    if (this.previewSkin) this.previewSkin = null;
+    if (this.helpOpen) this.closeHelp();
+    else if (this.previewSkin) this.previewSkin = null;
     else if (this.hostOpen) this.hostOpen = false;
     else this.remove();
   };
@@ -288,14 +405,49 @@ export class BattlePassLab extends LitElement {
 
   private showClaimed(got: ClaimResult, origin?: { x: number; y: number }) {
     this.collectCaps(got.caps, origin);
+    if (got.plutonium > 0) this.floatPlutonium(got.plutonium);
     const parts: string[] = [];
+    if (got.plutonium)
+      parts.push(t("n_plutonium", { n: got.plutonium.toLocaleString() }));
     if (got.common) parts.push(t("n_common_tickets", { n: got.common }));
     if (got.rare) parts.push(t("n_rare_tickets", { n: got.rare }));
     for (const id of got.skins) {
       const s = skinById(id);
-      if (s) parts.push(t(`skins.${s.nameKey}`));
+      if (!s) continue;
+      const name = t(`skins.${s.nameKey}`);
+      parts.push(
+        got.duplicates.includes(id)
+          ? t("duplicate_paid", {
+              name,
+              n: trackDuplicatePlutonium(id).toLocaleString(),
+            })
+          : name,
+      );
     }
     if (parts.length) this.showToast(t("claimed", { list: parts.join(" · ") }));
+  }
+
+  /** "+5 Plutonium" floats under the Plutonium chip, which pulses. */
+  private floatPlutonium(amount: number) {
+    const id = this.nextId++;
+    this.puFloaters = [
+      ...this.puFloaters,
+      { id, text: t("n_plutonium", { n: amount.toLocaleString() }) },
+    ];
+    setTimeout(
+      () => (this.puFloaters = this.puFloaters.filter((f) => f.id !== id)),
+      1800,
+    );
+    this.renderRoot
+      .querySelector(".pu-chip img")
+      ?.animate(
+        [
+          { transform: "scale(1)" },
+          { transform: "scale(1.25)" },
+          { transform: "scale(1)" },
+        ],
+        { duration: 450, delay: 300, easing: "cubic-bezier(.2,.8,.2,1)" },
+      );
   }
 
   private claimOne(track: Track, level: number, e: Event) {
@@ -450,6 +602,27 @@ export class BattlePassLab extends LitElement {
     return s ? t(`skins.${s.nameKey}`) : "";
   }
 
+  /** The level's Plutonium, on top of its reward (most levels: none). */
+  private plutoniumBadge(track: Track, level: number, cls: string) {
+    const n = passPlutonium(track, level);
+    if (n <= 0) return nothing;
+    // The tile is narrow: "+25" by the Plutonium icon (its tooltip says the
+    // rest); the Next reward card spells it out.
+    const short = cls === "tile-pu";
+    return html`<span class=${cls}
+      ><img src=${PLUTONIUM_ICON()} alt="" /><span
+        >${short ? `+${n}` : t("n_plutonium", { n })}</span
+      >${short ? html`<span class="sr-only"> ${t("plutonium")}</span>` : nothing}</span
+    >`;
+  }
+
+  /** The tile's tooltip: the reward, plus its Plutonium. */
+  private rewardTitle(track: Track, level: number): string {
+    const label = this.rewardLabel(passReward(track, level));
+    const n = passPlutonium(track, level);
+    return n > 0 ? `${label} · ${t("n_plutonium", { n })}` : label;
+  }
+
   private rewardTile(track: Track, level: number) {
     const r = passReward(track, level);
     const claimed = testState.isClaimed(track, level);
@@ -465,16 +638,18 @@ export class BattlePassLab extends LitElement {
     const isRare =
       (r.type === "skin" && skinById(r.skinId)?.rarity !== "common") ||
       (r.type === "ticket" && r.crate === "rare");
+    const pu = passPlutonium(track, level) > 0;
     return html`<button
       class="tile ${track} ${status} ${isRare ? "is-rare" : ""} ${
         r.type === "skin" ? "is-skin" : ""
-      }"
+      } ${pu ? "has-pu" : ""}"
       ?disabled=${!ready}
-      title=${this.rewardLabel(r)}
+      title=${this.rewardTitle(track, level)}
       @click=${(e: Event) => this.claimOne(track, level, e)}
     >
       <span class="tile-icon">${this.rewardIcon(r)}</span>
       <span class="tile-label">${this.rewardLabel(r)}</span>
+      ${this.plutoniumBadge(track, level, "tile-pu")}
       ${claimed ? html`<span class="tile-check">✓</span>` : nothing}
       ${
         passLocked && !claimed
@@ -501,22 +676,51 @@ export class BattlePassLab extends LitElement {
             }
           </div>
         </div>
-        <div class="wallet">
-          <div class="chip caps-chip">
+        <div class="wallet" role="list" aria-label=${t("wallet_label")}>
+          <div
+            class="chip caps-chip"
+            role="listitem"
+            title=${t("wallet_caps_title")}
+          >
             <img src=${CAPS_ICON()} alt="" />
-            <span class="num">${this.shownCaps.toLocaleString()}</span>
+            <span class="chip-text"
+              ><span class="num">${this.shownCaps.toLocaleString()}</span
+              ><span class="chip-label">CAPS</span></span
+            >
             ${this.floaters.map(
               (f) => html`<span class="floater">${f.text}</span>`,
             )}
           </div>
-          <div class="chip" title=${t("common_tickets")}>
-            <span class="ticket common"></span
-            ><span class="num">${testState.commonTickets}</span>
+          <div
+            class="chip pu-chip"
+            role="listitem"
+            title=${t("wallet_plutonium_title")}
+          >
+            <img src=${PLUTONIUM_ICON()} alt="" />
+            <span class="chip-text"
+              ><span class="num">${testState.plutonium.toLocaleString()}</span
+              ><span class="chip-label">${t("plutonium")}</span></span
+            >
+            ${this.puFloaters.map(
+              (f) => html`<span class="floater pu">${f.text}</span>`,
+            )}
           </div>
-          <div class="chip" title=${t("rare_tickets")}>
-            <span class="ticket rare"></span
-            ><span class="num">${testState.rareTickets}</span>
+          <div class="chip" role="listitem" title=${t("wallet_common_title")}>
+            <span class="ticket common"></span>
+            <span class="chip-text"
+              ><span class="num">${testState.commonTickets}</span
+              ><span class="chip-label">${t("wallet_common")}</span></span
+            >
           </div>
+          <div class="chip" role="listitem" title=${t("wallet_rare_title")}>
+            <span class="ticket rare"></span>
+            <span class="chip-text"
+              ><span class="num">${testState.rareTickets}</span
+              ><span class="chip-label">${t("wallet_rare")}</span></span
+            >
+          </div>
+        </div>
+        <div class="head-actions">
           ${
             this.hostTools()
               ? html`<button
@@ -528,7 +732,16 @@ export class BattlePassLab extends LitElement {
               : nothing
           }
           <button
-            class="icon-btn"
+            class="icon-btn help-btn"
+            @click=${() => (this.helpOpen = true)}
+            aria-label=${t("help_button")}
+            title=${t("help_button")}
+          >
+            <span class="help-i" aria-hidden="true">i</span
+            ><span class="help-label">${t("help_button")}</span>
+          </button>
+          <button
+            class="icon-btn close-btn"
             @click=${() => this.remove()}
             aria-label=${t("close")}
           >
@@ -631,7 +844,9 @@ export class BattlePassLab extends LitElement {
                   ${(["free", "premium"] as const).map((track) => {
                     const r = track === "free" ? next.free : next.premium;
                     const locked = track === "premium" && !testState.hasPremium;
-                    return html`<div class="next-item ${track}">
+                    return html`<div
+                      class="next-item ${track} ${locked ? "locked" : ""}"
+                    >
                       <span class="next-icon">${this.rewardIcon(r)}</span>
                       <div class="next-text">
                         <span class="next-track"
@@ -640,6 +855,7 @@ export class BattlePassLab extends LitElement {
                           )}</span
                         >
                         <span class="next-name">${this.rewardLabel(r)}</span>
+                        ${this.plutoniumBadge(track, next.level, "next-pu")}
                         ${
                           locked
                             ? html`<span class="next-lock"
@@ -729,7 +945,7 @@ export class BattlePassLab extends LitElement {
           return html`<section class="card crate-card ${kind}">
             <div class="crate-art">${crateArt(kind)}</div>
             <h3>${t(`crate_${kind}`)}</h3>
-            <p class="muted">${t("odds", { pool: t(`rarity_${kind}`) })}</p>
+            <p class="muted">${this.oddsLine(kind)}</p>
             <div class="crate-tickets">
               <span class="ticket ${kind}"></span>
               ${t("you_have", { n: tickets })}
@@ -741,34 +957,295 @@ export class BattlePassLab extends LitElement {
             >
               ${t("open_crate")}
             </button>
+            ${tickets <= 0 ? this.ticketHint(kind) : nothing}
+            <button
+              class="link-btn"
+              @click=${() => this.showCrateContents(kind)}
+            >
+              ${t("see_inside")} →
+            </button>
           </section>`;
         })}
       </div>
+      ${this.renderTicketSchedule()}
     </div>`;
   }
 
+  /** With no ticket: where the next one comes from. */
+  private ticketHint(kind: CrateKind) {
+    const waiting = testState.claimable().some(({ track, level }) => {
+      const r = passReward(track, level);
+      return r.type === "ticket" && r.crate === kind;
+    });
+    if (waiting)
+      return html`<p class="crate-hint ready">
+        ${t("ticket_waiting")}
+        <button class="link-btn inline" @click=${() => (this.tab = "pass")}>
+          ${t("claim_on_pass")}
+        </button>
+      </p>`;
+    const level = nextTicketLevel("free", kind, testState.level);
+    return html`<p class="crate-hint">
+      ${
+        level > 0
+          ? t(kind === "rare" ? "next_rare_ticket" : "next_common_ticket", {
+              level,
+            })
+          : t("no_more_tickets")
+      }
+    </p>`;
+  }
+
+  /** The Collection tab, scrolled to this crate's odds and pool. */
+  private showCrateContents(kind: CrateKind) {
+    this.tab = "collection";
+    void this.updateComplete.then(() => {
+      const el = this.renderRoot.querySelector<HTMLElement>(
+        `.offer-group.crate.${kind}`,
+      );
+      el?.scrollIntoView({
+        block: "start",
+        behavior: reducedMotion() ? "auto" : "smooth",
+      });
+    });
+  }
+
+  /**
+   * Every ticket level of the season on one strip: claimed, waiting to be
+   * claimed, or still ahead, with the player's level marked.
+   */
+  private renderTicketSchedule() {
+    const free = passOffer("free").milestones;
+    const premium = passOffer("premium").milestones;
+    return html`<section class="card schedule">
+      <div class="schedule-head">
+        <div class="card-title">${t("ticket_schedule")}</div>
+        <p class="muted small">
+          ${t("ticket_schedule_sub", {
+            n: premium[0]?.count ?? 2,
+          })}
+        </p>
+      </div>
+      <ol class="schedule-list">
+        ${free.map((m) => {
+          const claimed = testState.isClaimed("free", m.level);
+          const ready = testState.canClaim("free", m.level);
+          const state = claimed ? "claimed" : ready ? "ready" : "ahead";
+          return html`<li class="sched ${m.crate} ${state}">
+            <span class="ticket ${m.crate}"></span>
+            <span class="sched-level">${t("level", { level: m.level })}</span>
+            <span class="sched-name"
+              >${t(m.crate === "rare" ? "rarity_rare" : "rarity_common")}</span
+            >
+            ${
+              claimed
+                ? html`<span class="sched-state">✓</span>`
+                : ready
+                  ? html`<span class="sched-state">${t("claim")}</span>`
+                  : nothing
+            }
+          </li>`;
+        })}
+      </ol>
+    </section>`;
+  }
+
+  /** "50% nothing · 49% common skin · 1% epic", from the real odds. */
+  private oddsLine(kind: CrateKind): string {
+    return crateOddsLine(kind, t);
+  }
+
+  /**
+   * Only what this season's passes and crates give, grouped by where it comes
+   * from (the Inventory lists everything). Derived from the server's reward
+   * tables (SeasonOffer.ts), so it can't drift from what is granted.
+   */
   private renderCollection() {
-    const ownedCount = TEST_SKINS.filter((s) =>
-      testState.owned.has(s.id),
-    ).length;
-    return html`<div class="pane">
-      <p class="pane-intro">
-        ${t("collection_count", {
-          owned: ownedCount,
-          total: TEST_SKINS.length,
+    const ids = seasonSkinIds();
+    const owned = ids.filter((id) => testState.owned.has(id)).length;
+    const pct = ids.length ? (owned / ids.length) * 100 : 0;
+    return html`<div class="pane collection-pane">
+      <section class="card offer-head">
+        <div class="offer-head-main">
+          <div class="card-title">${t("collection_title")}</div>
+          <div class="offer-count">
+            ${t("collection_progress", { owned, total: ids.length })}
+          </div>
+          <div class="xp-bar offer-bar">
+            <div class="xp-fill" style="width:${pct}%"></div>
+          </div>
+        </div>
+        <p class="muted small offer-note">${t("collection_intro")}</p>
+      </section>
+      ${this.renderPassOffer("free")} ${this.renderPassOffer("premium")}
+      ${this.renderCrateOffer("common")} ${this.renderCrateOffer("rare")}
+    </div>`;
+  }
+
+  private renderPassOffer(track: Track) {
+    const o = passOffer(track);
+    const premium = track === "premium";
+    const unlocked = !premium || testState.hasPremium;
+    const name = t(premium ? "frontliner_pass" : "free_pass");
+    return html`<section class="offer-group ${track}">
+      <div class="offer-title">
+        <span class="src-badge ${track}" aria-hidden="true"></span>
+        <h3>${name}</h3>
+        <span class="offer-sub ${unlocked ? "ok" : ""}"
+          >${
+            premium
+              ? unlocked
+                ? t("group_premium_owned")
+                : t("group_premium_locked")
+              : t("group_free_sub")
+          }</span
+        >
+      </div>
+      ${
+        o.cosmetics.length
+          ? html`<div class="skins">
+              ${o.cosmetics.map((c) => {
+                const skin = skinById(c.skinId);
+                return skin
+                  ? this.renderSkinCard(
+                      skin,
+                      t(
+                        premium ? "source_premium_level" : "source_free_level",
+                        {
+                          level: c.level,
+                        },
+                      ),
+                    )
+                  : nothing;
+              })}
+            </div>`
+          : html`<p class="muted small">${t("free_no_cosmetics")}</p>`
+      }
+      <div class="milestones" role="list">
+        ${o.milestones.map((m) => {
+          const claimed = testState.isClaimed(track, m.level);
+          return html`<div
+            role="listitem"
+            class="milestone ${m.crate} ${claimed ? "claimed" : ""}"
+          >
+            <span class="ticket ${m.crate}"></span>
+            <span class="ms-text">
+              <span class="ms-level">${t("level", { level: m.level })}</span>
+              <span class="ms-name"
+                >${t(
+                  m.crate === "rare" ? "n_rare_tickets" : "n_common_tickets",
+                  { n: m.count },
+                )}</span
+              >
+            </span>
+            ${claimed ? html`<span class="ms-check">✓</span>` : nothing}
+          </div>`;
+        })}
+      </div>
+      <p class="muted small offer-caps">
+        <img src=${CAPS_ICON()} alt="" />
+        ${t("caps_on_track", {
+          caps: o.capsTotal.toLocaleString(),
+          n: o.capsLevels,
         })}
       </p>
-      ${(["legendary", "epic", "rare", "common"] as const).map(
-        (rarity) =>
-          html`<div class="card-title spaced">${t(`rarity_${rarity}`)}</div>
-            <div class="skins">
-              ${skinsOfRarity(rarity).map((s) => this.renderSkinCard(s))}
-            </div>`,
-      )}
-    </div>`;
+      ${
+        o.plutoniumTotal > 0
+          ? html`<p class="muted small offer-caps">
+              <img class="pu" src=${PLUTONIUM_ICON()} alt="" />
+              ${t("plutonium_on_track", {
+                amount: o.plutoniumTotal.toLocaleString(),
+                n: o.plutoniumLevels,
+              })}
+            </p>`
+          : nothing
+      }
+    </section>`;
   }
 
-  private renderSkinCard(skin: TestSkin) {
+  private renderCrateOffer(kind: CrateKind) {
+    const o = crateOffer(kind);
+    const crateName = t(`crate_${kind}`);
+    const bonus = skinById(o.bonusSkinId);
+    const bonusRarity = t(`rarity_${o.bonusRarity}`);
+    const seg = (cls: string, p: number) =>
+      html`<span class="odds-seg ${cls}" style="flex:${p} 1 0"></span>`;
+    return html`<section class="offer-group crate ${kind}">
+      <div class="offer-title">
+        <span class="mini-crate" aria-hidden="true">${crateArt(kind)}</span>
+        <h3>${crateName}</h3>
+        <span class="offer-sub"
+          >${t("you_have", { n: testState.tickets(kind) })}</span
+        >
+      </div>
+      <div class="odds-bar" aria-hidden="true">
+        ${seg("nothing", o.nothing)} ${seg(kind, o.pool)}
+        ${seg(o.bonusRarity, o.bonus)}
+      </div>
+      <div class="odds-legend">
+        <span
+          ><i class="dot-k nothing"></i
+          >${t("odds_nothing", { chance: formatChance(o.nothing) })}</span
+        >
+        <span
+          ><i class="dot-k ${kind}"></i>${t("odds_pool", {
+            rarity: t(`rarity_${kind}`),
+            chance: formatChance(o.pool),
+          })}</span
+        >
+        <span
+          ><i class="dot-k ${o.bonusRarity}"></i>${t("odds_bonus", {
+            rarity: bonusRarity,
+            chance: formatChance(o.bonus),
+          })}</span
+        >
+      </div>
+      ${
+        bonus && o.bonus > 0
+          ? html`<div class="sub-title ${o.bonusRarity}">
+                ${t("crate_bonus_title", {
+                  crate: crateName,
+                  chance: formatChance(o.bonus),
+                  rarity: bonusRarity,
+                })}
+              </div>
+              <div class="skins">
+                ${this.renderSkinCard(
+                  bonus,
+                  t("source_crate_chance", {
+                    crate: crateName,
+                    chance: formatChance(o.bonus),
+                  }),
+                )}
+              </div>`
+          : nothing
+      }
+      <div class="sub-title">
+        ${t("crate_pool_title", {
+          crate: crateName,
+          chance: formatChance(o.pool),
+          rarity: t(`rarity_${kind}`),
+          each: formatChance(o.perSkin),
+        })}
+      </div>
+      <div class="skins">
+        ${o.poolSkinIds.map((id) => {
+          const skin = skinById(id);
+          return skin
+            ? this.renderSkinCard(
+                skin,
+                t("source_crate_chance", {
+                  crate: crateName,
+                  chance: formatChance(o.perSkin),
+                }),
+              )
+            : nothing;
+        })}
+      </div>
+    </section>`;
+  }
+
+  private renderSkinCard(skin: TestSkin, source?: string) {
     const owned = testState.owned.get(skin.id);
     return html`<button
       class="skin ${skin.rarity} ${owned ? "owned" : "locked"}"
@@ -781,7 +1258,13 @@ export class BattlePassLab extends LitElement {
         <span class="rarity-tag ${skin.rarity}"
           >${t(`rarity_${skin.rarity}`)}</span
         >
+        ${source ? html`<span class="skin-source">${source}</span>` : nothing}
       </div>
+      ${
+        owned
+          ? html`<span class="own-tag">✓ ${t("owned_badge")}</span>`
+          : nothing
+      }
       ${
         owned && owned.count > 1
           ? html`<span class="count">×${owned.count}</span>`
@@ -790,13 +1273,131 @@ export class BattlePassLab extends LitElement {
       ${
         owned?.hostGranted
           ? html`<span class="test-tag">${t("test_grant")}</span>`
-          : skin.rankedOnly && !owned
-            ? html`<span class="test-tag ranked-tag"
-                >${t("ranked_reward")}</span
-              >`
-            : nothing
+          : nothing
       }
     </button>`;
+  }
+
+  /** The friendly "how it works": first visit, and the header's info button. */
+  private renderHelp() {
+    if (!this.helpOpen) return nothing;
+    const xp = xpRules();
+    const legendary = skinById(LEGENDARY_SKIN_ID);
+    const legendLevel =
+      passOffer("premium").cosmetics.find((c) => c.skinId === LEGENDARY_SKIN_ID)
+        ?.level ?? MAX_LEVEL;
+    const odds = crateOffer("common");
+    const rareOdds = crateOffer("rare");
+    const skinName = (id: string) => {
+      const skin = skinById(id);
+      return skin ? t(`skins.${skin.nameKey}`) : id;
+    };
+    const plutonium =
+      passOffer("free").plutoniumTotal + passOffer("premium").plutoniumTotal;
+    const close = () => this.closeHelp();
+    return html`<div class="overlay help-overlay" @click=${close}>
+      <div
+        class="help"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bp-help-title"
+        @click=${(e: Event) => e.stopPropagation()}
+      >
+        <div class="help-head">
+          <h2 id="bp-help-title">${t("help_title")}</h2>
+          <p class="muted">${t("help_sub")}</p>
+        </div>
+        <ol class="help-steps">
+          <li>
+            <span class="help-ico xp" aria-hidden="true">XP</span>
+            <div>
+              <h4>${t("help_xp_title")}</h4>
+              <p>
+                ${t("help_xp_body", {
+                  game: xp.perGame,
+                  win: xp.winBonus,
+                  time: xp.timeBonusMax,
+                  level: xp.perLevel.toLocaleString(),
+                  cap: xp.dailyCap.toLocaleString(),
+                })}
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="help-ico rows" aria-hidden="true"
+              ><i class="free"></i><i class="premium"></i
+            ></span>
+            <div>
+              <h4>${t("help_passes_title")}</h4>
+              <p>
+                ${t("help_passes_body", {
+                  name: legendary ? t(`skins.${legendary.nameKey}`) : "",
+                  level: legendLevel,
+                })}
+                ${plutonium > 0 ? t("help_passes_plutonium") : nothing}
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="help-ico claim" aria-hidden="true">✓</span>
+            <div>
+              <h4>${t("help_claim_title")}</h4>
+              <p>${t("help_claim_body")}</p>
+            </div>
+          </li>
+          <li>
+            <span class="help-ico tickets" aria-hidden="true"
+              ><span class="ticket common"></span
+              ><span class="ticket rare"></span
+            ></span>
+            <div>
+              <h4>${t("help_tickets_title")}</h4>
+              <p>
+                ${t("help_tickets_body", {
+                  common: firstTicketLevel("free", "common"),
+                  rare: firstTicketLevel("free", "rare"),
+                })}
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="help-ico odds" aria-hidden="true">%</span>
+            <div>
+              <h4>${t("help_odds_title")}</h4>
+              <p>
+                ${t("help_odds_body", {
+                  nothing: formatChance(odds.nothing),
+                  pool: formatChance(odds.pool),
+                  bonus: formatChance(odds.bonus),
+                  common_bonus: skinName(odds.bonusSkinId),
+                  common_rarity: t(`rarity_${odds.bonusRarity}`),
+                  rare_bonus: skinName(rareOdds.bonusSkinId),
+                  rare_rarity: t(`rarity_${rareOdds.bonusRarity}`),
+                })}
+                ${testState.remote ? t("help_odds_duplicates") : nothing}
+              </p>
+              <div class="odds-bar small" aria-hidden="true">
+                <span
+                  class="odds-seg nothing"
+                  style="flex:${odds.nothing} 1 0"
+                ></span>
+                <span
+                  class="odds-seg common"
+                  style="flex:${odds.pool} 1 0"
+                ></span>
+                <span
+                  class="odds-seg ${odds.bonusRarity}"
+                  style="flex:${odds.bonus} 1 0"
+                ></span>
+              </div>
+            </div>
+          </li>
+        </ol>
+        <button class="primary help-ok" autofocus @click=${close}>
+          ${t("help_ok")}
+        </button>
+      </div>
+    </div>`;
   }
 
   /** Where a skin comes from, as the preview says it. */
@@ -846,14 +1447,14 @@ export class BattlePassLab extends LitElement {
   }
 
   /**
-   * Dev build only: equips the skin as the in-game territory skin, through the
-   * same setting as the Inventory's Equip (the dev catalog lists every test
-   * skin as owned, see devTestSkinsEnabled in Cosmetics.ts).
+   * Equips an owned skin as the in-game territory skin, through the same
+   * setting as the Inventory's Equip. Owned means in this collection: the
+   * account's skins with the API, the sandbox's (crates, claims, host grants)
+   * without. A locked skin gets no button, only its lock and how to get it;
+   * the edge's join check refuses an unowned skin either way.
    */
   private renderEquipInGame(skin: TestSkin) {
-    // With the API: any owned skin (the join check enforces ownership).
-    if (testState.remote ? !testState.owned.has(skin.id) : !hostToolsEnabled())
-      return nothing;
+    if (!testState.owned.has(skin.id)) return nothing;
     const settings = new UserSettings();
     const equippedId = settings.getSelectedSkinName();
     const equipped = skinById(equippedId ?? "");
@@ -863,6 +1464,7 @@ export class BattlePassLab extends LitElement {
         class="primary"
         ?disabled=${isThis}
         @click=${() => {
+          if (!testState.owned.has(skin.id)) return;
           settings.setSelectedPatternName(`skin:${skin.id}`);
           this.requestUpdate();
         }}
@@ -1074,7 +1676,12 @@ export class BattlePassLab extends LitElement {
               >
                 ${t("result_nothing")}
               </option>
-              ${[...pool, ...skinPool("legendary")].map(
+              ${[
+                ...pool,
+                ...[skinById(crateBonusSkin(this.previewCrate))].filter(
+                  (s): s is TestSkin => s !== undefined,
+                ),
+              ].map(
                 (s) =>
                   html`<option
                     value=${s.id}
@@ -1123,20 +1730,23 @@ export class BattlePassLab extends LitElement {
           : this.renderCollection();
     return html`<div class="backdrop" @click=${() => this.remove()}></div>
       <div
-        class="panel"
+        class="panel ${this.intro === "doors" ? "intro-doors" : ""}"
         role="dialog"
         aria-modal="true"
         aria-label=${t("title")}
       >
-        ${this.renderHeader()}
-        <div class="body">
-          ${
-            testState.remote && testState.signedOut
-              ? html`<p class="pane-intro">${t("sign_in_required")}</p>`
-              : pane
-          }
+        ${vaultBackground()}
+        <div class="content intro-${this.intro}">
+          ${this.renderHeader()}
+          <div class="body">
+            ${
+              testState.remote && testState.signedOut
+                ? html`<p class="pane-intro">${t("sign_in_required")}</p>`
+                : pane
+            }
+          </div>
         </div>
-        ${this.renderHost()}
+        ${this.intro === "doors" ? vaultDoors() : nothing} ${this.renderHost()}
         ${
           this.toast
             ? html`<div class="toast ${this.toast.kind}">
@@ -1144,7 +1754,7 @@ export class BattlePassLab extends LitElement {
               </div>`
             : nothing
         }
-        ${this.renderPreview()}
+        ${this.renderPreview()} ${this.renderHelp()}
       </div>
       <div class="flying">
         ${this.flyingCaps.map(
@@ -1174,6 +1784,9 @@ export class BattlePassLab extends LitElement {
   }
 
   static styles = css`
+    ${vaultStyles}
+    ${rarityHostVars}
+    ${skinSwatchStyles}
     :host {
       --blue: #0084d1;
       --aqua: #3fa9f5;
@@ -1181,7 +1794,8 @@ export class BattlePassLab extends LitElement {
       --gold-soft: #fde68a;
       --purple: #c084fc;
       --surface: #0b1424;
-      --card: rgb(255 255 255 / 0.04);
+      /* Near-opaque, so the vault grid behind never competes with content. */
+      --card: rgb(20 31 48 / 0.82);
       --line: rgb(255 255 255 / 0.1);
       --muted: rgb(255 255 255 / 0.55);
       --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -1215,17 +1829,51 @@ export class BattlePassLab extends LitElement {
       border-radius: 18px;
       box-shadow: 0 30px 80px rgb(0 0 0 / 0.6);
       overflow: hidden;
-      animation: panel-in 0.4s var(--ease);
+      isolation: isolate;
+      animation: panel-in 0.28s var(--ease);
+    }
+    /* Everything but the background, overlays and doors. */
+    .content {
+      position: relative;
+      z-index: 1;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    /* Behind the closed doors the panel is already solid and the content
+       already fully drawn: the doors reveal it through the widening gap (no
+       cross-fade), and it settles from a slight zoom as they part. */
+    .panel.intro-doors {
+      animation: panel-pop 0.26s var(--ease);
+    }
+    .content.intro-doors {
+      animation: content-in 0.6s var(--ease) 0.2s both;
+    }
+    .content.intro-fade {
+      animation: fade 0.15s linear both;
+    }
+    @keyframes content-in {
+      from {
+        transform: scale(0.975);
+      }
+    }
+    @keyframes panel-pop {
+      from {
+        transform: translateY(10px) scale(0.985);
+      }
     }
 
     /* Header */
     header {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 12px;
+      gap: 8px 12px;
       flex-wrap: wrap;
       padding: 16px 20px 10px;
+    }
+    header .title {
+      margin-right: auto;
     }
     h1 {
       margin: 0;
@@ -1258,10 +1906,12 @@ export class BattlePassLab extends LitElement {
     }
     .chip {
       position: relative;
+      flex-shrink: 0;
       display: flex;
       align-items: center;
-      gap: 6px;
-      height: 34px;
+      gap: 7px;
+      height: 38px;
+      box-sizing: border-box;
       padding: 0 12px 0 8px;
       border-radius: 10px;
       background: var(--card);
@@ -1274,10 +1924,50 @@ export class BattlePassLab extends LitElement {
       width: 22px;
       height: 22px;
     }
+    .chip-text {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.05;
+    }
+    .chip-label {
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .pu-chip {
+      border-color: rgb(74 222 128 / 0.28);
+    }
+    .pu-chip .num {
+      color: #86efac;
+    }
+    .pu-chip img {
+      width: 20px;
+      height: 20px;
+    }
+    .head-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+    .floater.pu {
+      color: #86efac;
+      text-shadow: 0 0 10px rgb(34 197 94 / 0.6);
+    }
     .floater {
       position: absolute;
       right: 0;
       top: calc(100% + 4px);
+      z-index: 3;
       color: #fcd34d;
       font-weight: 900;
       font-size: 14px;
@@ -1316,6 +2006,393 @@ export class BattlePassLab extends LitElement {
     }
     .host-btn.on {
       background: rgb(250 204 21 / 0.15);
+    }
+    .help-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .help-i {
+      display: grid;
+      place-items: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 1.5px solid currentColor;
+      font-family: Georgia, serif;
+      font-size: 12px;
+      font-style: italic;
+      font-weight: 700;
+      line-height: 1;
+    }
+
+    /* Collection: what this season offers, by source. */
+    .offer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+    .offer-head-main {
+      flex: 1 1 260px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .offer-count {
+      font-size: 18px;
+      font-weight: 900;
+    }
+    .offer-bar {
+      margin-top: 2px;
+      max-width: 420px;
+    }
+    .offer-note {
+      flex: 1 1 260px;
+      max-width: 420px;
+      line-height: 1.45;
+    }
+    .offer-group {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 16px 18px 18px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      border-left: 3px solid rgb(148 163 184 / 0.6);
+      background: var(--card);
+    }
+    .offer-group.premium {
+      border-left-color: var(--purple);
+      background: linear-gradient(
+        135deg,
+        rgb(124 58 237 / 0.12),
+        var(--card) 45%
+      );
+    }
+    .offer-group.crate.common {
+      border-left-color: var(--r-common);
+    }
+    .offer-group.crate.rare {
+      border-left-color: var(--r-rare);
+      background: linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--r-rare) 9%, transparent),
+        var(--card) 45%
+      );
+    }
+    .offer-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .offer-title h3 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .offer-sub {
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: rgb(255 255 255 / 0.06);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .offer-sub.ok {
+      background: rgb(74 222 128 / 0.12);
+      color: #86efac;
+    }
+    .src-badge {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      background: #94a3b8;
+      transform: rotate(45deg);
+    }
+    .src-badge.premium {
+      background: linear-gradient(135deg, #e9d5ff, #7c3aed);
+      box-shadow: 0 0 10px rgb(168 85 247 / 0.6);
+    }
+    .mini-crate {
+      width: 34px;
+      height: 34px;
+    }
+    .mini-crate svg {
+      width: 100%;
+      height: 100%;
+    }
+    .milestones {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 8px;
+    }
+    .milestone {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: rgb(0 0 0 / 0.22);
+    }
+    .milestone.rare {
+      border-color: color-mix(in srgb, var(--r-rare) 40%, transparent);
+    }
+    .milestone.claimed {
+      opacity: 0.55;
+    }
+    .ms-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .ms-level {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .ms-name {
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .ms-check {
+      position: absolute;
+      top: 4px;
+      right: 7px;
+      color: #4ade80;
+      font-size: 12px;
+      font-weight: 900;
+    }
+    .offer-caps {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .offer-caps img {
+      width: 16px;
+      height: 16px;
+    }
+    .sub-title {
+      margin-top: 2px;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgb(255 255 255 / 0.6);
+    }
+    .sub-title.legendary {
+      color: var(--r-legendary-light);
+    }
+    .odds-bar {
+      display: flex;
+      gap: 2px;
+      height: 10px;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .odds-bar.small {
+      height: 6px;
+      margin-top: 8px;
+    }
+    .odds-seg {
+      min-width: 6px;
+    }
+    .odds-seg.nothing,
+    .dot-k.nothing {
+      background: rgb(255 255 255 / 0.16);
+    }
+    .odds-seg.common,
+    .dot-k.common {
+      background: linear-gradient(90deg, var(--r-common-deep), var(--r-common));
+    }
+    .odds-seg.rare,
+    .dot-k.rare {
+      background: linear-gradient(90deg, var(--r-rare-deep), var(--r-rare));
+    }
+    .odds-seg.epic,
+    .dot-k.epic {
+      background: linear-gradient(90deg, var(--r-epic-deep), var(--r-epic));
+      box-shadow: 0 0 8px var(--r-epic);
+    }
+    .sub-title.epic {
+      color: var(--r-epic-light);
+    }
+    .odds-seg.legendary,
+    .dot-k.legendary {
+      background: linear-gradient(
+        90deg,
+        var(--r-legendary-deep),
+        var(--r-legendary)
+      );
+      box-shadow: 0 0 8px var(--r-legendary);
+    }
+    .odds-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 16px;
+      font-size: 12px;
+      font-weight: 700;
+      color: rgb(255 255 255 / 0.75);
+    }
+    .odds-legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot-k {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+    }
+    .skin-source {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .own-tag {
+      position: absolute;
+      left: 6px;
+      bottom: auto;
+      top: 6px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .own-tag {
+      background: rgb(22 101 52 / 0.92);
+      color: #bbf7d0;
+      box-shadow: 0 0 0 1px rgb(74 222 128 / 0.5);
+    }
+    .skin.locked .skin-name {
+      color: rgb(255 255 255 / 0.7);
+    }
+    .skin.owned:not(.legendary):not(.epic) {
+      border-color: rgb(74 222 128 / 0.45);
+    }
+
+    /* Explainer */
+    .help-overlay {
+      z-index: 12;
+      overflow-y: auto;
+    }
+    .help {
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      width: min(100%, 560px);
+      max-height: 100%;
+      overflow-y: auto;
+      padding: 22px 22px 20px;
+      border-radius: 18px;
+      background: linear-gradient(180deg, #13223a, var(--surface) 40%);
+      border: 1px solid rgb(63 169 245 / 0.35);
+      box-shadow:
+        0 30px 80px rgb(0 0 0 / 0.6),
+        0 0 40px rgb(63 169 245 / 0.12);
+      animation: pop-in 0.35s var(--ease);
+    }
+    .help-head h2 {
+      margin: 0 0 4px;
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .help-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .help-steps li {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+    }
+    .help-steps h4 {
+      margin: 2px 0 3px;
+      font-size: 14px;
+      font-weight: 800;
+    }
+    .help-steps p {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.45;
+      color: rgb(255 255 255 / 0.72);
+    }
+    .help-ico {
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: rgb(255 255 255 / 0.05);
+      font-size: 13px;
+      font-weight: 900;
+    }
+    .help-ico.xp {
+      background: radial-gradient(
+        circle at 35% 30%,
+        #fde68a,
+        #facc15 60%,
+        #d4a20a
+      );
+      color: #1a1300;
+      border: 0;
+    }
+    .help-ico.rows {
+      gap: 4px;
+      align-content: center;
+    }
+    .help-ico.rows i {
+      display: block;
+      width: 24px;
+      height: 7px;
+      border-radius: 3px;
+      background: #94a3b8;
+    }
+    .help-ico.rows i.premium {
+      background: linear-gradient(90deg, #7c3aed, #c084fc);
+    }
+    .help-ico.claim {
+      color: #1a1300;
+      background: var(--gold);
+      border: 0;
+      font-size: 18px;
+    }
+    .help-ico.tickets {
+      gap: 3px;
+      align-content: center;
+    }
+    .help-ico.tickets .ticket {
+      width: 24px;
+      height: 12px;
+    }
+    .help-ico.odds {
+      color: #fde68a;
+      border-color: rgb(250 204 21 / 0.4);
+      font-size: 16px;
+    }
+    .help-ok {
+      align-self: flex-end;
+      min-width: 140px;
     }
 
     /* Tabs, like the main nav: uppercase, blue when active. */
@@ -1436,11 +2513,11 @@ export class BattlePassLab extends LitElement {
       box-shadow: 0 0 20px rgb(0 132 209 / 0.45);
     }
     .primary.rare {
-      background: #7c3aed;
-      box-shadow: 0 0 15px rgb(124 58 237 / 0.35);
+      background: var(--r-rare-deep);
+      box-shadow: 0 0 15px color-mix(in srgb, var(--r-rare) 35%, transparent);
     }
     .primary.rare:hover:not(:disabled) {
-      background: #8b4cf5;
+      background: color-mix(in srgb, var(--r-rare-deep) 70%, var(--r-rare));
     }
     .primary:disabled {
       background: rgb(255 255 255 / 0.08);
@@ -1583,6 +2660,53 @@ export class BattlePassLab extends LitElement {
       font-size: 11px;
       color: var(--muted);
     }
+    .next-pu,
+    .tile-pu {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      align-self: flex-start;
+      border-radius: 999px;
+      background: rgb(22 101 52 / 0.55);
+      box-shadow: inset 0 0 0 1px rgb(74 222 128 / 0.45);
+      color: #bbf7d0;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .next-pu {
+      margin-top: 2px;
+      padding: 2px 8px 2px 5px;
+      font-size: 12px;
+    }
+    .next-pu img {
+      width: 14px;
+      height: 14px;
+    }
+    .tile-pu {
+      align-self: center;
+      padding: 1px 6px 1px 3px;
+      font-size: 10px;
+    }
+    .tile-pu img {
+      width: 12px;
+      height: 12px;
+    }
+    .tile-pu img,
+    .next-pu img,
+    .pu-chip img,
+    .offer-caps img.pu {
+      filter: brightness(1.7) drop-shadow(0 0 3px rgb(74 222 128 / 0.8));
+    }
+    .tile.has-pu {
+      gap: 4px;
+    }
+    .tile.has-pu .tile-icon {
+      height: 32px;
+    }
+    .tile.has-pu .ri-caps {
+      width: 26px;
+      height: 26px;
+    }
 
     /* Reward icons */
     .ri-caps {
@@ -1619,7 +2743,11 @@ export class BattlePassLab extends LitElement {
       background: linear-gradient(135deg, #cbd5e1, #64748b);
     }
     .ticket.rare {
-      background: linear-gradient(135deg, #d8b4fe, #7c3aed);
+      background: linear-gradient(
+        135deg,
+        var(--r-rare-light),
+        var(--r-rare-deep)
+      );
     }
     .chip .ticket {
       width: 24px;
@@ -1784,7 +2912,8 @@ export class BattlePassLab extends LitElement {
       border-color: rgb(192 132 252 / 0.22);
     }
     .tile.is-skin {
-      border-color: rgb(192 132 252 / 0.45);
+      border-color: color-mix(in srgb, var(--r-legendary) 60%, transparent);
+      box-shadow: 0 0 14px -4px var(--r-legendary);
     }
     .tile.locked {
       opacity: 0.55;
@@ -1860,8 +2989,12 @@ export class BattlePassLab extends LitElement {
       text-align: center;
     }
     .crate-card.rare {
-      border-color: rgb(192 132 252 / 0.35);
-      background: linear-gradient(180deg, rgb(124 58 237 / 0.14), var(--card));
+      border-color: color-mix(in srgb, var(--r-rare) 40%, transparent);
+      background: linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--r-rare) 13%, transparent),
+        var(--card)
+      );
     }
     .crate-art {
       width: 190px;
@@ -1869,7 +3002,9 @@ export class BattlePassLab extends LitElement {
       animation: hover 4s ease-in-out infinite;
     }
     .crate-card.rare .crate-art {
-      filter: drop-shadow(0 0 14px rgb(178 107 255 / 0.45));
+      filter: drop-shadow(
+        0 0 14px color-mix(in srgb, var(--r-rare) 50%, transparent)
+      );
     }
     .crate-art svg {
       width: 100%;
@@ -1893,6 +3028,103 @@ export class BattlePassLab extends LitElement {
     .crate-card .primary {
       width: 100%;
       margin-top: 4px;
+    }
+    .crate-hint {
+      margin: 2px 0 0;
+      font-size: 13px;
+      font-weight: 700;
+      color: rgb(255 255 255 / 0.72);
+    }
+    .crate-hint.ready {
+      color: #fde68a;
+    }
+    .link-btn {
+      padding: 4px 6px;
+      border: 0;
+      background: none;
+      color: var(--aqua);
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .link-btn:hover {
+      text-decoration: underline;
+    }
+    .link-btn.inline {
+      padding: 0 2px;
+    }
+    .schedule {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .schedule-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 4px 16px;
+    }
+    .schedule-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+      gap: 8px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .sched {
+      position: relative;
+      display: grid;
+      grid-template-columns: auto 1fr;
+      grid-template-areas:
+        "icon level"
+        "icon name";
+      align-items: center;
+      column-gap: 9px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: rgb(0 0 0 / 0.22);
+    }
+    .sched .ticket {
+      grid-area: icon;
+      width: 26px;
+      height: 17px;
+    }
+    .sched.rare {
+      border-color: color-mix(in srgb, var(--r-rare) 40%, transparent);
+    }
+    .sched.claimed {
+      opacity: 0.5;
+    }
+    .sched.ready {
+      border-color: rgb(250 204 21 / 0.8);
+      box-shadow: 0 0 12px rgb(250 204 21 / 0.25);
+    }
+    .sched-level {
+      grid-area: level;
+      font-size: 12px;
+      font-weight: 800;
+    }
+    .sched-name {
+      grid-area: name;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .sched-state {
+      position: absolute;
+      top: 6px;
+      right: 8px;
+      font-size: 10px;
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #fde68a;
+    }
+    .sched.claimed .sched-state {
+      color: #4ade80;
     }
 
     /* Collection */
@@ -1924,7 +3156,7 @@ export class BattlePassLab extends LitElement {
       box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
     }
     .skin.rare.owned {
-      border-color: rgb(192 132 252 / 0.45);
+      border-color: color-mix(in srgb, var(--r-rare) 55%, transparent);
     }
     .skin-art {
       display: block;
@@ -1950,48 +3182,57 @@ export class BattlePassLab extends LitElement {
       letter-spacing: 0.12em;
       text-transform: uppercase;
     }
+    /* Rarity colours: the shared palette (Rarity.ts), as on the Store and
+       the Inventory. */
     .rarity-tag.common {
-      background: rgb(148 163 184 / 0.18);
-      color: #cbd5e1;
+      background: color-mix(in srgb, var(--r-common) 20%, transparent);
+      color: var(--r-common-light);
     }
     .rarity-tag.rare {
-      background: rgb(168 85 247 / 0.22);
-      color: #e9d5ff;
+      background: color-mix(in srgb, var(--r-rare) 24%, transparent);
+      color: var(--r-rare-light);
     }
     .rarity-tag.epic {
-      background: linear-gradient(90deg, #9f1239, #ff4d2e);
-      color: #fff1ec;
+      background: linear-gradient(90deg, var(--r-epic-deep), var(--r-epic));
+      color: #fff;
     }
-    /* Epic: a crimson ember border, a step below the legendary's gold. */
+    /* Epic: a violet border, a step below the legendary's molten one. */
     .skin.epic,
     .preview-art.epic,
     .ri-skin.epic {
-      border: 2px solid #ff4d2e;
-      box-shadow: 0 0 12px rgb(255 77 46 / 0.55);
+      border: 2px solid var(--r-epic);
+      box-shadow: 0 0 12px color-mix(in srgb, var(--r-epic) 60%, transparent);
     }
     .test-tag.ranked-tag {
-      background: #9f1239;
-      color: #fff1ec;
+      background: var(--r-epic-deep);
+      color: #fff;
     }
     .rarity-tag.legendary {
-      background: linear-gradient(90deg, #b7791f, #ffcf40, #b7791f);
-      color: #2a1900;
+      background: linear-gradient(
+        90deg,
+        var(--r-legendary-deep),
+        var(--r-legendary),
+        var(--r-legendary-deep)
+      );
+      color: #fff;
+      text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
     }
-    /* The legendary always has a glowing gold border, owned or not. */
+    /* The legendary always has a glowing molten border, owned or not. */
     .skin.legendary,
     .preview-art.legendary,
     .ri-skin.legendary {
-      border: 2px solid #ffcf40;
-      box-shadow: 0 0 14px rgb(255 207 64 / 0.65);
-      animation: legendary-glow 1.6s ease-in-out infinite;
+      border: 2px solid var(--r-legendary);
+      box-shadow: 0 0 14px
+        color-mix(in srgb, var(--r-legendary) 65%, transparent);
+      animation: legendary-glow 1.8s ease-in-out infinite;
     }
     .preview-art.legendary {
       border-width: 3px;
     }
     @keyframes legendary-glow {
       50% {
-        border-color: #fff1b8;
-        box-shadow: 0 0 28px rgb(255 207 64 / 0.95);
+        border-color: var(--r-legendary-light);
+        box-shadow: 0 0 28px var(--r-legendary);
       }
     }
     .count {
@@ -2006,7 +3247,7 @@ export class BattlePassLab extends LitElement {
     }
     .test-tag {
       position: absolute;
-      top: 6px;
+      top: 30px;
       left: 6px;
       padding: 2px 6px;
       border-radius: 6px;
@@ -2167,8 +3408,8 @@ export class BattlePassLab extends LitElement {
       background: rgb(255 255 255 / 0.12);
     }
     .host-body button.rare {
-      border-color: rgb(192 132 252 / 0.35);
-      background: rgb(124 58 237 / 0.18);
+      border-color: color-mix(in srgb, var(--r-rare) 40%, transparent);
+      background: color-mix(in srgb, var(--r-rare) 16%, transparent);
     }
     .host-body button.on {
       border-color: rgb(74 222 128 / 0.5);
@@ -2265,10 +3506,14 @@ export class BattlePassLab extends LitElement {
         opacity: 0;
       }
     }
+    /* Opaque early, so the closed vault doors read as solid metal. */
     @keyframes panel-in {
       from {
         opacity: 0;
         transform: translateY(12px) scale(0.985);
+      }
+      40% {
+        opacity: 1;
       }
     }
     @keyframes pane-in {
@@ -2297,8 +3542,35 @@ export class BattlePassLab extends LitElement {
         border-radius: 0;
         border: 0;
       }
+      /* Title and actions on one row, the wallet chips on the next. */
       header {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+          "title actions"
+          "wallet wallet";
+        align-items: start;
+        gap: 10px 8px;
         padding: 12px 14px 8px;
+      }
+      header .title {
+        grid-area: title;
+        min-width: 0;
+      }
+      h1 {
+        font-size: 19px;
+      }
+      .head-actions {
+        grid-area: actions;
+        gap: 6px;
+      }
+      .wallet {
+        grid-area: wallet;
+        gap: 6px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        /* The floaters hang below the chips. */
+        padding-bottom: 2px;
       }
       .tabs {
         padding: 0 8px;
@@ -2310,15 +3582,126 @@ export class BattlePassLab extends LitElement {
       .body {
         padding: 14px;
       }
-      .summary,
-      .next-grid {
+      .summary {
         grid-template-columns: 1fr;
       }
+      /* The two next rewards side by side, icon over text. */
+      .next-item {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+        padding: 10px;
+      }
+      .next-icon {
+        width: 36px;
+        height: 36px;
+      }
+      .next-icon .ri-caps {
+        width: 26px;
+        height: 26px;
+      }
+      /* The padlock alone says it needs the pass (the tiles say it too). */
+      .next-lock {
+        display: none;
+      }
+      .next-track {
+        font-size: 10px;
+        letter-spacing: 0.06em;
+        white-space: nowrap;
+      }
+      .next-item.locked .next-track::after {
+        content: " 🔒";
+        font-size: 9px;
+        letter-spacing: 0;
+      }
+      .subtitle {
+        white-space: nowrap;
+      }
+      .test-pill {
+        font-size: 10px;
+      }
+      .wallet .chip {
+        flex: 1 0 auto;
+        gap: 5px;
+        padding: 0 8px 0 6px;
+      }
+      .chip-label {
+        letter-spacing: 0.04em;
+      }
+      .next-name {
+        font-size: 14px;
+      }
+      /* The track's row labels turn sideways so the tiles get the width. */
+      .track {
+        gap: 4px;
+      }
       .track-labels {
-        width: 56px;
+        width: 18px;
       }
       .lbl {
+        justify-content: center;
         font-size: 9px;
+        letter-spacing: 0.12em;
+        white-space: nowrap;
+        writing-mode: vertical-rl;
+        transform: rotate(180deg);
+      }
+      .lbl-lock {
+        display: none;
+      }
+      .track-row {
+        padding: 0 14px 10px;
+      }
+      .track-line {
+        left: calc(14px + 40px);
+        right: calc(14px + 40px);
+      }
+      .node {
+        width: 80px;
+        flex: 0 0 80px;
+      }
+      .tile {
+        width: 74px;
+      }
+      .help-label {
+        display: none;
+      }
+      .host-btn {
+        white-space: nowrap;
+        font-size: 10px;
+        padding: 0 8px;
+        letter-spacing: 0.04em;
+      }
+      .help-btn {
+        padding: 0 8px;
+      }
+      .offer-group {
+        padding: 14px 12px 14px;
+      }
+      .skins {
+        grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+        gap: 10px;
+      }
+      .milestones {
+        grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+      }
+      .schedule-list {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+      }
+      .sched {
+        column-gap: 6px;
+        padding: 7px 8px;
+      }
+      .sched .ticket {
+        width: 20px;
+        height: 13px;
+      }
+      .help {
+        padding: 18px 16px 16px;
+      }
+      .help-ok {
+        align-self: stretch;
       }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -2329,14 +3712,29 @@ export class BattlePassLab extends LitElement {
         animation-iteration-count: 1 !important;
         transition-duration: 0.01s !important;
       }
+      /* The vault grid stands still rather than playing once. */
+      .vault-bg,
+      .vault-bg * {
+        animation: none !important;
+      }
     }
   `;
 }
 
-/** Opens the lab (one at a time). */
-export function openBattlePassLab(): void {
-  if (document.querySelector("bp-test-lab")) return;
-  document.body.appendChild(document.createElement("bp-test-lab"));
+/**
+ * Opens the lab (one at a time). `audioContext`: made inside the nav click
+ * (OpenLab.ts) for the vault doors' cue; the lab owns and closes it.
+ */
+export function openBattlePassLab(
+  opts: { audioContext?: AudioContext | null } = {},
+): void {
+  if (document.querySelector("bp-test-lab")) {
+    void opts.audioContext?.close().catch(() => undefined);
+    return;
+  }
+  const lab = document.createElement("bp-test-lab");
+  lab.introAudioContext = opts.audioContext ?? null;
+  document.body.appendChild(lab);
 }
 
 declare global {

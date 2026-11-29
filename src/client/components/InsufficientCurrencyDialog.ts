@@ -25,6 +25,11 @@ import { rememberPendingPurchase } from "./inventory/PendingEquip";
  * navigates itself after `detail.remember()` (the Inventory does, once its
  * unsaved card guard allows).
  */
+// Frontliner: Plutonium is earn-only (battle pass levels, ranked milestones,
+// tournament prizes); nothing sells it for real money, so this dialog never
+// offers a top-up, whatever its caller asks for.
+const PLUTONIUM_TOP_UP_ENABLED = false;
+
 @customElement("insufficient-currency-dialog")
 export class InsufficientCurrencyDialog extends LitElement {
   @property({ attribute: false }) info: InsufficientCurrency | null = null;
@@ -180,7 +185,7 @@ export class InsufficientCurrencyDialog extends LitElement {
             true,
           ),
         ]
-      : info.canTopUp
+      : info.canTopUp && PLUTONIUM_TOP_UP_ENABLED
         ? [
             info.capsPrice === undefined
               ? nothing

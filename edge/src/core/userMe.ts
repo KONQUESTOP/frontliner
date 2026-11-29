@@ -176,7 +176,8 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
       ],
       achievements: { singleplayerMap: [], player: [] },
       leaderboard,
-      currency: { soft: wallet?.caps ?? 0, hard: 0 },
+      // soft = CAPS, hard = Plutonium (earn-only; migration 0012).
+      currency: { soft: wallet?.caps ?? 0, hard: wallet?.plutonium ?? 0 },
       clans: (clans.results as unknown as ClanJoin[]).map((c) => ({
         tag: c.tag,
         name: c.name,

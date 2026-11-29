@@ -356,15 +356,23 @@
     "strength": 0.35
   },
   "legendaryGlow": {
-    "color": [1.0, 0.8, 0.25],
-    "alpha": 1.0,
-    "pulseSpeed": 0.004,
+    "color": [1.0, 0.32, 0.04],
+    "alpha": 0.7,
+    "pulseSpeed": 0.003,
     "strength": 0.75,
     "edge": 0.85,
-    "blurPasses": 1,
-    "pulseFloor": 0.55,
+    "blurPasses": 2,
+    "pulseFloor": 0.6,
     "tileScale": 1,
-    "inside": true
+    "inside": true,
+    "lights": {
+      "speed": 0.8,
+      "headWidth": 0.13,
+      "trailLength": 0.75,
+      "alpha": 1.0,
+      "minBandPx": 10,
+      "headBandPx": 56
+    }
   },
   "altView": {
     "gridFontSize": 24,

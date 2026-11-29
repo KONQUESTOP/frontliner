@@ -1,4 +1,9 @@
 import type { RankedProgressResponse } from "@openfront/shared/FrontlinerApiSchemas";
+import { RANKED_EPIC_SKIN_ID } from "@openfront/shared/FrontlinerCatalog";
+import {
+  rankedPlutonium,
+  trackDuplicatePlutonium,
+} from "@openfront/shared/FrontlinerRewards";
 import {
   type RemoteFailure,
   TEST_STATE_RESET,
@@ -33,8 +38,8 @@ export const RANKED_COMMON_SKINS = [
   "radar_sweep",
 ] as const;
 
-/** The epic finale at level 100, for players who reach the end. */
-export const RANKED_EPIC_SKIN = "inferno_vanguard";
+/** The epic finale at level 100 (Sovereign Aurum), for players who reach the end. */
+export const RANKED_EPIC_SKIN = RANKED_EPIC_SKIN_ID;
 
 export const CAPS_NORMAL = 25;
 export const CAPS_MILESTONE = 100;
@@ -60,6 +65,10 @@ export const RANKED_STATE_CHANGED = "ranked-progress-changed";
 export interface RankedClaimResult {
   caps: number;
   skins: string[];
+  /** Plutonium the claim paid (every 25th level, and duplicate skins). */
+  plutonium: number;
+  /** Those of `skins` already owned, paid in Plutonium as well. */
+  duplicates: string[];
 }
 
 export class RankedTrackProgress {
@@ -108,10 +117,16 @@ export class RankedTrackProgress {
 
   /** Marks the levels claimed and returns what they pay (not yet granted). */
   take(levels: number[]): RankedClaimResult {
-    const got: RankedClaimResult = { caps: 0, skins: [] };
+    const got: RankedClaimResult = {
+      caps: 0,
+      skins: [],
+      plutonium: 0,
+      duplicates: [],
+    };
     for (const l of levels) {
       if (!this.canClaim(l)) continue;
       this.claimed.add(l);
+      got.plutonium += rankedPlutonium(l);
       const r = rankedReward(l);
       if (r.type === "caps") got.caps += r.amount;
       else got.skins.push(r.skinId);
@@ -185,7 +200,15 @@ export class RankedProgressState extends EventTarget {
    */
   claim(levels: number[]): RankedClaimResult {
     const got = this.progress.take(levels);
-    for (const id of got.skins) testState.grantSkin(id, "ranked");
+    for (const id of got.skins) {
+      // As the server does: an owned level 100 skin also pays its price.
+      if (id === RANKED_EPIC_SKIN && testState.ownsSkin(id)) {
+        got.duplicates.push(id);
+        got.plutonium += trackDuplicatePlutonium(id);
+      }
+      testState.grantSkin(id, "ranked");
+    }
+    testState.addPlutonium(got.plutonium);
     this.changed();
     return got;
   }
@@ -219,18 +242,25 @@ export class RankedProgressState extends EventTarget {
     levels: number[],
   ): Promise<RankedClaimResult | RemoteFailure> {
     const want = levels.filter((l) => this.progress.canClaim(l));
-    if (want.length === 0) return { caps: 0, skins: [] };
+    if (want.length === 0)
+      return { caps: 0, skins: [], plutonium: 0, duplicates: [] };
     const api = await import("../FrontlinerApi");
     const res = await api.claimRankedRemote(want);
     if (!res.ok) return { error: res.code };
     this.progress.markClaimed(want);
     const { granted, wallet } = res.data;
     testState.applyTickets(wallet);
+    testState.plutonium = wallet.plutonium;
     testState.caps = Math.max(0, wallet.caps - granted.caps);
     for (const id of granted.skins)
       testState.collectRemote({ kind: "skin", skinId: id });
     this.changed();
-    return { caps: granted.caps, skins: granted.skins };
+    return {
+      caps: granted.caps,
+      skins: granted.skins,
+      plutonium: granted.plutonium,
+      duplicates: granted.duplicates ?? [],
+    };
   }
 }
 

@@ -19,6 +19,7 @@ export function walletFromRow(row: WalletRow | null): Wallet {
     caps: row?.caps ?? 0,
     commonTickets: row?.common_tickets ?? 0,
     rareTickets: row?.rare_tickets ?? 0,
+    plutonium: row?.plutonium ?? 0,
   };
 }
 
@@ -76,11 +77,21 @@ export const NO_LEDGER = `NOT EXISTS (SELECT 1 FROM ledger WHERE user_id = ? AND
 /** Ledger reasons (ledger.reason). */
 export const LedgerReason = {
   BattlePass: "bp",
+  /**
+   * The Plutonium a claimed pass level pays (ref = bpRef). Ledgered apart
+   * from the level's own 'bp' row so levels claimed before Plutonium existed
+   * still pay it (battlepass.ts, migration 0013).
+   */
+  PassPlutonium: "bp_pu",
   Premium: "premium",
   Ranked: "ranked",
+  /** The Plutonium a claimed ranked level pays (ref = rankedRef). */
+  RankedPlutonium: "ranked_pu",
   Crate: "crate",
   Admin: "admin",
   Game: "game",
+  /** A store purchase (ref = its requestId). */
+  Store: "store",
 } as const;
 
 export function bpRef(seasonId: number, track: string, level: number): string {

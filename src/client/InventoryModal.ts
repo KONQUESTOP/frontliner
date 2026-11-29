@@ -14,10 +14,12 @@ import {
   extraUnlocked,
 } from "@openfront/shared/FrontlinerCosmetics";
 import { RANKED_COMMON_SKINS } from "@openfront/shared/FrontlinerRewards";
+import { isStoreSkin } from "@openfront/shared/FrontlinerStore";
 import type { TemplateResult } from "lit";
 import { html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { fetchUserMeUncached } from "./Api";
+import { lockedFilter, rarityColor } from "./battlepass/Rarity";
 import { skinSwatch } from "./battlepass/SkinSwatch";
 import { TEST_STATE_CHANGED, testState } from "./battlepass/TestState";
 import "./components/baseComponents/Button";
@@ -73,13 +75,6 @@ function writeEffect(id: string | null): void {
   }
 }
 
-const RARITY_COLOR: Record<SkinRarity, string> = {
-  common: "#a3adbb",
-  rare: "#3b9cff",
-  epic: "#e0457b",
-  legendary: "#ffcf40",
-};
-
 const t = (key: string, params?: Record<string, string | number>) =>
   translateText(`inventory.${key}`, params);
 
@@ -90,26 +85,44 @@ interface Card {
   rarity: SkinRarity;
   unlocked: boolean;
   equipped: boolean;
-  /** How to get it (shown when locked). */
-  source: string;
-  art: () => TemplateResult;
+  /** How to get it (shown when locked), one short line per way. */
+  source: string[];
+  /** The preview; `locked` dims it (the skin swatch does its own dimming). */
+  art: (locked: boolean) => TemplateResult;
+  /** The art draws its own padlock when locked (the skin swatch does). */
+  ownLock?: boolean;
   equip: () => void;
 }
 
-/** How a skin is obtained, in one short line. */
-export function skinSourceLine(id: string): string {
+/** Every way to get a skin, one short entry each. */
+export function skinSources(id: string): string[] {
   const s = catalogSkin(id);
-  if (!s) return "";
+  if (!s) return [];
+  const store = isStoreSkin(id) ? [t("src_store")] : [];
   if (s.rarity === "legendary")
-    return `${t("src_pass_level", { level: 100 })} · ${t("src_crate_roll")}`;
-  if (s.rarity === "epic") return t("src_ranked_level", { level: 100 });
+    return [
+      t("src_pass_level", { level: 100 }),
+      t("src_rare_crate_bonus"),
+      ...store,
+    ];
+  if (s.rarity === "epic")
+    return [
+      t("src_ranked_level", { level: 100 }),
+      t("src_common_crate_bonus"),
+      ...store,
+    ];
   const parts: string[] = [];
   if (s.cratePool === "common") parts.push(t("src_common_crate"));
   if (s.cratePool === "rare") parts.push(t("src_rare_crate"));
   const rankedIndex = (RANKED_COMMON_SKINS as readonly string[]).indexOf(id);
   if (rankedIndex >= 0)
     parts.push(t("src_ranked_level", { level: (rankedIndex + 1) * 10 }));
-  return parts.join(" · ");
+  return [...parts, ...store];
+}
+
+/** How a skin is obtained, in one short line. */
+export function skinSourceLine(id: string): string {
+  return skinSources(id).join(" · ");
 }
 
 /** How a prototype flag, crown or effect is obtained, in one short line. */
@@ -234,7 +247,7 @@ export class InventoryModal extends BaseModal {
       rarity: "common",
       unlocked: true,
       equipped: equipped === null,
-      source: "",
+      source: [],
       art: () =>
         html`<span
           class="block h-full w-full rounded-[inherit]"
@@ -250,8 +263,9 @@ export class InventoryModal extends BaseModal {
         rarity: s.rarity,
         unlocked: this.skinUnlocked(s.id),
         equipped: equipped === s.id,
-        source: skinSourceLine(s.id),
-        art: () => skinSwatch(s.id, { scale: 384 }),
+        source: skinSources(s.id),
+        art: (locked) => skinSwatch(s.id, { scale: 384, locked }),
+        ownLock: true,
         equip: () => this.userSettings.setSelectedPatternName(`skin:${s.id}`),
       })),
     ];
@@ -287,7 +301,7 @@ export class InventoryModal extends BaseModal {
       unlocked: true,
       // A saved selection that is no Frontliner item counts as none.
       equipped: !items.some((e) => e.id === equipped),
-      source: "",
+      source: [],
       art: () =>
         html`<span
           class="flex h-full w-full items-center justify-center rounded-[inherit] border-2 border-dashed border-white/15 text-2xl text-white/30"
@@ -303,10 +317,11 @@ export class InventoryModal extends BaseModal {
         rarity: e.rarity,
         unlocked: this.extraIsUnlocked(e),
         equipped: equipped === e.id,
-        source: extraSourceLine(e),
-        art: () =>
+        source: [extraSourceLine(e)],
+        art: (locked) =>
           html`<span
             class="flex h-full w-full items-center justify-center rounded-[inherit] bg-[#0f1522]"
+            style=${locked ? `filter:${lockedFilter(e.rarity)}` : ""}
             ><img
               src=${assetUrl(e.url)}
               alt=""
@@ -381,8 +396,11 @@ export class InventoryModal extends BaseModal {
   }
 
   private renderCard(card: Card): TemplateResult {
-    const color = RARITY_COLOR[card.rarity];
+    const color = rarityColor(card.rarity);
     const locked = !card.unlocked;
+    // Locked epic and legendary items keep their colour and glow (the bait);
+    // locked commons and rares stay quiet.
+    const showcase = card.rarity === "epic" || card.rarity === "legendary";
     return html`<div
       data-inventory-card=${card.key}
       data-state=${locked ? "locked" : card.equipped ? "equipped" : "unlocked"}
@@ -395,22 +413,29 @@ export class InventoryModal extends BaseModal {
       }"
       style=${
         locked
-          ? ""
+          ? showcase
+            ? `border-color:color-mix(in srgb, ${color} 45%, transparent);box-shadow:0 0 18px -6px color-mix(in srgb, ${color} 70%, transparent)`
+            : ""
           : card.equipped
             ? "border-color:#34d399;box-shadow:0 0 0 1px #34d399"
             : `border-color:color-mix(in srgb, ${color} 55%, transparent)`
       }
     >
-      <div
-        class="relative aspect-square overflow-hidden rounded-lg"
-        style=${locked ? "filter:grayscale(1) brightness(0.6)" : ""}
-      >
-        ${card.art()}
+      <div class="relative aspect-square overflow-hidden rounded-lg">
+        ${card.art(locked)}
+        ${
+          locked && card.key !== "none" && !card.ownLock
+            ? html`<span
+                class="absolute right-1.5 top-1.5 grid h-[18px] w-[18px] place-items-center rounded-full bg-black/75 text-white/85"
+                >${LOCK_ICON}</span
+              >`
+            : nothing
+        }
       </div>
       <div class="min-w-0 px-0.5">
         <p
           class="truncate text-sm font-bold ${
-            locked ? "text-white/45" : "text-white"
+            locked ? "text-white/60" : "text-white"
           }"
           title=${card.name}
         >
@@ -419,12 +444,15 @@ export class InventoryModal extends BaseModal {
       </div>
       ${
         locked
-          ? html`<p
-              class="flex min-h-9 items-center gap-1.5 rounded-lg bg-black/25 px-2 text-xs leading-tight text-white/55"
+          ? html`<ul
+              data-inventory-source
+              class="flex min-h-9 flex-col justify-center gap-0.5 rounded-lg bg-black/25 px-2 py-1.5 text-[11px] leading-snug text-white/60"
+              aria-label=${t("how_to_get")}
             >
-              <span class="shrink-0 text-white/45">${LOCK_ICON}</span>
-              <span>${card.source}</span>
-            </p>`
+              ${card.source.map(
+                (line) => html`<li class="truncate" title=${line}>${line}</li>`,
+              )}
+            </ul>`
           : card.equipped
             ? html`<p
                 class="flex min-h-9 items-center justify-center rounded-lg bg-emerald-500/20 text-sm font-bold text-emerald-300"
@@ -455,7 +483,7 @@ export class InventoryModal extends BaseModal {
       }"
     >
       <div class="relative h-9 w-9 shrink-0 overflow-hidden rounded-md">
-        ${card.art()}
+        ${card.art(false)}
       </div>
       <p class="min-w-0 flex-1 truncate text-sm font-bold text-white/80">
         ${card.name}
@@ -487,7 +515,7 @@ export class InventoryModal extends BaseModal {
     >
       <h3
         class="flex items-baseline gap-2 text-xs font-black uppercase tracking-widest"
-        style="color:${RARITY_COLOR[rarity]}"
+        style="color:${rarityColor(rarity)}"
       >
         ${translateText(`battle_pass_lab.rarity_${rarity}`)}
         <span class="font-semibold normal-case tracking-normal text-white/40"

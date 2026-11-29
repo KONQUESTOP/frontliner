@@ -422,8 +422,9 @@ export interface RenderSettings {
     pulseSpeed: number; // breath animation speed
     strength: number; // opacity fade: 0 = off, 1 = full brightness (default 0.35)
   };
-  // The gold aura around the territory of a player wearing a legendary skin.
-  // Same pass as smallPlayerGlow (SmallPlayerGlowPass), its own tuning.
+  // The lava border of a player wearing the legendary skin: a molten glow
+  // just inside the border plus two lights circling it with comet trails.
+  // Same pass as smallPlayerGlow (SmallPlayerGlowPass, lava composite).
   legendaryGlow: {
     color: number[]; // RGB, each 0–1
     alpha: number; // peak opacity (0–1)
@@ -434,6 +435,14 @@ export interface RenderSettings {
     pulseFloor: number; // dimmest point of the breathing pulse (0-1)
     tileScale: number; // map tiles per bloom cell (1-4); smaller = narrower aura
     inside: boolean; // clip the aura to a band just inside the territory border
+    lights: {
+      speed: number; // light angular speed, radians per second
+      headWidth: number; // angular half-width of a light head (radians)
+      trailLength: number; // angular fade length of the trail (radians)
+      alpha: number; // peak opacity of a light head (0-1)
+      minBandPx: number; // border band never thinner than this on screen
+      headBandPx: number; // how deep (screen px) a light head reaches inside
+    };
   };
   altView: {
     gridFontSize: number;

@@ -15,6 +15,7 @@ import {
 } from "@openfront/shared/FrontlinerApiSchemas";
 import {
   cratePoolSkins,
+  EPIC_SKIN_ID,
   LEGENDARY_SKIN_ID,
 } from "@openfront/shared/FrontlinerCatalog";
 import { env, SELF } from "cloudflare:test";
@@ -61,10 +62,11 @@ async function grant(u: TestUser, body: Record<string, unknown>) {
 async function expectLedgerMatchesWallet(u: TestUser) {
   const l = (await ledgerSum(u.id))!;
   const w = (await wallet(u.id))!;
-  expect([l.caps, l.common, l.rare]).toEqual([
+  expect([l.caps, l.common, l.rare, l.plutonium]).toEqual([
     w.caps,
     w.common_tickets,
     w.rare_tickets,
+    w.plutonium,
   ]);
 }
 
@@ -83,10 +85,28 @@ describe("battle pass", () => {
       premiumPriceCaps: null,
       claimed: [],
       caps: 0,
+      plutonium: 0,
       xpToday: 0,
       xpDailyCap: 1500,
     });
     expect((await call(null, "GET", "/papi/battlepass/@me")).status).toBe(401);
+  });
+
+  it("GET /battlepass/@me reports the Plutonium a claim paid", async () => {
+    const u = await createUser();
+    await grant(u, { xp: 4500 }); // level 5: the free track's first Plutonium
+    const claim = BattlePassClaimResponseSchema.parse(
+      await (
+        await call(u, "POST", "/papi/battlepass/claim", {
+          items: [{ track: "free", level: 5 }],
+        })
+      ).json(),
+    );
+    expect(claim.granted.plutonium).toBe(5);
+    const me = BattlePassMeResponseSchema.parse(
+      await (await call(u, "GET", "/papi/battlepass/@me")).json(),
+    );
+    expect(me.plutonium).toBe(5);
   });
 
   it("a double claim POST credits once", async () => {
@@ -130,11 +150,14 @@ describe("battle pass", () => {
       commonTickets: 0,
       rareTickets: 0,
       skins: [],
+      duplicates: [],
+      plutonium: 0,
     });
     expect(again.wallet).toEqual({
       caps: 50,
       commonTickets: 1,
       rareTickets: 0,
+      plutonium: 0,
     });
     const me = BattlePassMeResponseSchema.parse(
       await (await call(u, "GET", "/papi/battlepass/@me")).json(),
@@ -171,6 +194,8 @@ describe("battle pass", () => {
       commonTickets: 0,
       rareTickets: 2,
       skins: [],
+      duplicates: [],
+      plutonium: 0,
     });
     expect(
       (await call(u, "POST", "/papi/battlepass/claim", { items: [] })).status,
@@ -199,7 +224,14 @@ describe("battle pass", () => {
       }),
     );
     expect(granted.filter((g) => g.skins?.length)).toEqual([
-      { caps: 0, commonTickets: 0, rareTickets: 0, skins: [LEGENDARY_SKIN_ID] },
+      {
+        caps: 0,
+        commonTickets: 0,
+        rareTickets: 0,
+        skins: [LEGENDARY_SKIN_ID],
+        duplicates: [],
+        plutonium: 0,
+      },
     ]);
     expect((await ownedRows()).results).toEqual([
       { skin_id: LEGENDARY_SKIN_ID, count: 1, source: "pass" },
@@ -223,6 +255,8 @@ describe("battle pass", () => {
       commonTickets: 0,
       rareTickets: 1,
       skins: [],
+      duplicates: [],
+      plutonium: 0,
     });
     expect((await ownedRows()).results).toHaveLength(1);
     await expectLedgerMatchesWallet(u);
@@ -401,7 +435,8 @@ describe("crates", () => {
   it("duplicates add to the count and refund CAPS", async () => {
     const u = await createUser();
     await adminGrant(env.DB, { publicId: u.publicId, tickets: { common: 40 } });
-    // A fixed random source: always the legendary (rollPpm 500000, pick 0).
+    // A fixed random source: always the bonus band (rollPpm 500000, pick 0),
+    // which in a common crate is the epic.
     const words = (buf: Uint32Array) => {
       buf[0] = 500_000;
     };
@@ -415,25 +450,43 @@ describe("crates", () => {
     });
     expect(a.outcome).toEqual({
       kind: "skin",
-      skinId: LEGENDARY_SKIN_ID,
-      rarity: "legendary",
+      skinId: EPIC_SKIN_ID,
+      rarity: "epic",
       duplicate: false,
       refundCaps: 0,
     });
     expect(b.outcome).toEqual({
       kind: "skin",
-      skinId: LEGENDARY_SKIN_ID,
-      rarity: "legendary",
+      skinId: EPIC_SKIN_ID,
+      rarity: "epic",
       duplicate: true,
       refundCaps: 100,
     });
-    expect(b.wallet).toEqual({ caps: 100, commonTickets: 38, rareTickets: 0 });
+    expect(b.wallet).toEqual({
+      caps: 100,
+      commonTickets: 38,
+      rareTickets: 0,
+      plutonium: 0,
+    });
     const owned = await env.DB.prepare(
       `SELECT count, source FROM owned_skins WHERE user_id = ? AND skin_id = ?`,
     )
-      .bind(u.id, LEGENDARY_SKIN_ID)
+      .bind(u.id, EPIC_SKIN_ID)
       .first();
     expect(owned).toEqual({ count: 2, source: "crate" });
+    // The same band of a rare crate is the legendary, never the epic.
+    await adminGrant(env.DB, { publicId: u.publicId, tickets: { rare: 1 } });
+    const r = await openCrate(env.DB, u.id, "rare", crypto.randomUUID(), {
+      rateLimit: false,
+      words,
+    });
+    expect(r.outcome).toEqual({
+      kind: "skin",
+      skinId: LEGENDARY_SKIN_ID,
+      rarity: "legendary",
+      duplicate: false,
+      refundCaps: 0,
+    });
     // Nothing: rollPpm 0.
     const n = await openCrate(env.DB, u.id, "common", crypto.randomUUID(), {
       rateLimit: false,
@@ -461,15 +514,27 @@ describe("crates", () => {
     const oddsRes = await call(null, "GET", "/papi/crates/odds");
     expect(oddsRes.status, await oddsRes.clone().text()).toBe(200);
     const odds = CrateOddsResponseSchema.parse(await oddsRes.json());
-    expect(odds).toMatchObject({
+    expect(odds.common).toMatchObject({
       nothing: 0.5,
-      legendary: 0.01,
       sameRarity: 0.49,
+      bonus: 0.01,
+      bonusSkin: EPIC_SKIN_ID,
+      bonusRarity: "epic",
     });
-    expect(odds.legendarySkins).toEqual([LEGENDARY_SKIN_ID]);
-    expect(odds.observed.opens).toBe(
-      odds.observed.nothing + odds.observed.legendary + odds.observed.skin,
-    );
+    expect(odds.rare).toMatchObject({
+      nothing: 0.5,
+      sameRarity: 0.49,
+      bonus: 0.01,
+      bonusSkin: LEGENDARY_SKIN_ID,
+      bonusRarity: "legendary",
+    });
+    expect(odds.common.pool).toEqual(cratePoolSkins("common").map((s) => s.id));
+    expect(odds.rare.pool).toEqual(cratePoolSkins("rare").map((s) => s.id));
+    for (const k of [odds.common, odds.rare]) {
+      expect(k.observed.opens).toBe(
+        k.observed.nothing + k.observed.bonus + k.observed.skin,
+      );
+    }
     const u = await createUser();
     await adminGrant(env.DB, { publicId: u.publicId, tickets: { common: 3 } });
     for (let i = 0; i < 3; i++) {
@@ -511,8 +576,18 @@ describe("ranked progression", () => {
       RankedClaimResponseSchema.parse(await r2.json()).granted,
     ];
     // 8 x 25 + 100 (level 5) = 300 CAPS and field_olive at level 10.
-    expect(g).toContainEqual({ caps: 300, skins: ["field_olive"] });
-    expect(g).toContainEqual({ caps: 0, skins: [] });
+    expect(g).toContainEqual({
+      caps: 300,
+      skins: ["field_olive"],
+      duplicates: [],
+      plutonium: 0,
+    });
+    expect(g).toContainEqual({
+      caps: 0,
+      skins: [],
+      duplicates: [],
+      plutonium: 0,
+    });
     expect((await wallet(u.id))!.caps).toBe(300);
     expect((await progress(u)).claimed).toEqual(levels);
     await expectLedgerMatchesWallet(u);
@@ -534,6 +609,8 @@ describe("ranked progression", () => {
     expect(RankedClaimResponseSchema.parse(await res.json()).granted).toEqual({
       caps: 175,
       skins: [],
+      duplicates: [],
+      plutonium: 0,
     });
     expect((await progress(u)).claimed).toEqual([1, 2, 3, 4, 5]);
   });
@@ -593,6 +670,7 @@ describe("admin", () => {
       caps: 10,
       commonTickets: 1,
       rareTickets: 2,
+      plutonium: 0,
     });
     expect(
       (
@@ -623,6 +701,95 @@ describe("admin", () => {
           "POST",
           "/papi/admin/grant",
           { publicId: u.publicId, caps: -5 },
+          ADMIN,
+        )
+      ).status,
+    ).toBe(400);
+    await expectLedgerMatchesWallet(u);
+  });
+
+  it("a grant with a requestId is applied once, and records who and why", async () => {
+    const u = await createUser();
+    const requestId = crypto.randomUUID();
+    const body = {
+      publicId: u.publicId,
+      plutonium: 500,
+      caps: 7,
+      skin: "field_olive",
+      xp: 1000,
+      rankedXp: { xp: 1000 },
+      note: "tournament:spring-cup:1st",
+      requestId,
+    };
+    // A retry after a timeout, and a racing duplicate.
+    const outs = await Promise.all(
+      [0, 1, 2].map(async () => {
+        const res = await call(null, "POST", "/papi/admin/grant", body, ADMIN);
+        expect(res.status).toBe(200);
+        return (await res.json()) as { applied: boolean; wallet: unknown };
+      }),
+    );
+    expect(outs.filter((o) => o.applied)).toHaveLength(1);
+    for (const o of outs)
+      expect(WalletSchema.parse(o.wallet)).toMatchObject({
+        plutonium: 500,
+        caps: 7,
+      });
+    const owned = await env.DB.prepare(
+      `SELECT count FROM owned_skins WHERE user_id = ? AND skin_id = 'field_olive'`,
+    )
+      .bind(u.id)
+      .first<{ count: number }>();
+    expect(owned?.count).toBe(1);
+    const bp = await env.DB.prepare(
+      `SELECT xp FROM bp_progress WHERE user_id = ?`,
+    )
+      .bind(u.id)
+      .first<{ xp: number }>();
+    expect(bp?.xp).toBe(1000);
+    const ranked = await env.DB.prepare(
+      `SELECT xp FROM ranked_progress WHERE user_id = ?`,
+    )
+      .bind(u.id)
+      .first<{ xp: number }>();
+    expect(ranked?.xp).toBe(1000);
+    const rows = await env.DB.prepare(
+      `SELECT ref, actor, note, d_plutonium FROM ledger WHERE user_id = ? AND reason = 'admin'`,
+    )
+      .bind(u.id)
+      .all();
+    expect(rows.results).toEqual([
+      {
+        ref: requestId,
+        actor: "api_key",
+        note: "tournament:spring-cup:1st",
+        d_plutonium: 500,
+      },
+    ]);
+
+    // A signed-in admin is recorded by id; no requestId is a new grant each time.
+    const admin = await createUser({ role: "admin" });
+    for (let i = 0; i < 2; i++) {
+      const res = await call(admin, "POST", "/papi/admin/grant", {
+        publicId: u.publicId,
+        plutonium: 1,
+      });
+      expect(((await res.json()) as { applied: boolean }).applied).toBe(true);
+    }
+    const byAdmin = await env.DB.prepare(
+      `SELECT count(*) AS n FROM ledger WHERE user_id = ? AND reason = 'admin' AND actor = ?`,
+    )
+      .bind(u.id, `user:${admin.id}`)
+      .first<{ n: number }>();
+    expect(byAdmin?.n).toBe(2);
+    expect((await wallet(u.id))!.plutonium).toBe(502);
+    expect(
+      (
+        await call(
+          null,
+          "POST",
+          "/papi/admin/grant",
+          { publicId: u.publicId, caps: 1, requestId: "not-a-uuid" },
           ADMIN,
         )
       ).status,

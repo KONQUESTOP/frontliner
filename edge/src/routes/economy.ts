@@ -8,6 +8,7 @@ import {
   CrateOpenRequestSchema,
   EquipRequestSchema,
   RankedClaimRequestSchema,
+  StorePurchaseRequestSchema,
 } from "@openfront/shared/FrontlinerApiSchemas";
 import { z } from "zod";
 import { setEquipped } from "../core/economy/admin";
@@ -20,6 +21,11 @@ import { activeUser } from "../core/economy/common";
 import { crateHistory, crateOdds, openCrate } from "../core/economy/crates";
 import { myGameXp } from "../core/economy/players";
 import { claimRanked, rankedProgress } from "../core/economy/ranked";
+import {
+  purchaseSkin,
+  storeRotationResponse,
+  storeSeed,
+} from "../core/economy/store";
 import {
   HttpError,
   json,
@@ -91,6 +97,23 @@ export function register(r: Router): void {
       c.url.searchParams.get("limit") ?? undefined,
     );
     return json(await crateHistory(c.env.DB, userId, limit));
+  });
+
+  // Public and the same for everyone. Cached until the next rotation, at most
+  // five minutes, so a cached copy never outlives its day by much.
+  r.get("/papi/store", async (c) => {
+    const now = Date.now();
+    const body = storeRotationResponse(storeSeed(c.env), now);
+    const res = json(body);
+    const left = Math.max(0, Math.floor((body.endsAt - now) / 1000));
+    res.headers.set("cache-control", `public, max-age=${Math.min(300, left)}`);
+    return res;
+  });
+
+  r.post("/papi/store/purchase", async (c) => {
+    const userId = await mutatingCaller(c, { essential: true });
+    const body = await readJson(c.req, StorePurchaseRequestSchema);
+    return json(await purchaseSkin(c.env.DB, userId, storeSeed(c.env), body));
   });
 
   r.get("/papi/ranked/progress/@me", async (c) =>

@@ -613,7 +613,10 @@ export class ReplayViewer extends LitElement {
       if (seeked) nukedLayers.seek(fd.tick);
       else nukedLayers.advance(fd.tick);
       uploadFrameData(view, fd);
-      this.appearance?.syncLegendaryGlow(seeked);
+      this.appearance?.syncLegendaryGlow(
+        seeked,
+        fd.players as ReadonlyMap<number, PlayerState>,
+      );
       // Snap names after a seek instead of animating them there.
       if (seeked) {
         view.updateNames(

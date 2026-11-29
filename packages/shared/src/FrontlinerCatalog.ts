@@ -9,11 +9,13 @@
 // src/client/battlepass/Skins.ts, keyed by the same ids.
 //
 // Where skins come from (FrontlinerRewards.ts, enforced by the edge):
-//   common     common crates, and the ranked track every 10 levels
-//   rare       rare crates
-//   epic       ONLY the ranked track's level 100 reward
-//   legendary  ONLY the Frontliner Pass (premium) level 100 reward, or the
-//              1% legendary roll of any crate
+//   common     common crates, the ranked track every 10 levels, the store
+//   rare       rare crates, the store
+//   epic       ONLY the ranked track's level 100 reward, the common crate's
+//              1% bonus roll, or the store (Plutonium)
+//   legendary  ONLY the Frontliner Pass (premium) level 100 reward, the rare
+//              crate's 1% bonus roll, or the store (Plutonium)
+// A common crate never drops the legendary; a rare crate never the epic.
 //
 // Changing a skin here means regenerating the seed (npm run edge:seed:gen) and
 // applying it. Ids are permanent once players own them: never rename or remove
@@ -42,10 +44,19 @@ export interface CatalogSkin {
   active: boolean;
 }
 
-/** The one legendary skin: in every crate, at LEGENDARY_PPM. */
-export const LEGENDARY_SKIN_ID = "sovereign_aurum";
-/** The ranked level 100 reward. */
-export const RANKED_EPIC_SKIN_ID = "inferno_vanguard";
+/**
+ * The one legendary skin (Molten Core): the Frontliner Pass level 100 reward
+ * and the rare crate's 1% bonus roll. Its id predates the tier swap (it was
+ * the epic); ids are permanent, so it keeps it.
+ */
+export const LEGENDARY_SKIN_ID = "inferno_vanguard";
+/**
+ * The one epic skin (Sovereign Aurum): the ranked level 100 reward and the
+ * common crate's 1% bonus roll. It was the legendary before the tier swap.
+ */
+export const EPIC_SKIN_ID = "sovereign_aurum";
+/** The ranked level 100 reward: the epic. */
+export const RANKED_EPIC_SKIN_ID = EPIC_SKIN_ID;
 
 function skin(
   id: string,
@@ -55,8 +66,8 @@ function skin(
   const rankedOnly = opts.rankedOnly ?? false;
   const cratePool: CratePool | null =
     !rankedOnly && (rarity === "common" || rarity === "rare") ? rarity : null;
-  // Epic and legendary skins are never in a crate's own pool: the epic is the
-  // ranked level 100 reward, the legendary only drops through the 1% roll.
+  // Epic and legendary skins are never in a crate's own pool: each drops only
+  // through its crate's 1% bonus roll (FrontlinerRewards.crateBonusSkin).
   if (cratePool !== null && rarity !== "common" && rarity !== "rare")
     throw new Error(`${id}: ${rarity} skins cannot be in a crate pool`);
   return {
@@ -84,14 +95,16 @@ export const FRONTLINER_SKINS: readonly CatalogSkin[] = [
   skin("neon_frontline", "rare"),
   skin("obsidian_crown", "rare"),
   skin("plasma_rift", "rare"),
-  skin(LEGENDARY_SKIN_ID, "legendary"),
+  // The tier swap kept both rows in place: only the rarities moved.
+  skin(EPIC_SKIN_ID, "epic"),
   // Ranked progression rewards: never in crates.
   skin("trench_line", "common", { rankedOnly: true }),
   skin("night_vision", "common", { rankedOnly: true }),
   skin("hazard_chevron", "common", { rankedOnly: true }),
   skin("marine_pixel", "common", { rankedOnly: true }),
   skin("radar_sweep", "common", { rankedOnly: true }),
-  skin(RANKED_EPIC_SKIN_ID, "epic", { rankedOnly: true }),
+  // Was the ranked-only epic; since the tier swap the legendary.
+  skin(LEGENDARY_SKIN_ID, "legendary"),
   // Rare crate additions (appended: existing pool positions never move).
   skin("digital_camo", "rare"),
   skin("tidal_wave", "rare"),
@@ -121,6 +134,16 @@ export function isCatalogSkin(id: string | null | undefined): boolean {
 /** A crate's drop pool, in catalog order: its own rarity, no ranked-only skins. */
 export function cratePoolSkins(kind: CrateKind): readonly CatalogSkin[] {
   return FRONTLINER_SKINS.filter((s) => s.active && s.cratePool === kind);
+}
+
+/**
+ * Skins the daily store rotation can offer (FrontlinerStore.ts): every active
+ * skin except the ranked-only commons, which stay ranked rewards.
+ */
+export function storeEligibleSkins(rarity: SkinRarity): readonly CatalogSkin[] {
+  return FRONTLINER_SKINS.filter(
+    (s) => s.active && !s.rankedOnly && s.rarity === rarity,
+  );
 }
 
 /** The flare string /users/@me lists for an owned skin (Privilege.isSkinAllowed). */

@@ -15,8 +15,10 @@ uniform int uShowPatterns;
 uniform int uIsTeamMode;          // 1 = teams (tint skin by team color), 0 = FFA (raw skin colors)
 const float SKIN_DIM = 1024.0;    // atlas cell size in px — must match SkinAtlasArray.SKIN_DIM
 // Skin modes (SkinAtlasArray.SKIN_MODE_*): 0 = stamp (1 px = 1 tile around the
-// spawn), 1 = tiled (seamless repeat, SKIN_PX_PER_TILE px per tile, smooth).
+// spawn), 1 = tiled (seamless repeat, SKIN_PX_PER_TILE px per tile, smooth),
+// 2 = molten (tiled, drawn as the legendary's molten rock).
 const uint SKIN_MODE_TILED = 1u;
+const uint SKIN_MODE_MOLTEN = 2u;
 const float SKIN_PX_PER_TILE = 4.0;
 
 uniform vec2 uMapSize;
@@ -35,6 +37,25 @@ uniform float uTerritoryAlpha;     // absolute fill opacity; 1 = fully opaque
 uniform float uTiledSkinAlpha;     // fill opacity under an opaque tiled skin (never below uTerritoryAlpha)
 uniform sampler2D uAffiliation;    // RGBA8 — alt-view relation colors (row 0)
 uniform float uAltFillAlpha;       // alt-view translucent fill opacity
+uniform float uTime;               // seconds (wrapped), for the molten skin's embers
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+// Smooth value noise in 0..1.
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
 
 in vec2 vWorldPos;
 out vec4 fragColor;
@@ -87,7 +108,8 @@ void main() {
       ? texelFetch(uSkinLayer, ivec2(int(owner), 0), 0).rg
       : uvec2(0u);
   uint skinLayerPlus1 = skinEntry.r;
-  if (skinLayerPlus1 > 0u && skinEntry.g == SKIN_MODE_TILED) {
+  if (skinLayerPlus1 > 0u &&
+      (skinEntry.g == SKIN_MODE_TILED || skinEntry.g == SKIN_MODE_MOLTEN)) {
     // Tiled skin: a seamless texture repeated over the whole territory,
     // sampled at the continuous world position (not the tile centre) so it
     // stays smooth when zoomed in. The REPEAT sampler wraps the UV, so bilinear
@@ -99,11 +121,29 @@ void main() {
       tiledDx,
       tiledDy
     );
-    vec3 skinColor = (uIsTeamMode == 1) ? color.rgb * skin.rgb : skin.rgb;
-    color.rgb = mix(color.rgb, skinColor, skin.a);
-    // A textured skin reads washed out at the plain fill's opacity: show it
-    // more opaque so its detail and colours hold up over bright terrain.
-    fillAlpha = mix(uTerritoryAlpha, max(uTerritoryAlpha, uTiledSkinAlpha), skin.a);
+    if (skinEntry.g == SKIN_MODE_MOLTEN) {
+      // Molten rock. The texture's lava veins are orange-hot (red far above
+      // blue); its plates are dark rock.
+      float lava =
+        smoothstep(0.22, 0.62, skin.r - skin.b) * smoothstep(0.25, 0.6, skin.a);
+      // Basalt: dark rock tinted with the owner's colour, so the territory
+      // still reads as theirs rather than a grey wash.
+      vec3 basalt = color.rgb * 0.3 + skin.rgb * 0.32;
+      // Embers: slow drifting noise a few plates across makes the veins
+      // flare and dim, and lets a faint glow up through the rock.
+      float n = vnoise(vWorldPos * 0.11 + vec2(uTime * 0.45, -uTime * 0.32)) * 0.65 +
+                vnoise(vWorldPos * 0.31 - vec2(uTime * 0.9, uTime * 0.7)) * 0.35;
+      vec3 hot = min(skin.rgb * (0.62 + 0.5 * n), vec3(1.0));
+      vec3 ember = vec3(0.55, 0.12, 0.0) * smoothstep(0.55, 0.95, n) * 0.35;
+      color.rgb = mix(basalt + ember, hot, lava);
+      fillAlpha = max(uTerritoryAlpha, uTiledSkinAlpha);
+    } else {
+      vec3 skinColor = (uIsTeamMode == 1) ? color.rgb * skin.rgb : skin.rgb;
+      color.rgb = mix(color.rgb, skinColor, skin.a);
+      // A textured skin reads washed out at the plain fill's opacity: show it
+      // more opaque so its detail and colours hold up over bright terrain.
+      fillAlpha = mix(uTerritoryAlpha, max(uTerritoryAlpha, uTiledSkinAlpha), skin.a);
+    }
   } else if (skinLayerPlus1 > 0u) {
     // Skin overrides pattern entirely (mutually exclusive). The image is a
     // single stamp centered at the player's spawn tile — UVs outside [0,1]

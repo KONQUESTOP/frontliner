@@ -71,9 +71,9 @@ export function register(r: Router): void {
   });
 
   r.post("/papi/admin/grant", async (c) => {
-    await requireAdmin(c);
+    const actor = await requireAdmin(c);
     const body = await readJson(c.req, AdminGrantRequestSchema);
-    return json(await adminGrant(c.env.DB, body));
+    return json(await adminGrant(c.env.DB, body, actor));
   });
 
   // The deploy gate reads `count` (§9).

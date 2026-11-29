@@ -844,7 +844,9 @@ const topographic: Design = {
   },
 };
 
-// EPIC: ranked level 100 only.
+// LEGENDARY (inferno_vanguard): Frontliner Pass level 100, the rare crate's
+// 1% bonus roll, or the store. (It was the epic before the tier swap; the id
+// is permanent.)
 
 /** Molten Core: dark basalt plates split by glowing lava cracks. */
 const moltenCore: Design = {
@@ -897,7 +899,8 @@ const moltenCore: Design = {
   },
 };
 
-// LEGENDARY: Frontliner Pass level 100 or the 1% crate roll.
+// EPIC (sovereign_aurum): ranked level 100, the common crate's 1% bonus
+// roll, or the store. (It was the legendary before the tier swap.)
 
 /** Signed distance to an ellipse (approximate, good near the edge). */
 function ellipse(x: number, y: number, rx: number, ry: number): number {

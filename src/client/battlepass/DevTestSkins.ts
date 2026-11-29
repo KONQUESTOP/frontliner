@@ -17,10 +17,10 @@ export function isDevTestSkin(name: string | null | undefined): name is string {
   return catalogSkin(name)?.tiled === true;
 }
 
-/** A legendary catalog skin: gold border and a glowing gold aura in game. */
+/** A legendary catalog skin: a molten border and the lava aura in game. */
 export function isDevLegendarySkin(name: string | null | undefined): boolean {
   return catalogSkin(name)?.rarity === "legendary";
 }
 
-/** The legendary skin's border colour. */
-export const LEGENDARY_BORDER_COLOR = "#ffcf40";
+/** The legendary skin's border colour: the legendary rarity orange (Rarity.ts). */
+export const LEGENDARY_BORDER_COLOR = "#ff7a1a";

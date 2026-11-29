@@ -11,7 +11,9 @@ import {
   RANKED_MAX_LEVEL,
   RANKED_XP_PER_LEVEL,
   rankedLevelForXp,
+  rankedPlutonium,
   rankedReward,
+  trackDuplicatePlutonium,
   xpIntoLevel,
 } from "@openfront/shared/FrontlinerRewards";
 import { HttpError } from "../../http";
@@ -47,7 +49,17 @@ export async function rankedProgress(
   };
 }
 
-/** Claims ranked levels; each level credits once (whichever mode earned it). */
+/**
+ * Claims ranked levels; each level credits once (whichever mode earned it).
+ *
+ * Plutonium (every 25th level) is ledgered apart (reason 'ranked_pu', the
+ * same ref): every claim also pays it for any claimed level that has not
+ * paid it yet, so levels claimed before Plutonium existed are paid too
+ * (migration 0013 back-paid those at deploy).
+ *
+ * The level 100 skin, when already owned (bought in the store or pulled from
+ * a crate), still lands as a duplicate and pays its store price in Plutonium.
+ */
 export async function claimRanked(
   db: D1Database,
   userId: string,
@@ -75,14 +87,45 @@ export async function claimRanked(
       level: lv,
       caps: r.type === "caps" ? r.amount : 0,
       skin: r.type === "skin" ? r.skinId : null,
+      dup: 0,
     };
   });
+  // The level 100 epic, already owned, pays its duplicate Plutonium (read
+  // before the batch). The common skins every 10th level do not: several
+  // are crate and store commons too.
+  const capstone = (i: (typeof items)[number]) =>
+    i.level === RANKED_MAX_LEVEL && i.skin !== null;
+  const skinIds = [
+    ...new Set(items.flatMap((i) => (capstone(i) ? [i.skin!] : []))),
+  ];
+  if (skinIds.length > 0) {
+    const owned = await all<{ skin_id: string }>(
+      db,
+      `SELECT skin_id FROM owned_skins
+        WHERE user_id = ? AND skin_id IN (SELECT value FROM json_each(?))`,
+      userId,
+      JSON.stringify(skinIds),
+    );
+    const have = new Set(owned.map((o) => o.skin_id));
+    for (const i of items)
+      if (capstone(i) && have.has(i.skin!))
+        i.dup = trackDuplicatePlutonium(i.skin!);
+  }
+  const puItems: { ref: string; level: number; plutonium: number }[] = [];
+  for (let lv = 1; lv <= level; lv++) {
+    const plutonium = rankedPlutonium(lv);
+    if (plutonium > 0)
+      puItems.push({ ref: rankedRef(lv), level: lv, plutonium });
+  }
 
   const rows = JSON.stringify(items);
+  const puRows = JSON.stringify(puItems);
   const reason = LedgerReason.Ranked;
+  const puReason = LedgerReason.RankedPlutonium;
   const fresh = `SELECT json_extract(j.value, '$.ref') AS ref,
                         json_extract(j.value, '$.level') AS level,
                         json_extract(j.value, '$.caps') AS caps,
+                        json_extract(j.value, '$.dup') AS dup,
                         json_extract(j.value, '$.skin') AS skin
                    FROM json_each(?1) j
                   WHERE NOT EXISTS (SELECT 1 FROM ledger l
@@ -91,11 +134,23 @@ export async function claimRanked(
                     AND NOT EXISTS (SELECT 1 FROM ranked_claims c
                                      WHERE c.user_id = ?2
                                        AND c.level = json_extract(j.value, '$.level'))`;
+  // Plutonium levels claimed (now or earlier) that have not paid it yet;
+  // evaluated after this batch's ranked_claims insert.
+  const owed = `SELECT json_extract(j.value, '$.ref') AS ref,
+                       json_extract(j.value, '$.plutonium') AS plutonium
+                  FROM json_each(?1) j
+                 WHERE EXISTS (SELECT 1 FROM ranked_claims c
+                                WHERE c.user_id = ?2
+                                  AND c.level = json_extract(j.value, '$.level'))
+                   AND NOT EXISTS (SELECT 1 FROM ledger l
+                                    WHERE l.user_id = ?2 AND l.reason = '${puReason}'
+                                      AND l.ref = json_extract(j.value, '$.ref'))`;
   const results = await db.batch([
     db.prepare(fresh).bind(rows, userId),
     db
       .prepare(
-        `UPDATE wallets SET caps = caps + (SELECT coalesce(sum(caps), 0) FROM (${fresh}))
+        `UPDATE wallets SET caps = caps + (SELECT coalesce(sum(caps), 0) FROM (${fresh})),
+                plutonium = plutonium + (SELECT coalesce(sum(dup), 0) FROM (${fresh}))
           WHERE user_id = ?2`,
       )
       .bind(rows, userId),
@@ -108,12 +163,12 @@ export async function claimRanked(
       .bind(rows, userId, now),
     db
       .prepare(
-        `INSERT INTO ledger (user_id, d_caps, d_common, d_rare, reason, ref, at)
-         SELECT ?2, caps, 0, 0, '${reason}', ref, ?3 FROM (${fresh}) WHERE true
+        `INSERT INTO ledger (user_id, d_caps, d_common, d_rare, d_plutonium, reason, ref, at)
+         SELECT ?2, caps, 0, 0, dup, '${reason}', ref, ?3 FROM (${fresh}) WHERE true
          ON CONFLICT DO NOTHING`,
       )
       .bind(rows, userId, now),
-    // Last before the wallet: the claim marks that close `fresh` above.
+    // Last of the level credits: the claim marks that close `fresh` above.
     db
       .prepare(
         `INSERT INTO ranked_claims (user_id, level, at)
@@ -121,17 +176,41 @@ export async function claimRanked(
          ON CONFLICT DO NOTHING`,
       )
       .bind(rows, userId, now),
+    // The Plutonium: read, credit, then the ledger rows that close `owed`.
+    db.prepare(owed).bind(puRows, userId),
+    db
+      .prepare(
+        `UPDATE wallets SET
+           plutonium = plutonium + (SELECT coalesce(sum(plutonium), 0) FROM (${owed}))
+         WHERE user_id = ?2`,
+      )
+      .bind(puRows, userId),
+    db
+      .prepare(
+        `INSERT INTO ledger (user_id, d_plutonium, reason, ref, at)
+         SELECT ?2, plutonium, '${puReason}', ref, ?3 FROM (${owed}) WHERE true
+         ON CONFLICT DO NOTHING`,
+      )
+      .bind(puRows, userId, now),
     walletStatement(db, userId),
   ]);
   const credited = (results[0].results ?? []) as {
     caps: number;
+    dup: number;
     skin: string | null;
   }[];
+  const paid = (results[5].results ?? []) as { plutonium: number }[];
   return {
     granted: {
       caps: credited.reduce((s, r) => s + r.caps, 0),
       skins: credited.flatMap((r) => (r.skin ? [r.skin] : [])),
+      duplicates: credited.flatMap((r) =>
+        r.skin && r.dup > 0 ? [r.skin] : [],
+      ),
+      plutonium:
+        credited.reduce((s, r) => s + r.dup, 0) +
+        paid.reduce((s, r) => s + r.plutonium, 0),
     },
-    wallet: walletFromResult(results[5]),
+    wallet: walletFromResult(results[8]),
   };
 }

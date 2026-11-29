@@ -1,6 +1,5 @@
 # Frontliner backend on Cloudflare Free: final design
 
-
 > **Security requirements (mandatory):** every confirmed finding in
 > [Frontliner-Security-Audit-1.md](Frontliner-Security-Audit-1.md) overrides
 > this design where they differ (claim de-duplication, per-type socket limits
@@ -41,38 +40,40 @@ Hosting: one Worker plus Durable Objects (DOs) plus D1 plus Workers Static Asset
 
 ### Scorecard
 
-| Criterion | Design 0 | Design 1 | Final |
-|---|---|---|---|
-| Correctness against the code | Good reuse idea; wrong ctor, Gatekeeper, MapPlaylist, numWorkers, D1 size | Correct on EJS, MapPlaylist, D1 size; rewrite risks divergence (rejoin, desync, clan benching, LiveStatsVote, pause) | Reuse `GameServer` through a small split plus aliases; precomputed land tiles; build-time shell |
-| Free-plan fit | Good: on-change directory updates, no alarm per tick; but the shell rendered in the Worker costs a request per page | Good; hibernating lobby phase, but that conflicts with in-memory GameServer state | Virtual public lobbies (a room exists only after the first join), static shell, alarm-free tick |
-| Security | HMAC OAuth cookie (no D1 write), PKCE, family revocation; nonce = state | PKCE, Origin check on cookie routes, single-row rotation with a grace window | HMAC state cookie, separate nonce, PKCE, single-row rotation with grace, Origin check, in-process JWT verify, server-only economy |
-| Effort | Medium | High (GameRoom rewrite) | Medium |
+| Criterion                    | Design 0                                                                                                            | Design 1                                                                                                             | Final                                                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Correctness against the code | Good reuse idea; wrong ctor, Gatekeeper, MapPlaylist, numWorkers, D1 size                                           | Correct on EJS, MapPlaylist, D1 size; rewrite risks divergence (rejoin, desync, clan benching, LiveStatsVote, pause) | Reuse `GameServer` through a small split plus aliases; precomputed land tiles; build-time shell                                   |
+| Free-plan fit                | Good: on-change directory updates, no alarm per tick; but the shell rendered in the Worker costs a request per page | Good; hibernating lobby phase, but that conflicts with in-memory GameServer state                                    | Virtual public lobbies (a room exists only after the first join), static shell, alarm-free tick                                   |
+| Security                     | HMAC OAuth cookie (no D1 write), PKCE, family revocation; nonce = state                                             | PKCE, Origin check on cookie routes, single-row rotation with a grace window                                         | HMAC state cookie, separate nonce, PKCE, single-row rotation with grace, Origin check, in-process JWT verify, server-only economy |
+| Effort                       | Medium                                                                                                              | High (GameRoom rewrite)                                                                                              | Medium                                                                                                                            |
 
 ---
 
 ## 1. Feasibility on the free plan
 
-| Need | Free-plan reality | Decision |
-|---|---|---|
-| Client and maps | Workers Static Assets: free and unmetered when the Worker isn't invoked. 20k files, 25 MiB per file. `static/` holds about 2,477 files and 886 MB. | Serve `static/` as assets with SPA fallback. `world10000/map.bin` is 48 MB: **drop it in v1**. Optionally (WP6) split it into ≤24 MiB parts that `FetchGameMapLoader` concatenates. |
-| R2 | Asks for a payment method. | **Not used.** |
-| API | Worker: 100k requests/day, **10 ms CPU** per invocation. | Cheap D1 queries only. Ed25519 sign and verify is under 1 ms. No large zod parses in the Worker. |
-| DB | D1: 500 MB per DB, 5M rows read/day, 100k rows written/day; atomic `batch()`; 7-day Time Travel. | System of record. About 25 to 60 rows written per game. |
-| 100 ms turns | SQLite DOs are on free. About 100k requests/day; incoming WS messages bill 20:1, outgoing are free. 13,000 GB-s/day at 128 MB is **about 28 awake DO-hours/day**. | One `GameRoom` per game with an in-memory `setInterval(100)`. **No alarms per tick** (they would cost 36k requests per game-hour). |
-| DO CPU on a timer loop | Not certain how free treats CPU from a timer that no request triggered. | **WP1 go/no-go spike.** Fallback F1 is below. |
-| Hibernation | A DO with a pending `setInterval` never hibernates. | `LobbyDirectory` and `Matchmaking` hibernate. A `GameRoom` stays awake only from the first join to the end. |
-| WinnerReplay | Needs a 2 GB heap, a child process and up to 30 minutes. **Not feasible** in a DO (128 MB). | Client consensus (the existing `WinnerVote`: winner plus stats digest, majority of unique IPs). Ranked games without consensus are verified offline in GitHub Actions (F2). |
-| Deploys | A deploy resets DOs and drops live games. | Deploy manually from CI after `/papi/admin/live` reports zero live rooms. |
-| Turnstile | Free, no card. | `siteverify` is called from the GameRoom's join flow. |
-| Bundle | 3 MB gzip on free. | Never bundle `packages/engine`. CI checks the size with `wrangler deploy --dry-run --outdir`. |
+| Need                   | Free-plan reality                                                                                                                                                 | Decision                                                                                                                                                                            |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Client and maps        | Workers Static Assets: free and unmetered when the Worker isn't invoked. 20k files, 25 MiB per file. `static/` holds about 2,477 files and 886 MB.                | Serve `static/` as assets with SPA fallback. `world10000/map.bin` is 48 MB: **drop it in v1**. Optionally (WP6) split it into ≤24 MiB parts that `FetchGameMapLoader` concatenates. |
+| R2                     | Asks for a payment method.                                                                                                                                        | **Not used.**                                                                                                                                                                       |
+| API                    | Worker: 100k requests/day, **10 ms CPU** per invocation.                                                                                                          | Cheap D1 queries only. Ed25519 sign and verify is under 1 ms. No large zod parses in the Worker.                                                                                    |
+| DB                     | D1: 500 MB per DB, 5M rows read/day, 100k rows written/day; atomic `batch()`; 7-day Time Travel.                                                                  | System of record. About 25 to 60 rows written per game.                                                                                                                             |
+| 100 ms turns           | SQLite DOs are on free. About 100k requests/day; incoming WS messages bill 20:1, outgoing are free. 13,000 GB-s/day at 128 MB is **about 28 awake DO-hours/day**. | One `GameRoom` per game with an in-memory `setInterval(100)`. **No alarms per tick** (they would cost 36k requests per game-hour).                                                  |
+| DO CPU on a timer loop | Not certain how free treats CPU from a timer that no request triggered.                                                                                           | **WP1 go/no-go spike.** Fallback F1 is below.                                                                                                                                       |
+| Hibernation            | A DO with a pending `setInterval` never hibernates.                                                                                                               | `LobbyDirectory` and `Matchmaking` hibernate. A `GameRoom` stays awake only from the first join to the end.                                                                         |
+| WinnerReplay           | Needs a 2 GB heap, a child process and up to 30 minutes. **Not feasible** in a DO (128 MB).                                                                       | Client consensus (the existing `WinnerVote`: winner plus stats digest, majority of unique IPs). Ranked games without consensus are verified offline in GitHub Actions (F2).         |
+| Deploys                | A deploy resets DOs and drops live games.                                                                                                                         | Deploy manually from CI after `/papi/admin/live` reports zero live rooms.                                                                                                           |
+| Turnstile              | Free, no card.                                                                                                                                                    | `siteverify` is called from the GameRoom's join flow.                                                                                                                               |
+| Bundle                 | 3 MB gzip on free.                                                                                                                                                | Never bundle `packages/engine`. CI checks the size with `wrangler deploy --dry-run --outdir`.                                                                                       |
 
 **Quota estimate for 10 to 50 players** (WP1 verifies these):
+
 - **DO requests.** A player sends about 1.5 messages/s (a ping every 5 s, hashes, intents). 50 players × 3 h comes to about 810k messages, which bills as **about 40k DO requests**. Add HTTP API calls (about 5k to 10k) and DO RPCs (on change only, a few k). That is about 50% of 100k.
 - **DO duration.** 8 games × 45 min is about 6 DO-hours. Directory and matchmaking hibernate.
 - **D1 writes.** 50 games × about 60 rows is about 3k, plus economy actions of about 5k. Far below 100k.
 - **Cost driver.** A 1 Hz room-to-directory push would cost 86k requests/day per lobby on its own. Pushes therefore happen **only on change**, and the client renders countdowns from a `startsAt` timestamp.
 
 **Fallbacks**
+
 - **F1, the 100 ms timer is not allowed on free:** fire a DO alarm every 500 ms and emit 5 turns per alarm. Turns are numbered, so the protocol is unchanged; only latency rises. That costs about 7.2k requests per game-hour. The last resort is Workers Paid at $5/month, with no code change.
 - **F2, no server replay:**
   - `deps.replayWinner` resolves `{ok:false}` and `deps.replayPending` returns `LONE_VOTER_REPLAY_CAP`, so `settleWinner` archives with `statsAgreed = votedAgreed`.
@@ -107,6 +108,7 @@ Worker "frontliner"  (edge/src/index.ts)
 ## 3. D1 schema (`edge/migrations/000N_*.sql`, never edited after they are applied)
 
 Conventions:
+
 - Ids are TEXT and times are INTEGER milliseconds.
 - CAPS are INTEGER, sent over the API as decimal strings where the schemas want bigint strings.
 - Clan tags are stored UPPERCASE.
@@ -220,10 +222,12 @@ CREATE TABLE board_cache (key TEXT PRIMARY KEY, json TEXT NOT NULL, at INTEGER N
 ```
 
 **Seed** (`edge/seed/0001_catalog.sql`, `INSERT OR REPLACE`, can be rerun):
+
 - It is generated by `scripts/frontliner/genSeed.ts` from `packages/shared/src/FrontlinerCatalog.ts`.
 - It inserts every skin and season 1.
 
 **GameRoom DO SQLite** (private to each room):
+
 - `meta(k,v)` holds the room's create params.
 - `turn_chunks(n INTEGER PRIMARY KEY, data BLOB)` holds gzip chunks of 600 turns each. It is written only for ranked games that end with `statsAgreed=false`.
 - An alarm deletes it 14 days later or after the verifier reads it.
@@ -233,12 +237,15 @@ CREATE TABLE board_cache (key TEXT PRIMARY KEY, json TEXT NOT NULL, at INTEGER N
 ## 4. Auth
 
 ### 4.1 Keys
+
 - `scripts/frontliner/genJwtKey.ts` uses jose to generate an Ed25519 keypair with a `kid`. The private JWK goes into the secret `JWT_PRIVATE_JWK`; the public JWK goes into the var `JWT_PUBLIC_JWK`.
 - `GET /papi/.well-known/jwks.json` returns `{keys:[current, previous?]}` with the current key first, because Node's `ServerEnv.jwkPublicKey` uses `keys[0]` and caches it until restart.
 - **Rotation:** move the old public key to `JWT_PREVIOUS_PUBLIC_JWK` and deploy. Verifiers inside the edge try the key matching the `kid`. Drop the old key after one day.
 
 ### 4.2 Login with OAuth2 authorization code, state, PKCE and nonce
+
 `GET /papi/auth/login/:provider?redirect_uri=` (provider is `discord` or `google`):
+
 1. **Validate `redirect_uri`.** Its origin must exactly equal `PUBLIC_ORIGIN`, or `http://localhost:9000` when `GAME_ENV=dev`. Otherwise use `PUBLIC_ORIGIN/`.
 2. **Generate secrets.** `state` and `verifier` (PKCE) are random 32 bytes each; `challenge = b64url(sha256(verifier))`; Google also gets `nonce` (random, **separate from state**).
 3. **Set the state cookie.** `fl_oauth = b64url(json{state, verifier, nonce, redirect_uri, provider, link_uid?, exp: now+600s}) + "." + HMAC-SHA256(COOKIE_SECRET)`.
@@ -249,6 +256,7 @@ CREATE TABLE board_cache (key TEXT PRIMARY KEY, json TEXT NOT NULL, at INTEGER N
    - Google: `https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=…&scope=openid%20email%20profile&redirect_uri=…/callback/google&state=…&nonce=…&code_challenge=…&code_challenge_method=S256`
 
 `GET /papi/auth/callback/:provider`:
+
 1. **Check the request.**
    - `error=access_denied` → 302 to `redirect_uri#login=cancel`.
    - Verify the cookie's HMAC, its expiry, that its provider matches, and that `state` equals the query's state (constant-time compare).
@@ -267,7 +275,9 @@ CREATE TABLE board_cache (key TEXT PRIMARY KEY, json TEXT NOT NULL, at INTEGER N
 Linking: `GET /papi/auth/link/:provider?redirect_uri=` (Bearer) returns `{url}`, where `url` is `/papi/auth/login/:provider?...&link=<HMAC token(uid, 5 min)>`.
 
 ### 4.3 Refresh, logout and CSRF
+
 **`POST /papi/auth/refresh`**
+
 - Requests must carry an `Origin` equal to `PUBLIC_ORIGIN` (or the dev origin). Otherwise return 403. This applies to every cookie route.
 - Parse `fl_rt` as `id.secret` and load the session.
   - Missing or expired → 401 and clear the cookie.
@@ -278,6 +288,7 @@ Linking: `GET /papi/auth/link/:provider?redirect_uri=` (Bearer) returns `{url}`,
 - Response: `{jwt, expiresIn: 900}`. This is the field `Auth.ts:787-792` reads (`RefreshResponseSchema {token}` is stale and unused).
 
 **JWT** (EdDSA, `kid` header), matching `TokenPayloadSchema`:
+
 ```
 { jti: uuid, sub: uuidToBase64url(user.id), iat, exp: iat+900,
   iss: PUBLIC_ORIGIN + "/papi", aud: DOMAIN, role: user.role, provider: session.provider }
@@ -288,11 +299,13 @@ Linking: `GET /papi/auth/link/:provider?redirect_uri=` (Bearer) returns `{url}`,
 **Not supported (404):** Steam, Apple, magic link, `/auth/google` (Android), `/auth/login/token`. The client hides their buttons.
 
 ### 4.4 Rules for issuer and audience (must match on all three sides)
+
 - **Client.** `getApiBase()` returns `location.origin + "/papi"` when the build-time flag `FRONTLINER_API=1` is set (WP6). `Auth.ts:643` checks `iss === getApiBase()`. `ClientEnv.jwtIssuer()` returns the same value, so matchmaking goes to `/papi/matchmaking/join`.
 - **Edge.** `iss = PUBLIC_ORIGIN + "/papi"` and `aud = DOMAIN`, where `DOMAIN` is the bare host, e.g. `frontliner.acct.workers.dev`.
 - **Node dev server.** WP5 adds a `JWT_ISSUER` env override to `ServerEnv.jwtIssuer()`. It is unset by default, so upstream behaviour is unchanged.
 
 ### 4.5 Token check on game join (in the GameRoom, no network)
+
 - **Token is a JWT.** Verify it with `jwtVerify` against `JWT_PUBLIC_JWK` (and the previous key), `algorithms:["EdDSA"]`, `issuer`, `audience`. Then:
   - `persistentId = base64urlToUuid(sub)`.
   - Reject `role='banned'` with `CloseCode.Banned`.
@@ -314,21 +327,23 @@ Linking: `GET /papi/auth/link/:provider?redirect_uri=` (Bearer) returns `{url}`,
 Auth: **B** = Bearer JWT, **C** = refresh cookie with an Origin check, **–** = public, **V** = `x-verifier-key`, **A** = Bearer with role admin or root.
 
 ### 5.1 Identity and catalog
-| Method and path | Auth | Request → response |
-|---|---|---|
-| GET `/.well-known/jwks.json` | – | `{keys:[{kty:"OKP",crv:"Ed25519",alg:"EdDSA",kid,x}]}` |
-| GET `/auth/login/:provider`, GET `/auth/callback/:provider` | – | 302 (§4.2) |
-| GET `/auth/link/:provider` | B | `{url}` |
-| POST `/auth/refresh` | C | `{jwt, expiresIn}` / 401 |
-| POST `/auth/logout`, `/auth/revoke` | C | 204 |
-| GET `/users/@me` | B | `UserMeResponse` (below) |
-| PATCH `/users/@me` | B | `{username}` (3 to 20 characters, censored) → `UserMeResponse` |
-| DELETE `/users/@me` | B | 204. Soft delete: set `deleted_at`; delete identities, sessions and clan membership (a leader must transfer first: 409 `leader_must_transfer`); anonymize `game_players.username` |
-| GET `/cosmetics.json` | – | Valid under `CosmeticsSchema`. Skins come from the catalog with `priceSoft/priceHard = null` (cannot be bought) |
-| GET `/reserved_clan_tags` | – | `string[]`: all clan tags |
-| GET `/cluster.json`, `/map_weights`, `/custom_tribes` | – | 404. The client falls back to same-origin |
+
+| Method and path                                             | Auth | Request → response                                                                                                                                                                |
+| ----------------------------------------------------------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET `/.well-known/jwks.json`                                | –    | `{keys:[{kty:"OKP",crv:"Ed25519",alg:"EdDSA",kid,x}]}`                                                                                                                            |
+| GET `/auth/login/:provider`, GET `/auth/callback/:provider` | –    | 302 (§4.2)                                                                                                                                                                        |
+| GET `/auth/link/:provider`                                  | B    | `{url}`                                                                                                                                                                           |
+| POST `/auth/refresh`                                        | C    | `{jwt, expiresIn}` / 401                                                                                                                                                          |
+| POST `/auth/logout`, `/auth/revoke`                         | C    | 204                                                                                                                                                                               |
+| GET `/users/@me`                                            | B    | `UserMeResponse` (below)                                                                                                                                                          |
+| PATCH `/users/@me`                                          | B    | `{username}` (3 to 20 characters, censored) → `UserMeResponse`                                                                                                                    |
+| DELETE `/users/@me`                                         | B    | 204. Soft delete: set `deleted_at`; delete identities, sessions and clan membership (a leader must transfer first: 409 `leader_must_transfer`); anonymize `game_players.username` |
+| GET `/cosmetics.json`                                       | –    | Valid under `CosmeticsSchema`. Skins come from the catalog with `priceSoft/priceHard = null` (cannot be bought)                                                                   |
+| GET `/reserved_clan_tags`                                   | –    | `string[]`: all clan tags                                                                                                                                                         |
+| GET `/cluster.json`, `/map_weights`, `/custom_tribes`       | –    | 404. The client falls back to same-origin                                                                                                                                         |
 
 `UserMeResponse` is built by `edge/src/core/userMe.ts`. A contract test parses it with `UserMeResponseSchema`.
+
 ```jsonc
 { "user": { "discord": {id, avatar, username, global_name, discriminator}?, "google": {email}? },
   "player": { "publicId", "adfree": true, "canCreatePublicLobbies": false,
@@ -343,41 +358,46 @@ Auth: **B** = Bearer JWT, **C** = refresh cookie with an Origin check, **–** =
 ```
 
 ### 5.2 Economy
-| Method and path | Auth | Request → response |
-|---|---|---|
-| GET `/battlepass/@me` | B | `{season, level, xp, xpPerLevel, maxLevel, premium, claimed:[{track,level}], tickets:{common,rare}, caps, xpToday, xpDailyCap}` |
-| POST `/battlepass/claim` | B | `{items:[{track,level}]}` (max 100) → `{granted:{caps,commonTickets,rareTickets}, wallet}` |
-| POST `/battlepass/premium` | B | `{}` → `wallet`; 400 `insufficient_balance`, 409 `already_premium`, 404 `not_for_sale` |
-| POST `/crates/open` | B | `{kind:"common"\|"rare", requestId:uuid}` → `{outcome:{kind:"nothing"}\|{kind:"skin",skinId,rarity,duplicate,refundCaps}, wallet}`; 409 `no_ticket`; 429. Repeating a `requestId` returns the stored result |
-| GET `/crates/odds` | – | `{nothing:0.5, legendary:0.01, sameRarity:0.49, pools:{common:[…],rare:[…]}, legendary:["sovereign_aurum"], duplicateRefund:{common,rare}, observed:{opens,nothing,legendary,skin}}` |
-| GET `/crates/history?limit=50` | B | the caller's recent opens |
-| GET `/ranked/progress/@me` | B | `{level,xp,claimed:[]}` (one track for 1v1 and 2v2) |
-| POST `/ranked/claim` | B | `{levels:number[]}` → `{granted:{caps,skins}, wallet}` |
-| PUT `/users/@me/equipped` | B | `{skin?:string\|null, pattern?:string\|null}` → 204; 403 if not owned. Optional; the join check enforces ownership anyway |
-| GET `/users/@me/xp/:gameId` | B | `GameXpResponseSchema` shape with `pendingVerification` |
-| POST `/admin/grant` | A | `{publicId, caps?, tickets?:{common?,rare?}, skin?, xp?}`; ledger `reason='admin'`. Replaces the dev "host tools" |
-| `/shop/*`, `/rewards/*`, `/payments/*`, `/store/events` | | 404 |
+
+| Method and path                                         | Auth | Request → response                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET `/battlepass/@me`                                   | B    | `{season, level, xp, xpPerLevel, maxLevel, premium, claimed:[{track,level}], tickets:{common,rare}, caps, xpToday, xpDailyCap}`                                                                                                                                                         |
+| POST `/battlepass/claim`                                | B    | `{items:[{track,level}]}` (max 100) → `{granted:{caps,commonTickets,rareTickets,skins,plutonium}, wallet}`                                                                                                                                                                              |
+| POST `/battlepass/premium`                              | B    | `{}` → `wallet`; 400 `insufficient_balance`, 409 `already_premium`, 404 `not_for_sale`                                                                                                                                                                                                  |
+| POST `/crates/open`                                     | B    | `{kind:"common"\|"rare", requestId:uuid}` → `{outcome:{kind:"nothing"}\|{kind:"skin",skinId,rarity,duplicate,refundCaps}, wallet}`; 409 `no_ticket`; 429. Repeating a `requestId` returns the stored result                                                                             |
+| GET `/crates/odds`                                      | –    | `{common:{nothing:0.5, sameRarity:0.49, bonus:0.01, bonusSkin:"sovereign_aurum", bonusRarity:"epic", pool:[…], observed:{opens,nothing,bonus,skin}}, rare:{… bonusSkin:"inferno_vanguard", bonusRarity:"legendary" …}, duplicateRefund:{common,rare,epic,legendary}}`                   |
+| GET `/crates/history?limit=50`                          | B    | the caller's recent opens                                                                                                                                                                                                                                                               |
+| GET `/ranked/progress/@me`                              | B    | `{level,xp,claimed:[]}` (one track for 1v1 and 2v2)                                                                                                                                                                                                                                     |
+| POST `/ranked/claim`                                    | B    | `{levels:number[]}` → `{granted:{caps,skins,plutonium}, wallet}`                                                                                                                                                                                                                        |
+| GET `/store`                                            | –    | today's rotation `{day, startsAt, endsAt, offers:[{skinId, rarity, plutonium, caps\|null}]}` (6 offers, same for everyone, new at 00:00 UTC)                                                                                                                                            |
+| POST `/store/purchase`                                  | B    | `{skinId, currency:"plutonium"\|"caps", price, requestId:uuid}` → `{skinId, currency, price, wallet}`; 409 `not_in_rotation` / `price_mismatch` / `already_owned`, 400 `insufficient_balance`, 429 `daily_limit`. Repeating a `requestId` returns the recorded purchase                 |
+| PUT `/users/@me/equipped`                               | B    | `{skin?:string\|null, pattern?:string\|null}` → 204; 403 if not owned. Optional; the join check enforces ownership anyway                                                                                                                                                               |
+| GET `/users/@me/xp/:gameId`                             | B    | `GameXpResponseSchema` shape with `pendingVerification`                                                                                                                                                                                                                                 |
+| POST `/admin/grant`                                     | A    | `{publicId, caps?, plutonium?, tickets?:{common?,rare?}, skin?, xp?, rankedXp?, note?, requestId?}`; ledger `reason='admin'` (ref = `requestId`, so a retry applies once and answers `applied: false`; `ledger.note`, `ledger.actor` record why and who). Replaces the dev "host tools" |
+| `/shop/*`, `/rewards/*`, `/payments/*`, `/store/events` |      | 404                                                                                                                                                                                                                                                                                     |
 
 ### 5.3 Clans (paths are exactly what `src/client/ClanApi.ts` calls, plus create)
-| Method and path | Auth | Notes |
-|---|---|---|
-| POST `/clans` **(new)** | B | `{tag,name,description,isOpen}` → `ClanInfo`. 409 `tag_taken`, `already_in_clan`; 400 validation; at most 1 create per user per day |
-| GET `/clans` | opt | `page, limit≤50, search≥2, sortField, sortOrder, open` → `ClanBrowseResponse`. `random`, `winScore` and `softBalance` fall back to newest |
-| GET `/clans/:tag`, GET `/public/clan/:TAG/exists` | opt / – | `ClanInfo` / 200 or 404 |
-| PATCH `/clans/:tag` | leader/officer | `{name?,description?,discordUrl?,isOpen?}`. `discordUrl` must match `^https://discord\.gg/[A-Za-z0-9-]{2,32}$`, otherwise 400 `{code:"discord_invalid"}` |
-| DELETE `/clans/:tag` | leader | |
-| GET `/clans/:tag/members` | member | `ClanMembersResponse`. `stats` come from `clan_stats`; `pendingRequests` is included only for managers |
-| POST `/clans/:tag/join` | B | `{status:"joined"\|"requested"}`; 409 (message contains "request" when one is pending); 403 `{code:"BANNED",reason}`; 429 |
-| POST `/clans/:tag/leave` | member | the leader gets 409 |
-| POST `/clans/:tag/{kick,promote,demote,transfer,ban,unban}` | roles | `{targetPublicId, reason?}` |
-| GET `/clans/:tag/requests`, POST `/clans/:tag/requests/{approve,deny}`, POST `/clans/:tag/requests/withdraw` | managers / requester | |
-| GET `/clans/:tag/bans` | managers | |
-| GET `/clans/:tag/games?filter&cursor` | member | from `game_players`; the cursor is b64 of `(ingested_at, game_id)` |
-| donate, fund_transfers, donations, boost | | 404; the client hides them |
-| GET `/public/clans/leaderboard` | – | `{start, end, clans:[]}` (the client uses only the dates) |
-| GET `/public/clans/skill?mode=1v1\|2v2\|ffa\|all` **(new)** | – | `ClanSkillInput[]` = `[{tag,name,members:[{player,wins,games}]}]`, read from `board_cache` (cron every 5 min). The client keeps `rankClansBySkill` (median win rate; members need ≥10 games, clans need ≥3 such members) |
+
+| Method and path                                                                                              | Auth                 | Notes                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| POST `/clans` **(new)**                                                                                      | B                    | `{tag,name,description,isOpen}` → `ClanInfo`. 409 `tag_taken`, `already_in_clan`; 400 validation; at most 1 create per user per day                                                                                      |
+| GET `/clans`                                                                                                 | opt                  | `page, limit≤50, search≥2, sortField, sortOrder, open` → `ClanBrowseResponse`. `random`, `winScore` and `softBalance` fall back to newest                                                                                |
+| GET `/clans/:tag`, GET `/public/clan/:TAG/exists`                                                            | opt / –              | `ClanInfo` / 200 or 404                                                                                                                                                                                                  |
+| PATCH `/clans/:tag`                                                                                          | leader/officer       | `{name?,description?,discordUrl?,isOpen?}`. `discordUrl` must match `^https://discord\.gg/[A-Za-z0-9-]{2,32}$`, otherwise 400 `{code:"discord_invalid"}`                                                                 |
+| DELETE `/clans/:tag`                                                                                         | leader               |                                                                                                                                                                                                                          |
+| GET `/clans/:tag/members`                                                                                    | member               | `ClanMembersResponse`. `stats` come from `clan_stats`; `pendingRequests` is included only for managers                                                                                                                   |
+| POST `/clans/:tag/join`                                                                                      | B                    | `{status:"joined"\|"requested"}`; 409 (message contains "request" when one is pending); 403 `{code:"BANNED",reason}`; 429                                                                                                |
+| POST `/clans/:tag/leave`                                                                                     | member               | the leader gets 409                                                                                                                                                                                                      |
+| POST `/clans/:tag/{kick,promote,demote,transfer,ban,unban}`                                                  | roles                | `{targetPublicId, reason?}`                                                                                                                                                                                              |
+| GET `/clans/:tag/requests`, POST `/clans/:tag/requests/{approve,deny}`, POST `/clans/:tag/requests/withdraw` | managers / requester |                                                                                                                                                                                                                          |
+| GET `/clans/:tag/bans`                                                                                       | managers             |                                                                                                                                                                                                                          |
+| GET `/clans/:tag/games?filter&cursor`                                                                        | member               | from `game_players`; the cursor is b64 of `(ingested_at, game_id)`                                                                                                                                                       |
+| donate, fund_transfers, donations, boost                                                                     |                      | 404; the client hides them                                                                                                                                                                                               |
+| GET `/public/clans/leaderboard`                                                                              | –                    | `{start, end, clans:[]}` (the client uses only the dates)                                                                                                                                                                |
+| GET `/public/clans/skill?mode=1v1\|2v2\|ffa\|all` **(new)**                                                  | –                    | `ClanSkillInput[]` = `[{tag,name,members:[{player,wins,games}]}]`, read from `board_cache` (cron every 5 min). The client keeps `rankClansBySkill` (median win rate; members need ≥10 games, clans need ≥3 such members) |
 
 Clan rules are ported 1:1 from `TestClanStore.ts`:
+
 - **Tags.** `[A-Za-z0-9]{2,5}`, case-insensitive (stored uppercase), must pass the `Censor` profanity check. Names are 2 to 35 characters trimmed; descriptions are at most 200.
 - **One clan per player**, enforced by the primary key. Joining, creating or being approved deletes the player's other requests. Approving a player who meanwhile joined another clan drops the request and returns 409 `error_target_in_clan`.
 - **Leadership.** The leader cannot leave. Transfer demotes the old leader to officer (the one-leader index holds because the demote and promote run in one batch, demote first).
@@ -389,37 +409,41 @@ Clan rules are ported 1:1 from `TestClanStore.ts`:
 - **Implementation.** Each mutation is one `batch()` guarded by `WHERE EXISTS(caller has role)`. `meta.changes` maps to ok, 403 or 409.
 
 ### 5.4 Stats and leaderboards
-| Method and path | Auth | Notes |
-|---|---|---|
-| GET `/leaderboard/ranked?page=N` | – | 50 rows per page for each of `1v1`, `2v2` and `ffa` (min 5 games for Elo ladders, min 10 for FFA), `RankedLeaderboardResponseSchema`. Past the end: 400 `{message:"Page must be between 1 and K"}` |
-| GET `/leaderboard/ranked/ffa/*`, `/users/@me/ffa_rank_position` | | 404 in v1 (the client hides the views) |
-| GET `/public/player/:publicId`, GET `/player/:publicId` | – / B | `PlayerProfileSchema` (stats tree from `player_stats` plus counts). Never exposes persistentID, email or ip_group |
-| GET `/public/player/:publicId/games?filter&type&cursor` | – | keyset pagination |
-| GET `/game/:id` | – | summary shaped like `ArchivedAnalyticsRecord`, built from `games` plus `game_players`, with no turns and no persistentIDs |
-| POST `/archive_singleplayer_game` | B | 204 and discarded. **Never** grants credit |
+
+| Method and path                                                 | Auth  | Notes                                                                                                                                                                                              |
+| --------------------------------------------------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET `/leaderboard/ranked?page=N`                                | –     | 50 rows per page for each of `1v1`, `2v2` and `ffa` (min 5 games for Elo ladders, min 10 for FFA), `RankedLeaderboardResponseSchema`. Past the end: 400 `{message:"Page must be between 1 and K"}` |
+| GET `/leaderboard/ranked/ffa/*`, `/users/@me/ffa_rank_position` |       | 404 in v1 (the client hides the views)                                                                                                                                                             |
+| GET `/public/player/:publicId`, GET `/player/:publicId`         | – / B | `PlayerProfileSchema` (stats tree from `player_stats` plus counts). Never exposes persistentID, email or ip_group                                                                                  |
+| GET `/public/player/:publicId/games?filter&type&cursor`         | –     | keyset pagination                                                                                                                                                                                  |
+| GET `/game/:id`                                                 | –     | summary shaped like `ArchivedAnalyticsRecord`, built from `games` plus `game_players`, with no turns and no persistentIDs                                                                          |
+| POST `/archive_singleplayer_game`                               | B     | 204 and discarded. **Never** grants credit                                                                                                                                                         |
 
 ### 5.5 Game routes (not under `/papi`)
-| Route | Handler |
-|---|---|
-| WS `/w0?gameID=<id>` | the `GameRoom` for that id. Without `gameID`, close 1008 |
-| WS `/w0/lobbies` (and `/lobbies`) | `LobbyDirectory` |
-| POST `/api/create_game` (private lobby) | The Worker validates the body and the JWT (in dev, a UUID), mints the id with `generateGameID` (letter `a`) and calls `GameRoom.init` |
-| GET `/api/game/:id`, `/api/game/:id/exists` (also with the `/w0` prefix) | `GameRoom` RPC |
-| POST `/api/game/:id/{queue,boost}` | 404 |
-| POST `/api/singleplayer/:id/heartbeat` | 200 from the Worker, no DO |
-| GET `/api/health` | `{ok:true}` |
+
+| Route                                                                    | Handler                                                                                                                               |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| WS `/w0?gameID=<id>`                                                     | the `GameRoom` for that id. Without `gameID`, close 1008                                                                              |
+| WS `/w0/lobbies` (and `/lobbies`)                                        | `LobbyDirectory`                                                                                                                      |
+| POST `/api/create_game` (private lobby)                                  | The Worker validates the body and the JWT (in dev, a UUID), mints the id with `generateGameID` (letter `a`) and calls `GameRoom.init` |
+| GET `/api/game/:id`, `/api/game/:id/exists` (also with the `/w0` prefix) | `GameRoom` RPC                                                                                                                        |
+| POST `/api/game/:id/{queue,boost}`                                       | 404                                                                                                                                   |
+| POST `/api/singleplayer/:id/heartbeat`                                   | 200 from the Worker, no DO                                                                                                            |
+| GET `/api/health`                                                        | `{ok:true}`                                                                                                                           |
 
 ### 5.6 Verifier and admin
-| Method and path | Auth | Notes |
-|---|---|---|
-| GET `/verifier/pending` | V | `[{gameId, gitCommit}]` (max 5) |
-| GET `/verifier/game/:id` | V | gzip `GameRecord` streamed from the `GameRoom`'s DO SQLite |
-| POST `/verifier/result` | V | `{gameId, winner, statsDigest}`. A match sets `verified` and applies credit (§6.1). A mismatch sets `rejected`; each wrong voter gets `strikes+1`, and at 3 strikes `role='flagged'` |
-| GET `/admin/live` | A | live rooms (used by the deploy gate) |
-| GET `/admin/budget` | A | today's counters (rooms, messages, D1 writes) kept by the directory |
-| POST `/admin/season` | A | create the next season |
+
+| Method and path          | Auth | Notes                                                                                                                                                                                |
+| ------------------------ | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| GET `/verifier/pending`  | V    | `[{gameId, gitCommit}]` (max 5)                                                                                                                                                      |
+| GET `/verifier/game/:id` | V    | gzip `GameRecord` streamed from the `GameRoom`'s DO SQLite                                                                                                                           |
+| POST `/verifier/result`  | V    | `{gameId, winner, statsDigest}`. A match sets `verified` and applies credit (§6.1). A mismatch sets `rejected`; each wrong voter gets `strikes+1`, and at 3 strikes `role='flagged'` |
+| GET `/admin/live`        | A    | live rooms (used by the deploy gate)                                                                                                                                                 |
+| GET `/admin/budget`      | A    | today's counters (rooms, messages, D1 writes) kept by the directory                                                                                                                  |
+| POST `/admin/season`     | A    | create the next season                                                                                                                                                               |
 
 ### 5.7 Rate limits and anti-cheat
+
 - **Mutation token bucket** on `users.rl_tokens` (burst 30, refill 1 per 2 s). It is debited in the same batch as the mutation, using `UPDATE … WHERE min(30, rl_tokens + (now-rl_at)/2000) >= 1`. If 0 rows change, return 429.
 - **Crates:** at most 1 open per 1.5 s per user (checked against the last `crate_opens.at`).
 - **Per IP, in the isolate:** `/auth/*` 20/min; `/api/create_game` 10/min. Best effort.
@@ -433,6 +457,7 @@ Clan rules are ported 1:1 from `TestClanStore.ts`:
 ## 6. Server-authoritative rules
 
 ### 6.1 Ingest (`edge/src/core/ingest.ts`, called in-process by the GameRoom `archive` dep)
+
 **Inputs:** `ingestGameRecord(db, record, {authedClientIds, ipGroupByClient, turnsKept})`.
 
 1. **Store the game.** `INSERT INTO games … ON CONFLICT(game_id) DO NOTHING`. If no row was inserted, stop (idempotent).
@@ -458,6 +483,7 @@ Clan rules are ported 1:1 from `TestClanStore.ts`:
    - **Clan stats:** for players whose `clan_tag` equals their **current** membership, `clan_stats(tag, user, mode)` gets `games+1` and `wins+won`.
 
 ### 6.2 Reward tables (`packages/shared/src/FrontlinerRewards.ts`, pure; used by the edge and as a display copy in the client)
+
 - **`passReward(track, level)`**, ported from `TestState.ts:41-49`:
   - `level % 25 == 0`: a rare ticket.
   - Else `level % 10 == 0`: a common ticket.
@@ -466,27 +492,30 @@ Clan rules are ported 1:1 from `TestClanStore.ts`:
 - **`rankedReward(level)`**, ported from `RankedProgress.ts:44-51`:
   - 25 CAPS, or 100 on every 5th level.
   - A common skin from `RANKED_COMMON_SKINS` at levels 10 to 90.
-  - `inferno_vanguard` (epic) at level 100.
+  - `sovereign_aurum` (epic) at level 100, plus `rankedPlutonium`: 25 Plutonium every 25 levels.
   - Max level 100, 1,000 XP per level.
 - **`rollCrateOutcome(kind, rollPpm, pickInt)`**:
   - `rollPpm` is uniform in [0, 1,000,000), from `crypto.getRandomValues` with rejection sampling.
   - Below 500,000: nothing.
-  - Below 510,000: `sovereign_aurum`.
+  - Below 510,000: the crate's bonus skin, `sovereign_aurum` (epic) from a common crate, `inferno_vanguard` (legendary) from a rare crate.
   - Otherwise `pool[pickInt % pool.length]`, also rejection-sampled, from the crate's **own-rarity pool, excluding ranked-only skins**.
   - The odds page states this rule.
-- **Duplicates:** `count+1`, plus a refund of **25 CAPS (common) or 100 CAPS (rare and legendary)**. These are owner-tunable constants.
+- **Duplicates:** `count+1`, plus a refund of **25 CAPS (common) or 100 CAPS (rare, epic and legendary)**. These are owner-tunable constants.
+- **Plutonium** (migration 0012, earn-only): `passPlutonium(track, level)` on top of a few levels' CAPS, `rankedPlutonium(level)`, and admin grants. The daily store (`FrontlinerStore.ts`) sells skins for it. Numbers: `edge/README.md` §5b.
 - **Premium pass:** `seasons.premium_price_caps`. The default for season 1 is NULL, so premium is not for sale and admins grant it. This is an owner decision.
 
 ### 6.3 Claim handler
+
 1. Validate each item: `level ≤ derived level`, and premium items need `premium`.
 2. In one batch, for each item:
    - `INSERT INTO bp_claims … ON CONFLICT DO NOTHING`
    - `INSERT INTO ledger(user, d_caps, d_common, d_rare, reason='bp', ref='s1:free:10') … ON CONFLICT DO NOTHING`
    - `UPDATE wallets SET … WHERE EXISTS (SELECT 1 FROM ledger WHERE user_id=? AND reason='bp' AND ref=? AND at=?now)`
 3. Return the wallet.
-A double POST credits once.
+   A double POST credits once.
 
 ### 6.4 Crate open (one D1 batch; `requestId` is the gate)
+
 ```sql
 -- JS precomputes rollPpm, pickInt, skin, duplicate?, refund (duplicate read from owned_skins just before; safe because the refund is guarded below)
 INSERT INTO crate_opens(id,user_id,kind,roll_ppm,pick,result_skin,duplicate,at)
@@ -505,6 +534,7 @@ UPDATE wallets SET caps=caps+?refund,
   WHERE user_id=?u AND EXISTS (SELECT 1 FROM crate_opens WHERE id=?id AND at=?now);
 SELECT * FROM crate_opens WHERE id=?id; SELECT * FROM wallets WHERE user_id=?u;
 ```
+
 - **Reading the result:**
   - A row with `at = now` means this request did the open.
   - A row with an older `at` is a replay; return the stored outcome.
@@ -518,6 +548,7 @@ SELECT * FROM crate_opens WHERE id=?id; SELECT * FROM wallets WHERE user_id=?u;
 ## 7. Game coordination on Durable Objects
 
 ### 7.1 Making src/server portable (WP5, Node behaviour unchanged)
+
 - **Move the default deps.** `defaultGameServerDeps()` and `mintGroupToken` move to `src/server/GameServerDefaults.ts`.
   - `GameServer` then needs every dep in full (`deps: GameServerDeps`).
   - The existing callers (`GameManager.ts`, tests if any) pass `defaultGameServerDeps()`.
@@ -537,14 +568,16 @@ SELECT * FROM crate_opens WHERE id=?id; SELECT * FROM wallets WHERE user_id=?u;
   - An esbuild probe bundling `GameServer.ts`, `JoinFlow.ts` and `MapPlaylist.ts` with the edge aliases resolves no Node built-in other than `node:crypto` and `buffer`.
 
 ### 7.2 Aliases (`edge/wrangler.toml [alias]`, `compatibility_flags=["nodejs_compat"]`)
-| Import | Replacement |
-|---|---|
-| `ws` | `edge/src/shim/ws.ts`. Wraps a CF `WebSocket`; static and instance `OPEN=1`, `CLOSED=3`; `send(Uint8Array\|string)`; `close(code, reason)`; `readyState`; a minimal emitter with `on/off/removeAllListeners` for `message` (delivered as a `Buffer`), `close` and `error`. |
-| `winston` | `edge/src/shim/winston.ts`: type exports plus a console logger with `child()`. |
-| `crypto` | `node:crypto` (nodejs_compat: `createHash('sha256')`, `randomBytes`). |
-| `ip-anonymize`, `obscenity`, `zod`, `jose` | bundled as they are (pure JS). |
+
+| Import                                     | Replacement                                                                                                                                                                                                                                                                |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ws`                                       | `edge/src/shim/ws.ts`. Wraps a CF `WebSocket`; static and instance `OPEN=1`, `CLOSED=3`; `send(Uint8Array\|string)`; `close(code, reason)`; `readyState`; a minimal emitter with `on/off/removeAllListeners` for `message` (delivered as a `Buffer`), `close` and `error`. |
+| `winston`                                  | `edge/src/shim/winston.ts`: type exports plus a console logger with `child()`.                                                                                                                                                                                             |
+| `crypto`                                   | `node:crypto` (nodejs_compat: `createHash('sha256')`, `randomBytes`).                                                                                                                                                                                                      |
+| `ip-anonymize`, `obscenity`, `zod`, `jose` | bundled as they are (pure JS).                                                                                                                                                                                                                                             |
 
 ### 7.3 GameRoom DO (`edge/src/game/GameRoom.ts`, `new_sqlite_classes`)
+
 - **`init(params)`** is an RPC from the directory, the matchmaker or `/api/create_game`. It stores `meta` and constructs:
   `new GameServer({id, log, createdAt, gameConfig, creatorPersistentID, startsAt, publicGameType, matchmakingTeams, matchmakingClanTags}, edgeDeps)`
 - **`edgeDeps`:**
@@ -561,12 +594,14 @@ SELECT * FROM crate_opens WHERE id=?id; SELECT * FROM wallets WHERE user_id=?u;
 - **Instrumentation.** `performance.now()` around `endTurn` measures tick time; p50 and p99 are logged once at game end. Nothing is logged per turn.
 
 ### 7.4 LobbyDirectory DO (singleton, hibernating, `ctx.acceptWebSocket`)
+
 - **Scheduling.** It runs the ported `MapPlaylist` with injected land tiles and `ListingState`. It keeps **virtual** public lobbies (config plus `startsAt`) **only while at least one subscriber is connected**.
 - **Room creation.** The `GameRoom` is created with `init()` on the **first join request** for a virtual lobby. The Worker asks the directory to "materialize gameID" before forwarding the socket. Idle lobbies therefore cost no DO duration.
 - **Updates.** Rooms push to the directory by RPC on change only (join or leave, start, end). Subscribers get the existing lobby-list frames (`LobbyListWire`) with a `startsAt`.
 - **Timers.** One alarm per scheduled start; no polling. State lives in DO SQLite, so hibernation is safe.
 
 ### 7.5 Matchmaking DO (`idFromName(mode)` for `1v1`, `2v2`, `clanwars`; hibernating)
+
 - **Joining.** WS `/papi/matchmaking/join?mode=` carries a token in the first `join` frame; the DO verifies the JWT and requires an account.
 - **Queue.** Each entry holds `{publicId, userId, elo, joinedAt}`, stored in socket attachments plus DO SQLite. It broadcasts `queue-size`.
 - **Pairing.** It pairs by elo with a window that widens over the wait, on enqueue and on a 2 s alarm **only while the queue is non-empty**.
@@ -639,10 +674,12 @@ SELECT * FROM crate_opens WHERE id=?id; SELECT * FROM wallets WHERE user_id=?u;
 ## 10. What the owner does by hand, step by step
 
 Replace `<acct>` with your workers.dev subdomain throughout.
+
 - Production base: `https://frontliner.<acct>.workers.dev`
 - Dev base: `http://localhost:9000`
 
 ### 10.1 Cloudflare
+
 1. Sign up at dash.cloudflare.com (free, no card).
 2. Go to Workers & Pages and choose your **workers.dev subdomain** (`<acct>`).
 3. In the repo, run:
@@ -652,6 +689,7 @@ Replace `<acct>` with your workers.dev subdomain throughout.
 5. **API token** (My Profile, then API Tokens, then Create Token): use the template "Edit Cloudflare Workers" and add D1 Edit. This is the GitHub secret `CLOUDFLARE_API_TOKEN`. Also copy your Account ID into `CLOUDFLARE_ACCOUNT_ID`.
 
 ### 10.2 Discord application (login with Discord)
+
 1. Open https://discord.com/developers/applications and click **New Application**. Name it "Frontliner" and accept the developer terms (you do this yourself).
 2. Optionally, under **General Information**, set an icon and description. These are shown on the consent screen.
 3. Open **OAuth2** in the left menu:
@@ -664,6 +702,7 @@ Replace `<acct>` with your workers.dev subdomain throughout.
 5. The only scope used is `identify`. You do not need a bot or the URL generator.
 
 ### 10.3 Google OAuth client (login with Google)
+
 1. Open https://console.cloud.google.com and create a project named "Frontliner".
 2. Go to **APIs & Services**, then **OAuth consent screen** (now called "Google Auth Platform", then Branding / Audience / Data access):
    - **Branding:** app name "Frontliner", support email, developer contact email. Authorized domain: `workers.dev` is a public suffix and can't be verified, so leave it empty while you are on workers.dev; add your own domain later. **Skip the logo**, because uploading one triggers brand verification.
@@ -677,10 +716,12 @@ Replace `<acct>` with your workers.dev subdomain throughout.
    - Click Create. Copy the **Client ID** into the var `GOOGLE_CLIENT_ID` and the **Client secret** into `wrangler secret put GOOGLE_CLIENT_SECRET` and `.dev.vars`.
 
 ### 10.4 Keys and secrets
+
 1. `npx tsx scripts/frontliner/genJwtKey.ts` prints the private and public JWK. Run `wrangler secret put JWT_PRIVATE_JWK` with the private one and paste the public one into `[vars] JWT_PUBLIC_JWK`.
 2. Generate random 32-byte values (`openssl rand -base64 32`) for `COOKIE_SECRET`, `IP_HASH_SALT` and `VERIFIER_KEY`, and `wrangler secret put` each one. Put the same values in `edge/.dev.vars`, and check that `.dev.vars` is in `.gitignore`.
 
 ### 10.5 GitHub
+
 1. **Repo secrets:** `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `VERIFIER_KEY`, `ADMIN_TOKEN` (see the next step) and `BACKUP_AGE_PUBLIC_KEY`. **Repo variable:** `TURNSTILE_SITE_KEY`.
 2. **Backup key:** `age-keygen -o frontliner-backup.key` offline. Keep that file private and off GitHub; only the public key (`age1…`) goes into the secret.
 3. **Admin:** after your first login, run
@@ -688,6 +729,7 @@ Replace `<acct>` with your workers.dev subdomain throughout.
    For `ADMIN_TOKEN`, use an admin API key: a long random secret also set with `wrangler secret put ADMIN_API_KEY`. The admin routes accept either an admin JWT or this key.
 
 ### 10.6 Decisions to make (defaults in brackets)
+
 - Guests in prod: [allowed after Turnstile, anonymous, no credit]
 - Duplicate refund: [25 / 100 CAPS]
 - Premium pass price: [not for sale in season 1]
@@ -701,12 +743,14 @@ Replace `<acct>` with your workers.dev subdomain throughout.
 ## 11. Build plan (7 work packages, disjoint file ownership)
 
 **Order:**
+
 1. WP1 runs first.
 2. Then WP2, WP3, WP4 and WP5 run in parallel. WP5 uses only the frozen contracts from WP1.
 3. WP6 starts after WP1 and can run against stubs. It needs WP2 to WP5 for end-to-end tests.
 4. WP7 runs last.
 
 ### WP1: foundations, contracts, schema and go/no-go spike
+
 - **Owns:**
   - `edge/package.json`, `edge/wrangler.toml`, `edge/tsconfig.json`, `edge/vitest.config.ts`, `edge/.gitignore`
   - `edge/src/index.ts` (router mounting `routes/*.ts`; creates each route file as a stub returning 501), `edge/src/env.ts`, `edge/src/http.ts` (`json`, `error`, `requireUser`, `requireAdmin`, `checkOrigin`, rate-limit helper)
@@ -723,6 +767,7 @@ Replace `<acct>` with your workers.dev subdomain throughout.
   - **Spike on the deployed free plan:** a DO with `setInterval(100)` broadcasting about 200 B to 20 sockets for 45 minutes, with no eviction and no exceeded-CPU errors, recording `cpuTime` and the request and duration counters. A 24 MiB asset is served and `nodejs_compat` `createHash` works. **If the spike fails, write the F1 decision into `edge/README.md` before WP5 starts.**
 
 ### WP2: auth and profile
+
 - **Owns:** `edge/src/auth/*` (oauth, discord, google, sessions, jwt, cookies), `edge/src/routes/auth.ts`, `edge/src/routes/profile.ts`, `edge/src/core/userMe.ts`, `edge/src/core/cosmeticsJson.ts`, `scripts/frontliner/genJwtKey.ts`
 - **Accept:**
   - Signed JWTs parse with `TokenPayloadSchema`, and the Node `verifyClientToken` accepts them against `/papi/.well-known/jwks.json` (contract test).
@@ -732,6 +777,7 @@ Replace `<acct>` with your workers.dev subdomain throughout.
   - A manual login with real Discord and Google apps on workers.dev succeeds.
 
 ### WP3: economy, stats ingest and leaderboards
+
 - **Owns:** `edge/src/core/economy/*`, `edge/src/core/ingest.ts`, `edge/src/core/rating.ts`, `edge/src/routes/economy.ts`, `edge/src/routes/stats.ts`, `edge/src/routes/admin.ts`, `edge/src/routes/verifier.ts`, `edge/src/cron.ts`
 - **Accept:**
   - A double claim POST credits once.
@@ -746,6 +792,7 @@ Replace `<acct>` with your workers.dev subdomain throughout.
   - `/public/clans/skill` output fed to `rankClansBySkill` matches a hand-computed median.
 
 ### WP4: clans
+
 - **Owns:** `edge/src/core/clans.ts`, `edge/src/routes/clans.ts`, `edge/test/clans.test.ts`
 - **Accept:**
   - Every rule and scenario in `TestClanStore.ts`/`TestClanApi.ts` has a passing test against D1.
@@ -754,6 +801,7 @@ Replace `<acct>` with your workers.dev subdomain throughout.
   - `/reserved_clan_tags` lists every tag.
 
 ### WP5: src/server portability and the game DOs
+
 - **Owns:**
   - `src/server/*` (the refactor in §7.1: `GameServerDefaults.ts`, `GatekeeperTypes.ts`, `WinnerReplayTypes.ts`, `JoinFlow.ts`, `LobbyListWire.ts`, `MapPlaylist` injection, `ServerEnv` `JWT_ISSUER`)
   - `scripts/frontliner/genLandTiles.ts`, `edge/src/generated/*`
@@ -770,6 +818,7 @@ Replace `<acct>` with your workers.dev subdomain throughout.
   - Two accounts queuing 1v1 are matched into a room with `rankedType=1v1`.
 
 ### WP6: client integration
+
 - **Owns:**
   - `src/client/ApiBase.ts`, `src/client/ClientEnv.ts`, `src/client/Transport.ts` (only the `?gameID=` append), `src/client/AccountModal.ts`
   - `src/client/FrontlinerApi.ts`, `src/client/battlepass/*`, `src/client/ranked/*`, `src/client/clans/test/ClanTestMode.ts`, `src/client/ClanApi.ts` (createClan), `src/client/ClanModal.ts`
@@ -785,6 +834,7 @@ Replace `<acct>` with your workers.dev subdomain throughout.
   - Without the flag, the existing behaviour (dev test features) is unchanged.
 
 ### WP7: assets, CI, backups and the offline verifier
+
 - **Owns:** `scripts/frontliner/prepareAssets.ts`, `scripts/frontliner/verifyReplays.ts` (Node; imports `packages/engine/src/WinnerReplay.ts` read-only), `.github/workflows/{deploy,verify,backup}.yml`, `edge/README.md` (the runbook, including §10)
 - **Accept:**
   - prepareAssets produces a prerendered `index.html` carrying the bootstrap, and fails on files over 25 MiB.
@@ -796,6 +846,7 @@ Replace `<acct>` with your workers.dev subdomain throughout.
 ---
 
 ## 12. Risks
+
 1. **The 100 ms DO timer on free is unverified.** It is gated by the WP1 spike; the fallback is F1, then $5/month.
 2. **Deploys drop live games.** Mitigated by manual deploys behind the live-games gate.
 3. **Lone-voter ranked games**, where the loser quits, are credited only after the GitHub Actions verifier runs, which can take an hour or more. The UI shows "pending verification".

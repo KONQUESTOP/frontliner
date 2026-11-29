@@ -1,9 +1,14 @@
 import { assetUrl } from "@openfront/shared/AssetUrls";
+import {
+  rankedPlutonium,
+  trackDuplicatePlutonium,
+} from "@openfront/shared/FrontlinerRewards";
 import { css, html, LitElement, nothing, PropertyValues } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import { battlePassLabAvailable } from "../battlepass/OpenLab";
+import { rarityHostVars } from "../battlepass/Rarity";
 import { skinById } from "../battlepass/Skins";
-import { skinSwatch } from "../battlepass/SkinSwatch";
+import { skinSwatch, skinSwatchStyles } from "../battlepass/SkinSwatch";
 import { TEST_STATE_CHANGED, testState } from "../battlepass/TestState";
 import { translateText } from "../Translate";
 import {
@@ -243,8 +248,21 @@ export class RankedProgression extends LitElement {
     origin?: { x: number; y: number },
   ) {
     this.collectCaps(got.caps, origin);
-    const parts = got.skins.map((id) => this.skinName(id));
-    if (parts.length)
+    const lab = (key: string, params?: Record<string, string | number>) =>
+      translateText(`battle_pass_lab.${key}`, params);
+    const parts = got.skins.map((id) =>
+      got.duplicates.includes(id)
+        ? lab("duplicate_paid", {
+            name: this.skinName(id),
+            n: trackDuplicatePlutonium(id).toLocaleString(),
+          })
+        : this.skinName(id),
+    );
+    if (got.plutonium > 0) {
+      // Plutonium first, as the battle pass lists it.
+      parts.unshift(lab("n_plutonium", { n: got.plutonium.toLocaleString() }));
+      this.showToast(lab("claimed", { list: parts.join(" · ") }));
+    } else if (parts.length)
       this.showToast(t("claimed_skins", { list: parts.join(" · ") }));
   }
 
@@ -313,6 +331,18 @@ export class RankedProgression extends LitElement {
     return this.skinName(r.skinId);
   }
 
+  /** The level's reward, plus the Plutonium every 25th level pays on top. */
+  private levelLabel(level: number): string {
+    const label = this.rewardLabel(rankedReward(level));
+    const plutonium = rankedPlutonium(level);
+    return plutonium > 0
+      ? translateText("frontliner_store.with_plutonium", {
+          label,
+          amount: plutonium,
+        })
+      : label;
+  }
+
   private rarityLabel(r: RankedReward): string | null {
     if (r.type !== "skin") return null;
     const s = skinById(r.skinId);
@@ -338,8 +368,8 @@ export class RankedProgression extends LitElement {
         finale ? "finale" : ""
       }"
       ?disabled=${!ready}
-      title=${this.rewardLabel(r)}
-      aria-label=${`${t("level", { level })}: ${this.rewardLabel(r)}`}
+      title=${this.levelLabel(level)}
+      aria-label=${`${t("level", { level })}: ${this.levelLabel(level)}`}
       @click=${(e: Event) => this.claimOne(level, e)}
     >
       ${
@@ -495,7 +525,7 @@ export class RankedProgression extends LitElement {
       <span class="next-icon">${this.rewardIcon(r)}</span>
       <div class="next-text">
         <span class="next-kicker">${kicker}</span>
-        <span class="next-name">${this.rewardLabel(r)}</span>
+        <span class="next-name">${this.levelLabel(level)}</span>
         ${
           rarity
             ? html`<span
@@ -662,12 +692,14 @@ export class RankedProgression extends LitElement {
   }
 
   static styles = css`
+    ${rarityHostVars}
+    ${skinSwatchStyles}
     :host {
       --blue: #0084d1;
       --aqua: #3fa9f5;
       --gold: #facc15;
       --gold-soft: #fde68a;
-      --ember: #ff4d2e;
+      --ember: var(--r-epic);
       --card: rgb(255 255 255 / 0.04);
       --line: rgb(255 255 255 / 0.1);
       --muted: rgb(255 255 255 / 0.55);
@@ -942,7 +974,7 @@ export class RankedProgression extends LitElement {
       border-color: rgb(250 204 21 / 0.45);
       background: linear-gradient(
         135deg,
-        rgb(255 77 46 / 0.18),
+        rgb(179 92 255 / 0.18),
         rgb(250 204 21 / 0.08) 60%,
         rgb(0 0 0 / 0.2)
       );
@@ -988,8 +1020,8 @@ export class RankedProgression extends LitElement {
       color: #cbd5e1;
     }
     .rarity-tag.epic {
-      background: linear-gradient(90deg, #9f1239, #ff4d2e);
-      color: #fff1ec;
+      background: linear-gradient(90deg, var(--r-epic-deep), var(--r-epic));
+      color: #fff;
     }
 
     /* Reward icons */
@@ -1011,8 +1043,8 @@ export class RankedProgression extends LitElement {
       border-radius: 10px;
     }
     .ri-skin.epic {
-      border-color: var(--ember);
-      box-shadow: 0 0 12px rgb(255 77 46 / 0.6);
+      border-color: var(--r-epic);
+      box-shadow: 0 0 12px rgb(179 92 255 / 0.6);
     }
 
     /* Reward track */
@@ -1161,21 +1193,21 @@ export class RankedProgression extends LitElement {
       transform: translateY(-3px);
       box-shadow: 0 0 22px rgb(250 204 21 / 0.5);
     }
-    /* Level 100: the gold-framed epic finale. */
+    /* Level 100: the violet-framed epic finale. */
     .tile.finale {
       width: 112px;
       height: 132px;
-      border: 2px solid #ffcf40;
+      border: 2px solid var(--r-epic);
       background:
         radial-gradient(
           circle at 50% 40%,
-          rgb(255 77 46 / 0.35),
+          rgb(179 92 255 / 0.35),
           transparent 70%
         ),
-        linear-gradient(170deg, #3a0d08, #140504);
+        linear-gradient(170deg, #2a0f45, #10061d);
       box-shadow:
-        0 0 18px rgb(255 207 64 / 0.45),
-        inset 0 0 18px rgb(255 77 46 / 0.35);
+        0 0 18px rgb(179 92 255 / 0.45),
+        inset 0 0 18px rgb(179 92 255 / 0.35);
       animation: finale-glow 2s ease-in-out infinite;
     }
     .tile.finale.locked {
@@ -1190,8 +1222,13 @@ export class RankedProgression extends LitElement {
       top: -10px;
       padding: 1px 8px;
       border-radius: 999px;
-      background: linear-gradient(90deg, #b7791f, #ffcf40, #b7791f);
-      color: #2a1900;
+      background: linear-gradient(
+        90deg,
+        var(--r-epic-deep),
+        var(--r-epic),
+        var(--r-epic-deep)
+      );
+      color: #fff;
       font-size: 9px;
       font-weight: 900;
       letter-spacing: 0.08em;
@@ -1327,10 +1364,10 @@ export class RankedProgression extends LitElement {
     }
     @keyframes finale-glow {
       50% {
-        border-color: #fff1b8;
+        border-color: var(--r-epic-light);
         box-shadow:
-          0 0 30px rgb(255 207 64 / 0.7),
-          inset 0 0 24px rgb(255 77 46 / 0.5);
+          0 0 30px rgb(179 92 255 / 0.7),
+          inset 0 0 24px rgb(179 92 255 / 0.5);
       }
     }
     @keyframes float {

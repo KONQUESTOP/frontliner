@@ -104,6 +104,8 @@ export class CrateAudio {
   private live = new Set<AudioScheduledSourceNode>();
   private lastTick = 0;
   private disposed = false;
+  /** A context made inside another click (adopt()), used instead of a new one. */
+  private adopted: Ctx | null = null;
   private count = 0;
   private log: string[] = [];
 
@@ -117,6 +119,28 @@ export class CrateAudio {
     if (this.disposed) return;
     this.safely(() => {
       if (this.volume() > 0) this.ensure();
+      this.resume();
+    });
+  }
+
+  /**
+   * The one exception to "only the Open click": the Battle Pass nav click
+   * makes an AudioContext inside its own gesture (OpenLab.ts, before the lab's
+   * chunk loads) and the lab hands it here for the vault doors' cue. Same
+   * volume rules as every crate cue: muted, it is closed at once.
+   */
+  adopt(ctx: Ctx): void {
+    if (this.disposed || this.ctx) {
+      void ctx.close().catch(() => undefined);
+      return;
+    }
+    this.safely(() => {
+      if (this.volume() <= 0) {
+        void ctx.close().catch(() => undefined);
+        return;
+      }
+      this.adopted = ctx;
+      this.ensure();
       this.resume();
     });
   }
@@ -147,6 +171,43 @@ export class CrateAudio {
   }
 
   // --- Cues ---------------------------------------------------------------------
+
+  /**
+   * The Battle Pass vault doors: a latch thud, a short metal clank, then the
+   * doors' pneumatic hiss and a faint shimmer as they part, `partIn` seconds
+   * from now. Only on a running context: a suspended one would sound late.
+   */
+  vaultOpen(partIn: number): void {
+    if (this.ctx?.state !== "running") return;
+    const latchLead = 0.12;
+    this.play(
+      "vault-open",
+      (_ctx, t) => {
+        const part = t + latchLead;
+        this.tone("sine", 120, t, 0.24, 0.3, { to: 45, attack: 0.003 });
+        this.noise(t, 0.1, 0.1, "lowpass", 600, 150, 0.8);
+        [262, 593, 957, 1371].forEach((f, i) =>
+          this.tone(
+            i % 2 ? "triangle" : "square",
+            f,
+            t + 0.02,
+            0.26 - i * 0.04,
+            0.022,
+            {
+              attack: 0.002,
+              lowpass: 3500,
+              send: 0.3,
+            },
+          ),
+        );
+        this.noise(part, 0.55, 0.07, "bandpass", 400, 2400, 0.7);
+        this.noise(part, 0.4, 0.022, "highpass", 5200, 2600, 0.7);
+        this.chime(part + 0.04, 1568, 0.022);
+        this.chime(part + 0.1, 2093, 0.014);
+      },
+      Math.max(0, partIn - latchLead),
+    );
+  }
 
   /** The ticket slides in (a paper swish). */
   ticketIn(): void {
@@ -432,6 +493,8 @@ export class CrateAudio {
     this.ctx = null;
     this.riserGain = null;
     this.riserNodes = [];
+    if (this.adopted) void this.adopted.close().catch(() => undefined);
+    this.adopted = null;
     if (!ctx) return;
     this.safely(() => {
       const now = ctx.currentTime;
@@ -471,8 +534,9 @@ export class CrateAudio {
       globalThis.AudioContext ??
       (globalThis as unknown as { webkitAudioContext?: typeof AudioContext })
         .webkitAudioContext;
-    if (!Ctor) return null;
-    const ctx = new Ctor();
+    const ctx = this.adopted ?? (Ctor ? new Ctor() : null);
+    this.adopted = null;
+    if (!ctx) return null;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.knee.value = 8;

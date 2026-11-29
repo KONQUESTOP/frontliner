@@ -228,8 +228,13 @@ export class MapRenderer {
       patternData,
     );
   }
-  setPlayerSkin(smallID: number, url: string | null, tiled = false): void {
-    this.renderer?.setPlayerSkin(smallID, url, tiled);
+  setPlayerSkin(
+    smallID: number,
+    url: string | null,
+    tiled = false,
+    molten = false,
+  ): void {
+    this.renderer?.setPlayerSkin(smallID, url, tiled, molten);
   }
   initSkinAtlas(urls: readonly string[]): void {
     this.renderer?.initSkinAtlas(urls);

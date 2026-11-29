@@ -21,7 +21,7 @@ import {
   PALETTE_SIZE,
   type SpiralSink,
 } from "../render/gl/utils/PlayerPalette";
-import type { PlayerStatic } from "../render/types";
+import type { PlayerState, PlayerStatic } from "../render/types";
 import { themeProvider } from "../theme/ThemeProvider";
 import type { UserSettings } from "../UserSettings";
 import { applyReplayEffects } from "./ReplayEffects";
@@ -48,6 +48,10 @@ export class ReplayAppearance {
   private legendary: number[] = [];
   /** Frames since the legendary aura was last pushed. */
   private legendaryFrames = 0;
+  /** The last frame's players (smallID -> state), for who is still alive. */
+  private framePlayers: ReadonlyMap<number, PlayerState> | null = null;
+  /** Whether the pass currently has a non-empty set. */
+  private legendaryPushed = false;
 
   constructor(
     /** The replay's player dictionary. Grows as appends arrive. */
@@ -158,6 +162,7 @@ export class ReplayAppearance {
         p.smallID,
         this._palette.skins.get(p.smallID) ?? null,
         isDevTestSkin(name),
+        isDevLegendarySkin(name),
       );
       if (isDevLegendarySkin(name)) this.legendary.push(p.smallID);
     }
@@ -168,21 +173,37 @@ export class ReplayAppearance {
    * Push the legendary gold aura (dev only), like
    * WebGLFrameBuilder.syncLegendaryGlow: the pass rebuilds the aura from the
    * tile owners on each push, so re-push every few frames (and after a seek)
-   * to follow the territory. Called by the viewer on each frame.
+   * to follow the territory. Called by the viewer on each frame with that
+   * frame's players: as live, eliminated players are left out, and once none
+   * is alive the pass is switched off (null) instead of rebuilding an empty
+   * mask every few frames.
    */
-  syncLegendaryGlow(force = false): void {
+  syncLegendaryGlow(
+    force = false,
+    players: ReadonlyMap<number, PlayerState> | null = this.framePlayers,
+  ): void {
+    this.framePlayers = players;
     const view = this.view;
     if (view === null) return;
-    if (this.legendary.length === 0) {
-      if (force) view.updateLegendaryGlow(null);
+    const alive = this.legendary.filter(
+      (id) => players?.get(id)?.isAlive ?? true,
+    );
+    if (alive.length === 0) {
+      if (force || this.legendaryPushed) view.updateLegendaryGlow(null);
+      this.legendaryPushed = false;
       return;
     }
-    if (!force && ++this.legendaryFrames < LEGENDARY_GLOW_REFRESH_FRAMES)
+    if (
+      !force &&
+      this.legendaryPushed &&
+      ++this.legendaryFrames < LEGENDARY_GLOW_REFRESH_FRAMES
+    )
       return;
     this.legendaryFrames = 0;
     const set = new Uint8Array(PALETTE_SIZE);
-    for (const id of this.legendary) if (id < set.length) set[id] = 1;
+    for (const id of alive) if (id < set.length) set[id] = 1;
     view.updateLegendaryGlow(set);
+    this.legendaryPushed = true;
   }
 
   /** Trail, structure and railroad effects, and spiral nuke trails. */

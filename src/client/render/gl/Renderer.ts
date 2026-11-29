@@ -53,6 +53,7 @@ import { RangeCirclePass } from "./passes/RangeCirclePass";
 import { SAMRadiusPass } from "./passes/SamRadiusPass";
 import { SelectionBoxPass } from "./passes/SelectionBoxPass";
 import {
+  SKIN_MODE_MOLTEN,
   SKIN_MODE_STAMP,
   SKIN_MODE_TILED,
   SkinAtlasArray,
@@ -153,10 +154,15 @@ export class GPURenderer {
   private coordinateGridPass: CoordinateGridPass;
   private spawnOverlayPass: SpawnOverlayPass;
   private smallPlayerGlowPass: SmallPlayerGlowPass;
-  // The same aura pass, tuned gold, around legendary-skin players. Created on
-  // the first non-null push (dev-only test skins), so other builds never pay
-  // for its programs and render targets.
+  // The same aura pass with the lava composite (border glow + two circling
+  // lights) around legendary-skin players. Created on the first non-null
+  // push, so games without a legendary skin never pay for its programs and
+  // render targets.
   private legendaryGlowPass: SmallPlayerGlowPass | null = null;
+  // The lava lights circle each player's name location: the last names map
+  // pushed (a long-lived map, see GameView) and player id -> smallID.
+  private lastNames: ReadonlyMap<string, NameEntry> | null = null;
+  private smallIDByPlayerID = new Map<string, number>();
   private inSpawnPhase = false;
 
   // Map-layer passes keyed by layer id, drawn between terrain and territory.
@@ -356,7 +362,7 @@ export class GPURenderer {
 
     // --- Skin atlas (TEXTURE_2D_ARRAY of PNG layers) + per-player layer map ---
     // RG8UI, 2 bytes per player: R = layer + 1 (0 = no skin), G = skin mode
-    // (SKIN_MODE_STAMP or SKIN_MODE_TILED, see territory.frag.glsl).
+    // (SKIN_MODE_STAMP, _TILED or _MOLTEN, see territory.frag.glsl).
     this.skinLayerCpu = new Uint8Array(palW * 2);
     this.skinLayerTex = createTexture2D(gl, {
       width: palW,
@@ -658,6 +664,7 @@ export class GPURenderer {
 
     for (const p of header.players) {
       if (p.team !== null) this.playerTeams.set(p.smallID, p.team);
+      this.smallIDByPlayerID.set(p.id, p.smallID);
     }
     // Team mode = any player has a team. Drives skin tint behavior:
     // FFA shows raw skin colors; teams multiply skin by team primary color.
@@ -797,6 +804,7 @@ export class GPURenderer {
     this.namePass.addPlayers(players, this.paletteData);
     for (const p of players) {
       if (p.team !== null) this.playerTeams.set(p.smallID, p.team);
+      this.smallIDByPlayerID.set(p.id, p.smallID);
     }
     // Renderer was constructed with players: [] (real list arrives via this
     // method), so team mode must be re-evaluated whenever new players arrive
@@ -897,9 +905,15 @@ export class GPURenderer {
    * still decoding the layer renders transparent (zero-init) until decode
    * completes. `tiled` draws the image as a seamless texture repeated over the
    * whole territory (SKIN_PX_PER_TILE image px per tile, smooth sampling)
-   * instead of one 1 px = 1 tile stamp around the spawn.
+   * instead of one 1 px = 1 tile stamp around the spawn. `molten` (tiled
+   * only) draws it as the legendary's molten rock.
    */
-  setPlayerSkin(smallID: number, url: string | null, tiled = false): void {
+  setPlayerSkin(
+    smallID: number,
+    url: string | null,
+    tiled = false,
+    molten = false,
+  ): void {
     let layer = -1;
     if (url !== null) {
       layer = this.skinAtlas.getLayer(url);
@@ -907,7 +921,11 @@ export class GPURenderer {
     }
     this.skinLayerCpu[smallID * 2] = layer + 1;
     this.skinLayerCpu[smallID * 2 + 1] =
-      url !== null && tiled ? SKIN_MODE_TILED : SKIN_MODE_STAMP;
+      url === null || !tiled
+        ? SKIN_MODE_STAMP
+        : molten
+          ? SKIN_MODE_MOLTEN
+          : SKIN_MODE_TILED;
     this.uploadSkinLayerTex();
   }
 
@@ -949,6 +967,8 @@ export class GPURenderer {
     statusData?: Map<number, PlayerStatusData>,
   ): void {
     this.namePass.updateNames(names, players, snap, statusData);
+    this.lastNames = names;
+    this.pushLegendaryCentres();
 
     // Extract local player's allies + teammates for SAM radius coloring
     if (this.localPlayerID > 0) {
@@ -1127,6 +1147,17 @@ export class GPURenderer {
       this.settings.legendaryGlow,
     );
     this.legendaryGlowPass.update(set);
+    this.pushLegendaryCentres();
+  }
+
+  // Name locations -> the centres the legendary lava lights circle.
+  private pushLegendaryCentres(): void {
+    const pass = this.legendaryGlowPass;
+    if (pass === null || this.lastNames === null) return;
+    for (const [id, n] of this.lastNames) {
+      const sid = this.smallIDByPlayerID.get(id);
+      if (sid !== undefined) pass.setCentre(sid, n.x, n.y, n.size);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1397,7 +1428,7 @@ export class GPURenderer {
     if (pe.structure) this.structureLevelPass.draw(cam, zoom);
     // Small-player glow draws after structures so buildings can't hide it.
     this.smallPlayerGlowPass.draw(cam);
-    this.legendaryGlowPass?.draw(cam);
+    this.legendaryGlowPass?.draw(cam, zoom);
     if (pe.bar) this.barPass.draw(cam);
     this.updateSelectionBox();
     this.selectionBoxPass.draw(cam, this.frameTick);

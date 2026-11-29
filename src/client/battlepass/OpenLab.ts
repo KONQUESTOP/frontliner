@@ -1,6 +1,7 @@
 import { GameEnv } from "@openfront/shared/configuration/Env";
 import { ClientEnv } from "../ClientEnv";
 import { isFrontlinerApi } from "../FrontlinerFlag";
+import { UserSettings } from "../UserSettings";
 
 // Small on purpose: the nav bars import this, so the homepage chunk only gets
 // these few lines; the lab itself loads on the first click.
@@ -29,6 +30,36 @@ export function crateDevHooksEnabled(): boolean {
   return isDevBuild();
 }
 
+/**
+ * The vault doors' sound needs an AudioContext made inside the nav click
+ * itself (browsers only start audio from a user gesture), so it is made here,
+ * before the lab's chunk loads, and handed to the lab (CrateAudio.adopt).
+ * None when sound is off or motion is reduced (no doors, so no door sound).
+ */
+function gestureAudioContext(): AudioContext | null {
+  try {
+    const settings = new UserSettings();
+    if (
+      settings.audioVolume("master") <= 0 ||
+      settings.audioVolume("effects") <= 0
+    )
+      return null;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+      return null;
+    const Ctor =
+      globalThis.AudioContext ??
+      (globalThis as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    return Ctor ? new Ctor() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function openBattlePassLabLazy(): void {
-  void import("./BattlePassLab").then((m) => m.openBattlePassLab());
+  if (document.querySelector("bp-test-lab")) return;
+  const audioContext = gestureAudioContext();
+  void import("./BattlePassLab")
+    .then((m) => m.openBattlePassLab({ audioContext }))
+    .catch(() => void audioContext?.close().catch(() => undefined));
 }

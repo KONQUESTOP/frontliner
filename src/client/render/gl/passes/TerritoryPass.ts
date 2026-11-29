@@ -44,6 +44,8 @@ export class TerritoryPass {
   private uTerritoryAlpha: WebGLUniformLocation;
   private uAltFillAlpha: WebGLUniformLocation;
   private uTiledSkinAlpha: WebGLUniformLocation;
+  /** The molten skin's ember clock (null if the shader optimised it out). */
+  private uTime: WebGLUniformLocation | null;
   private highlightOwner = 0;
   private isTeamMode = false;
 
@@ -191,6 +193,7 @@ export class TerritoryPass {
       this.program,
       "uTiledSkinAlpha",
     )!;
+    this.uTime = gl.getUniformLocation(this.program, "uTime");
 
     gl.useProgram(this.program);
     gl.uniform1i(gl.getUniformLocation(this.program, "uTileTex"), 0);
@@ -471,6 +474,8 @@ export class TerritoryPass {
     gl.uniform1f(this.uSaturation, mo.territorySaturation);
     gl.uniform1f(this.uTerritoryAlpha, mo.territoryAlpha);
     gl.uniform1f(this.uTiledSkinAlpha, mo.tiledSkinAlpha);
+    // Wrapped so the float keeps its precision over a long game.
+    gl.uniform1f(this.uTime, (performance.now() / 1000) % 3600);
     gl.uniform1f(this.uAltFillAlpha, this.settings.altView.fillAlpha);
 
     gl.activeTexture(gl.TEXTURE0);

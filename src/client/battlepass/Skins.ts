@@ -9,9 +9,10 @@
 // what a player sees in the menus is what their territory looks like.
 //
 // Tiers: commons are deliberately plain (stripes, grid, dots, checker),
-// rares are richer multi-colour patterns, the epic is the ranked level 100
-// reward only, and the legendary comes only from the Frontliner Pass level
-// 100 reward or the 1% crate roll.
+// rares are richer multi-colour patterns, the epic (Sovereign Aurum) comes
+// from ranked level 100 or a common crate's 1% bonus roll, and the legendary
+// (Molten Core) from the Frontliner Pass level 100 or a rare crate's 1% roll.
+// Both are also sold in the daily store for Plutonium.
 
 import {
   FRONTLINER_SKINS,
@@ -59,9 +60,9 @@ const ACCENTS: Readonly<Record<string, string>> = {
   argyle_diamond: "#9a6be0", // Argyle
   topo_contour: "#c9b27a", // Topographic
   // Epic
-  inferno_vanguard: "#ff6a1a", // Molten Core
-  // Legendary
   sovereign_aurum: "#ffcf40", // Sovereign Aurum
+  // Legendary
+  inferno_vanguard: "#ff6a1a", // Molten Core
 };
 
 /** Every catalog skin, in catalog order. */
@@ -77,12 +78,13 @@ export function skinById(id: string): TestSkin | undefined {
   return TEST_SKINS.find((s) => s.id === id);
 }
 
-/** The one legendary skin: Frontliner Pass level 100, or 1% of any crate. */
+/** The one legendary skin: Frontliner Pass level 100, or 1% of a rare crate. */
 export const LEGENDARY_SKIN_ID = CATALOG_LEGENDARY_SKIN_ID;
 
 /**
  * A crate's drop pool: the skins of that rarity, minus ranked-only ones.
- * skinPool("legendary") is the 1% roll's skin; no crate pool is epic.
+ * skinPool("epic") / skinPool("legendary") are the common / rare crate's 1%
+ * bonus skin; no crate's own pool is epic or legendary.
  */
 export function skinPool(rarity: SkinRarity): readonly TestSkin[] {
   return TEST_SKINS.filter((s) => s.rarity === rarity && !s.rankedOnly);

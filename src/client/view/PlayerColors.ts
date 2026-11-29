@@ -40,8 +40,8 @@ export function resolvePlayerColors(
           cosmetics.color?.color ?? palette?.primaryColor ?? themed.toHex(),
         )
       : themed;
-  // Dev: a legendary battle-pass test skin gets a gold border line (its
-  // glowing aura is drawn by the renderer's legendary glow pass).
+  // The legendary catalog skin gets a molten-orange border line (its
+  // lava aura is drawn by the renderer's legendary glow pass).
   if (isDevLegendarySkin(cosmetics.skin?.name)) {
     return { territory, border: colord(LEGENDARY_BORDER_COLOR) };
   }

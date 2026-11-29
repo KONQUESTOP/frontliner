@@ -6,16 +6,19 @@
 import {
   catalogSkin,
   cratePoolSkins,
+  EPIC_SKIN_ID,
   FRONTLINER_SKINS,
   LEGENDARY_SKIN_ID,
 } from "@openfront/shared/FrontlinerCatalog";
 import {
+  BONUS_PPM,
   BP_MAX_LEVEL,
   BP_XP_PER_LEVEL,
+  CRATE_BONUS,
+  CRATE_ODDS,
   drawCrateRandoms,
   gameBattlePassXp,
   gameRankedXp,
-  LEGENDARY_PPM,
   levelForXp,
   NOTHING_PPM,
   passReward,
@@ -36,7 +39,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { renderSeed } from "../../../scripts/frontliner/genSeed";
-import { skinPool, TEST_SKINS } from "../../../src/client/battlepass/Skins";
+import {
+  skinById,
+  skinPool,
+  TEST_SKINS,
+} from "../../../src/client/battlepass/Skins";
 import {
   BattlePassTestState,
   MAX_LEVEL as CLIENT_BP_MAX,
@@ -46,6 +53,7 @@ import {
 } from "../../../src/client/battlepass/TestState";
 import {
   RANKED_COMMON_SKINS as CLIENT_RANKED_SKINS,
+  RANKED_EPIC_SKIN as CLIENT_RANKED_EPIC,
   RANKED_MAX_LEVEL as CLIENT_RANKED_MAX,
   RANKED_XP_PER_LEVEL as CLIENT_RANKED_XP,
   rankedReward as clientRankedReward,
@@ -166,6 +174,20 @@ describe("catalog matches the client", () => {
       }
     }
     expect(catalogSkin(LEGENDARY_SKIN_ID)?.rarity).toBe("legendary");
+    expect(catalogSkin(EPIC_SKIN_ID)?.rarity).toBe("epic");
+  });
+
+  it("the tier swap: Molten Core is the legendary, Sovereign Aurum the epic", () => {
+    expect(LEGENDARY_SKIN_ID).toBe("inferno_vanguard");
+    expect(EPIC_SKIN_ID).toBe("sovereign_aurum");
+    expect(skinById(LEGENDARY_SKIN_ID)?.rarity).toBe("legendary");
+    expect(skinById(EPIC_SKIN_ID)?.rarity).toBe("epic");
+    expect(CLIENT_RANKED_EPIC).toBe(EPIC_SKIN_ID);
+    expect(CRATE_BONUS).toEqual({
+      common: { skinId: EPIC_SKIN_ID, rarity: "epic" },
+      rare: { skinId: LEGENDARY_SKIN_ID, rarity: "legendary" },
+    });
+    expect(CRATE_ODDS).toEqual({ nothing: 0.5, bonus: 0.01, sameRarity: 0.49 });
   });
 
   it("server and client agree on the outcome class at every threshold", () => {
@@ -174,9 +196,9 @@ describe("catalog matches the client", () => {
       1,
       NOTHING_PPM - 1,
       NOTHING_PPM,
-      NOTHING_PPM + LEGENDARY_PPM - 1,
+      NOTHING_PPM + BONUS_PPM - 1,
     ];
-    points.push(NOTHING_PPM + LEGENDARY_PPM, ROLL_RANGE - 1, 123_456, 777_777);
+    points.push(NOTHING_PPM + BONUS_PPM, ROLL_RANGE - 1, 123_456, 777_777);
     for (const kind of ["common", "rare"] as const) {
       for (const ppm of points) {
         const server = rollCrateOutcome(kind, ppm, 0);
@@ -199,29 +221,33 @@ describe("catalog matches the client", () => {
 
 describe("crate odds over 10^6 seeded rolls", () => {
   for (const kind of ["common", "rare"] as const) {
-    it(`${kind} crate: 50 / 1 / 49 %`, () => {
+    const bonusRarity = kind === "common" ? "epic" : "legendary";
+    const never = kind === "common" ? "legendary" : "epic";
+    it(`${kind} crate: 50% nothing / 49% ${kind} / 1% ${bonusRarity}, never ${never}`, () => {
       const words = seededWords(kind === "common" ? 0x5eed : 0xc0ffee);
       const N = 1_000_000;
       let nothing = 0;
-      let legendary = 0;
+      let bonus = 0;
       let same = 0;
-      let epic = 0;
+      let forbidden = 0;
       const perSkin = new Map<string, number>();
       for (let i = 0; i < N; i++) {
         const { rollPpm, pickInt } = drawCrateRandoms(kind, words);
         const out = rollCrateOutcome(kind, rollPpm, pickInt);
-        if (out.kind === "skin" && out.rarity === "epic") epic++;
+        if (out.kind === "skin" && out.rarity === never) forbidden++;
         if (out.kind === "nothing") nothing++;
-        else if (out.skinId === LEGENDARY_SKIN_ID) legendary++;
-        else {
+        else if (out.rarity === bonusRarity) {
+          bonus++;
+          expect(out.skinId).toBe(CRATE_BONUS[kind].skinId);
+        } else {
           same++;
           expect(out.rarity).toBe(kind);
           perSkin.set(out.skinId, (perSkin.get(out.skinId) ?? 0) + 1);
         }
       }
-      expect(epic).toBe(0);
+      expect(forbidden).toBe(0);
       expect(Math.abs(nothing / N - 0.5)).toBeLessThanOrEqual(0.002);
-      expect(Math.abs(legendary / N - 0.01)).toBeLessThanOrEqual(0.0005);
+      expect(Math.abs(bonus / N - 0.01)).toBeLessThanOrEqual(0.0005);
       expect(Math.abs(same / N - 0.49)).toBeLessThanOrEqual(0.002);
       // Every pool skin is picked evenly (within 3% of its share).
       const pool = cratePoolSkins(kind);
@@ -231,7 +257,8 @@ describe("crate odds over 10^6 seeded rolls", () => {
           Math.abs(perSkin.get(s.id)! / same - 1 / pool.length),
         ).toBeLessThan(0.03 / pool.length);
       }
-    });
+      // 10^6 rolls: well under a second alone, but give a loaded CI room.
+    }, 30_000);
   }
 
   it("uniformInt rejects the biased tail", () => {

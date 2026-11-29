@@ -57,6 +57,10 @@ import {
   sessionUncertain,
   userAuth,
 } from "./Auth";
+import {
+  sandboxOwnsExtra,
+  sandboxOwnsSkin,
+} from "./battlepass/SandboxOwnership";
 import { ClientEnv } from "./ClientEnv";
 import {
   cardItemName,
@@ -1634,10 +1638,11 @@ function cosmeticsJsonUrl(cohort: string | null): string {
 }
 
 // Dev builds only: the battle-pass test skins (packages/shared/TestSkins.ts)
-// are always in the catalog, owned, and sent at join, so they can be equipped
-// from the Inventory and seen in game without the account API. Never with
-// FRONTLINER_API: there the edge's /cosmetics.json and the account's flares
-// say what is owned.
+// are always in the catalog, and the ones the Battle pass sandbox owns
+// (crates, claims, host grants: sandboxOwnsSkin) count as owned and are sent
+// at join without the account API. A test skin the sandbox doesn't own is
+// locked like any other. Never with FRONTLINER_API: there the edge's
+// /cosmetics.json and the account's flares say what is owned.
 export function devTestSkinsEnabled(): boolean {
   if (isFrontlinerApi()) return false;
   try {
@@ -1678,11 +1683,21 @@ function withDevTestSkins(cosmetics: Cosmetics): Cosmetics {
 
 /**
  * A Frontliner flag or crown everyone may send without a flare: the free
- * prototype items, and in dev every prototype item (as the test skins).
+ * prototype items, and in dev the ones the Battle pass sandbox's progress
+ * unlocks (as the test skins).
  */
 function extraNeedsNoFlare(kind: "flag" | "crown", id: string): boolean {
   if (isFreeExtra(kind, id)) return true;
-  return devTestSkinsEnabled() && catalogExtra(kind, id) !== undefined;
+  return (
+    devTestSkinsEnabled() &&
+    catalogExtra(kind, id) !== undefined &&
+    sandboxOwnsExtra(kind, id)
+  );
+}
+
+/** Dev only: a test skin the Battle pass sandbox owns this session. */
+function devOwnedTestSkin(name: string): boolean {
+  return devTestSkinsEnabled() && isTestSkin(name) && sandboxOwnsSkin(name);
 }
 
 /**
@@ -2019,7 +2034,7 @@ function skinRelationship(
   userMeResponse: UserMeResponse | false,
   affiliateCode: string | null,
 ): "owned" | "purchasable" | "blocked" {
-  if (devTestSkinsEnabled() && isTestSkin(skin.name)) return "owned";
+  if (devOwnedTestSkin(skin.name)) return "owned";
   return cosmeticRelationship(
     {
       wildcardFlare: "skin:*",
@@ -2477,9 +2492,10 @@ export async function getPlayerCosmeticsRefs(): Promise<PlayerCosmeticRefs> {
   let skinDenied = false;
   if (skinName) {
     const skin = cosmetics?.skins?.[skinName];
-    if (devTestSkinsEnabled() && isTestSkin(skinName)) {
-      // Dev test skin: owned by everyone in dev, no profile or flares needed
-      // (the dev server accepts it too, see src/server/Privilege.ts).
+    if (devOwnedTestSkin(skinName)) {
+      // Dev test skin the sandbox owns: no profile or flares needed (the dev
+      // server accepts it too, see src/server/Privilege.ts). One it doesn't
+      // own falls through and, with no account, is kept but not sent.
     } else if (!skin) {
       skinName = undefined;
       if (catalogIsAuthoritative) {
@@ -2608,7 +2624,7 @@ export async function getPlayerCosmetics(): Promise<PlayerCosmetics> {
     }
   }
 
-  if (refs.skinName && devTestSkinsEnabled() && isTestSkin(refs.skinName)) {
+  if (refs.skinName && devOwnedTestSkin(refs.skinName)) {
     result.skin = { name: refs.skinName, url: testSkinUrl(refs.skinName) };
   } else if (refs.skinName && cosmetics) {
     const skin = cosmetics.skins?.[refs.skinName];

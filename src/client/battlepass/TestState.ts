@@ -1,13 +1,24 @@
 import type { Wallet } from "@openfront/shared/FrontlinerApiSchemas";
 import {
+  catalogExtra,
+  extraUnlocked,
+} from "@openfront/shared/FrontlinerCosmetics";
+import {
+  BONUS_PPM,
   BP_MAX_LEVEL,
   BP_XP_PER_LEVEL,
+  crateBonusSkin,
+  NOTHING_PPM,
+  passPlutonium,
+  trackDuplicatePlutonium,
+  ROLL_RANGE,
   passReward as sharedPassReward,
   type PassReward as SharedPassReward,
 } from "@openfront/shared/FrontlinerRewards";
 import { isFrontlinerApi } from "../FrontlinerFlag";
 import { CrateKind } from "./CrateArt";
-import { LEGENDARY_SKIN_ID, skinPool, TEST_SKINS } from "./Skins";
+import { registerSandboxOwnership } from "./SandboxOwnership";
+import { skinPool, TEST_SKINS } from "./Skins";
 
 // The battle pass state, in one of two modes:
 //
@@ -66,15 +77,19 @@ function randomUnit(): number {
   return buf[0] / 2 ** 32;
 }
 
-/** The exact odds shown to players. No hidden weighting anywhere. */
-export const NOTHING_CHANCE = 0.5;
-export const LEGENDARY_CHANCE = 0.01;
+/** The exact odds shown to players (FrontlinerRewards). No hidden weighting. */
+export const NOTHING_CHANCE = NOTHING_PPM / ROLL_RANGE;
+/** The 1% bonus band: the epic in a common crate, the legendary in a rare one. */
+export const BONUS_CHANCE = BONUS_PPM / ROLL_RANGE;
+/** @deprecated The bonus band is not always the legendary: use BONUS_CHANCE. */
+export const LEGENDARY_CHANCE = BONUS_CHANCE;
 
 /**
- * The crate odds, exactly as shown: 50% nothing, 1% the legendary skin, and
- * 49% one skin picked evenly from the crate's own pool (common crates drop
- * common skins, rare crates rare ones). The opening animation's teasing is
- * purely visual and never changes this result.
+ * The crate odds, exactly as shown: 50% nothing, 1% the crate's bonus skin
+ * (a common crate the epic, a rare crate the legendary), and 49% one skin
+ * picked evenly from the crate's own pool (common crates drop common skins,
+ * rare crates rare ones). The opening animation's teasing is purely visual
+ * and never changes this result.
  */
 export function rollCrateOutcome(
   kind: CrateKind,
@@ -82,8 +97,8 @@ export function rollCrateOutcome(
 ): CrateOutcome {
   const r = rand();
   if (r < NOTHING_CHANCE) return { kind: "nothing" };
-  if (r < NOTHING_CHANCE + LEGENDARY_CHANCE)
-    return { kind: "skin", skinId: LEGENDARY_SKIN_ID };
+  if (r < NOTHING_CHANCE + BONUS_CHANCE)
+    return { kind: "skin", skinId: crateBonusSkin(kind) };
   const pool = skinPool(kind);
   const skin =
     pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))];
@@ -104,7 +119,14 @@ export interface ClaimResult {
   caps: number;
   common: number;
   rare: number;
+  /**
+   * Plutonium the claim paid: the levels' (passPlutonium), any earlier
+   * claimed level's still owed, and duplicate skins' (their store price).
+   */
+  plutonium: number;
   skins: string[];
+  /** Those of `skins` that were already owned. */
+  duplicates: string[];
 }
 
 const claimKey = (track: Track, level: number) => `${track}:${level}`;
@@ -123,6 +145,8 @@ export class BattlePassTestState extends EventTarget {
   xp = 0;
   hasPremium = false;
   caps = 0;
+  /** The earn-only store currency some pass levels pay. */
+  plutonium = 0;
   commonTickets = 0;
   rareTickets = 0;
   private readonly claimed = new Set<string>();
@@ -209,20 +233,36 @@ export class BattlePassTestState extends EventTarget {
 
   /** Claims the given rewards (skipping any that can't be claimed). */
   claim(list: { track: Track; level: number }[]): ClaimResult {
-    const got: ClaimResult = { caps: 0, common: 0, rare: 0, skins: [] };
+    const got: ClaimResult = {
+      caps: 0,
+      common: 0,
+      rare: 0,
+      plutonium: 0,
+      skins: [],
+      duplicates: [],
+    };
     for (const { track, level } of list) {
       if (!this.canClaim(track, level)) continue;
       this.claimed.add(claimKey(track, level));
       const r = passReward(track, level);
+      got.plutonium += passPlutonium(track, level);
       if (r.type === "caps") got.caps += r.amount;
       else if (r.type === "ticket") {
         if (r.crate === "rare") got.rare += r.count;
         else got.common += r.count;
-      } else got.skins.push(r.skinId);
+      } else {
+        got.skins.push(r.skinId);
+        // As the server does: an owned level 100 skin also pays its price.
+        if (this.owned.has(r.skinId)) {
+          got.duplicates.push(r.skinId);
+          got.plutonium += trackDuplicatePlutonium(r.skinId);
+        }
+      }
     }
     // CAPS are left for the caller to add, so it can animate them in.
     this.commonTickets += got.common;
     this.rareTickets += got.rare;
+    this.plutonium += got.plutonium;
     for (const id of got.skins) this.grantSkin(id, "pass", false);
     this.changed();
     return got;
@@ -237,6 +277,18 @@ export class BattlePassTestState extends EventTarget {
       this.changed();
     }
     return rollCrateOutcome(kind);
+  }
+
+  /** Sandbox: Plutonium a ranked claim paid. */
+  addPlutonium(amount: number) {
+    if (amount <= 0) return;
+    this.plutonium += amount;
+    this.changed();
+  }
+
+  /** Whether the collection holds this skin. */
+  ownsSkin(skinId: string): boolean {
+    return this.owned.has(skinId);
   }
 
   grantSkin(skinId: string, source: GrantSource, notify = true) {
@@ -262,6 +314,7 @@ export class BattlePassTestState extends EventTarget {
     this.caps = w.caps;
     this.commonTickets = w.commonTickets;
     this.rareTickets = w.rareTickets;
+    this.plutonium = w.plutonium;
   }
 
   /** Remote: tickets only, so CAPS can be animated in by the caller. */
@@ -297,6 +350,7 @@ export class BattlePassTestState extends EventTarget {
     this.caps = d.caps;
     this.commonTickets = d.tickets.common;
     this.rareTickets = d.tickets.rare;
+    this.plutonium = d.plutonium;
     this.claimed.clear();
     for (const c of d.claimed) this.claimed.add(claimKey(c.track, c.level));
     if (owned) {
@@ -319,7 +373,15 @@ export class BattlePassTestState extends EventTarget {
     list: { track: Track; level: number }[],
   ): Promise<ClaimResult | RemoteFailure> {
     const items = list.filter((i) => this.canClaim(i.track, i.level));
-    if (items.length === 0) return { caps: 0, common: 0, rare: 0, skins: [] };
+    if (items.length === 0)
+      return {
+        caps: 0,
+        common: 0,
+        rare: 0,
+        plutonium: 0,
+        skins: [],
+        duplicates: [],
+      };
     const api = await import("../FrontlinerApi");
     const res = await api.claimBattlePass(items);
     if (!res.ok) return { error: res.code };
@@ -341,7 +403,9 @@ export class BattlePassTestState extends EventTarget {
       caps: g.caps,
       common: g.commonTickets,
       rare: g.rareTickets,
+      plutonium: g.plutonium,
       skins,
+      duplicates: g.duplicates ?? [],
     };
   }
 
@@ -378,6 +442,7 @@ export class BattlePassTestState extends EventTarget {
     this.xp = 0;
     this.hasPremium = false;
     this.caps = 0;
+    this.plutonium = 0;
     this.commonTickets = 0;
     this.rareTickets = 0;
     this.claimed.clear();
@@ -389,3 +454,20 @@ export class BattlePassTestState extends EventTarget {
 
 /** One per page load: the sandbox, or the API cache when FRONTLINER_API is set. */
 export const testState = new BattlePassTestState();
+
+// What Cosmetics.ts (the in-game join refs) may treat as owned in the dev
+// sandbox: only what this collection holds, as the Inventory shows it.
+registerSandboxOwnership({
+  skin: (id) => testState.owned.has(id),
+  extra: (kind, id) => {
+    const e = catalogExtra(kind, id);
+    return (
+      e !== undefined &&
+      extraUnlocked(e, {
+        passLevel: testState.level,
+        passPremium: testState.hasPremium,
+        rankedLevel: 0,
+      })
+    );
+  },
+});

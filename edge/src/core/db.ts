@@ -67,6 +67,8 @@ export interface WalletRow {
   caps: number;
   common_tickets: number;
   rare_tickets: number;
+  /** Migration 0012. */
+  plutonium: number;
 }
 
 export interface OwnedSkinRow {
@@ -138,9 +140,26 @@ export interface LedgerRow {
   d_caps: number;
   d_common: number;
   d_rare: number;
-  /** bp | ranked | crate | admin | premium | game | ... */
+  /** Migration 0012. */
+  d_plutonium: number;
+  /** bp | bp_pu | ranked | ranked_pu | crate | admin | premium | game | store | ... */
   reason: string;
   ref: string;
+  at: number;
+  /** Migration 0014: the admin who made an 'admin' grant ('api_key' | 'user:<id>'). */
+  actor: string | null;
+  /** Migration 0014: an 'admin' grant's note. */
+  note: string | null;
+}
+
+/** Migration 0012: one row per store purchase (id = the requestId). */
+export interface StorePurchaseRow {
+  id: string;
+  user_id: string;
+  day: number;
+  skin_id: string;
+  currency: "plutonium" | "caps";
+  price: number;
   at: number;
 }
 

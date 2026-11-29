@@ -74,10 +74,11 @@ async function grant(u: TestUser, body: Record<string, unknown>) {
 async function expectLedgerMatchesWallet(u: TestUser) {
   const l = (await ledgerSum(u.id))!;
   const w = (await wallet(u.id))!;
-  expect([l.caps, l.common, l.rare]).toEqual([
+  expect([l.caps, l.common, l.rare, l.plutonium]).toEqual([
     w.caps,
     w.common_tickets,
     w.rare_tickets,
+    w.plutonium,
   ]);
 }
 
@@ -111,6 +112,8 @@ describe("audit #1: a repeated claim item credits once", () => {
       commonTickets: 0,
       rareTickets: 0,
       skins: [],
+      duplicates: [],
+      plutonium: 0,
     });
     expect((await wallet(u.id))!.caps).toBe(50);
     await expectLedgerMatchesWallet(u);
@@ -125,6 +128,8 @@ describe("audit #1: a repeated claim item credits once", () => {
     expect(RankedClaimResponseSchema.parse(await r1.json()).granted).toEqual({
       caps: 100,
       skins: [],
+      duplicates: [],
+      plutonium: 0,
     });
     const r2 = await call(u, "POST", "/papi/ranked/claim", {
       levels: Array.from({ length: 100 }, () => 1),
@@ -132,6 +137,8 @@ describe("audit #1: a repeated claim item credits once", () => {
     expect(RankedClaimResponseSchema.parse(await r2.json()).granted).toEqual({
       caps: 25,
       skins: [],
+      duplicates: [],
+      plutonium: 0,
     });
     // The shared track (migration 0006): a claimed level pays 0 again,
     // whichever mode an older client names.
@@ -142,7 +149,7 @@ describe("audit #1: a repeated claim item credits once", () => {
       });
       expect(
         RankedClaimResponseSchema.parse(await again.json()).granted,
-      ).toEqual({ caps: 0, skins: [] });
+      ).toEqual({ caps: 0, skins: [], duplicates: [], plutonium: 0 });
     }
     expect((await wallet(u.id))!.caps).toBe(125);
     await expectLedgerMatchesWallet(u);

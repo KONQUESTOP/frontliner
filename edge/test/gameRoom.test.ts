@@ -328,6 +328,49 @@ describe("join checks", () => {
     expect(closed.reason).toBe(CloseReason.CosmeticsForbidden);
   });
 
+  // GAME_ENV is "dev" in this suite, where the Node server lets everyone wear
+  // the battle-pass test skins (devTestSkin in src/server/Privilege.ts). The
+  // edge must never: a client can put any catalog id in its join message.
+  it("refuses a real catalog skin the account does not own, even in dev", async () => {
+    const owner = await createUser({ username: "skinless" });
+    const tok = await tokenFor(owner);
+    const { gameID } = await createPrivateGame(tok);
+    const s = await socket(gameID, "198.51.100.52");
+    s.join(gameID, tok, "skinless", {
+      cosmetics: { skinName: "inferno_vanguard" },
+    });
+    const closed = await s.waitClosed();
+    expect(closed.code).toBe(CloseCode.Forbidden);
+    expect(closed.reason).toBe(CloseReason.CosmeticsForbidden);
+  });
+
+  it("lets an account wear a skin it owns", async () => {
+    const owner = await createUser({ username: "skinful" });
+    await env.DB.prepare(
+      `INSERT INTO owned_skins (user_id, skin_id, count, source, first_at)
+       VALUES (?, 'arctic_grid', 1, 'crate', ?)`,
+    )
+      .bind(owner.id, Date.now())
+      .run();
+    const tok = await tokenFor(owner);
+    const { gameID } = await createPrivateGame(tok);
+    const s = await socket(gameID, "198.51.100.53");
+    s.join(gameID, tok, "skinful", { cosmetics: { skinName: "arctic_grid" } });
+    await s.waitFor("lobby_info");
+  });
+
+  it("refuses a guest wearing any catalog skin", async () => {
+    const tokA = await tokenFor(alice);
+    const { gameID } = await createPrivateGame(tokA);
+    const g = await socket(gameID, "203.0.113.55");
+    g.join(gameID, crypto.randomUUID(), "guest", {
+      cosmetics: { skinName: "arctic_grid" },
+    });
+    const closed = await g.waitClosed();
+    expect(closed.code).toBe(CloseCode.Forbidden);
+    expect(closed.reason).toBe(CloseReason.CosmeticsForbidden);
+  });
+
   it("drops a registered clan tag from a non-member and keeps a member's", async () => {
     const now = Date.now();
     await env.DB.batch([
