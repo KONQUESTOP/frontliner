@@ -265,7 +265,8 @@ export class MapPlaylist {
       bots: isCompact ? 100 : 400,
       spawnImmunityDuration: this.getSpawnImmunityDuration(playerTeams),
       disabledUnits: [],
-      disableClanTags: mode === GameMode.FFA ? true : undefined,
+      // Owner decision (2026-11-29): clan tags show in public FFA too.
+      disableClanTags: undefined,
       // Overtime (the win threshold sinking after 30 minutes) is the default
       // for every public FFA game, so it carries no lobby modifier badge.
       overtime: mode === GameMode.FFA ? { enabled: true } : undefined,
@@ -544,7 +545,8 @@ export class MapPlaylist {
         this.getSpawnImmunityDuration(playerTeams, startingGold),
       disabledUnits,
       waterNukes: isWaterNukes ? true : undefined,
-      disableClanTags: mode === GameMode.FFA ? true : undefined,
+      // Owner decision (2026-11-29): clan tags show in public FFA too.
+      disableClanTags: undefined,
     } satisfies GameConfig;
   }
 
