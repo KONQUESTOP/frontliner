@@ -179,7 +179,7 @@ export async function recordGameSignals(
  * shared with throwaway, unverified or Google-only accounts: every account
  * that verifies there while it is not crowded is linked to the others.
  */
-const crowded = (
+export const crowded = (
   hash: string,
 ) => `((SELECT count(DISTINCT c.user_id) FROM account_signals c
       JOIN account_verification cv ON cv.user_id = c.user_id AND cv.status = 'verified'

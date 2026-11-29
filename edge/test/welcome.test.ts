@@ -17,8 +17,9 @@ import {
   deviceHash,
   recordSignalsStatements,
 } from "../src/core/verification";
+import { cleanup } from "../src/cron";
 import { ipGroup } from "../src/http";
-import { createUser, type TestUser } from "./helpers";
+import { authHeaders, createUser, type TestUser, tokenFor } from "./helpers";
 import {
   call,
   cookieMap,
@@ -148,6 +149,18 @@ async function deviceCookie(): Promise<{ did: string; cookies: string[] }> {
   return { did, cookies: [`fl_did=${did}`] };
 }
 
+/** DELETE /users/@me with the account's own token (from a refresh). */
+async function deleteAccount(rt: string) {
+  const r = await refresh(rt, uniqueIp());
+  expect(r.status).toBe(200);
+  const { jwt } = (await r.json()) as { jwt: string };
+  const res = await call("/papi/users/@me", {
+    method: "DELETE",
+    headers: { ...authHeaders(jwt), origin: ORIGIN },
+  });
+  expect(res.status).toBe(204);
+}
+
 beforeEach(() => {
   installProviderStubs();
   resetProviderState();
@@ -217,15 +230,13 @@ describe("welcome bonus", () => {
 
     const v = await createUser();
     const out = await Promise.all(
-      Array.from({ length: 6 }, () =>
-        grantWelcomeBonus(db(), v.id, Date.now()),
-      ),
+      Array.from({ length: 6 }, () => grantWelcomeBonus(env, v.id, Date.now())),
     );
     expect(out.filter((o) => o.grantedNow)).toHaveLength(1);
     expect(await caps(v.id)).toBe(3000);
     // Once settled, a later call pays nothing (cache or not).
     resetWelcomeCache();
-    expect((await grantWelcomeBonus(db(), v.id, Date.now())).grantedNow).toBe(
+    expect((await grantWelcomeBonus(env, v.id, Date.now())).grantedNow).toBe(
       false,
     );
     expect(await caps(v.id)).toBe(3000);
@@ -246,7 +257,7 @@ describe("welcome bonus", () => {
       .bind(Date.now(), deleted.id)
       .run();
     for (const u of [bot, banned, flagged, deleted]) {
-      const out = await grantWelcomeBonus(db(), u.id, Date.now());
+      const out = await grantWelcomeBonus(env, u.id, Date.now());
       expect(out, u.username).toEqual({ row: null, grantedNow: false });
       expect(await caps(u.id)).toBe(0);
       expect(await welcomeRows(u.id)).toEqual([]);
@@ -313,7 +324,7 @@ describe("welcome bonus", () => {
         ),
       ),
     );
-    expect((await grantWelcomeBonus(db(), crowd[0].id, now)).grantedNow).toBe(
+    expect((await grantWelcomeBonus(env, crowd[0].id, now)).grantedNow).toBe(
       true,
     );
     const newcomer = await discordSignIn(snowflake(), { ip });
@@ -339,10 +350,10 @@ describe("welcome bonus", () => {
       ),
     ]);
     const out = await Promise.all([
-      grantWelcomeBonus(db(), a.id, now),
-      grantWelcomeBonus(db(), b.id, now),
-      grantWelcomeBonus(db(), a.id, now),
-      grantWelcomeBonus(db(), b.id, now),
+      grantWelcomeBonus(env, a.id, now),
+      grantWelcomeBonus(env, b.id, now),
+      grantWelcomeBonus(env, a.id, now),
+      grantWelcomeBonus(env, b.id, now),
     ]);
     expect(out.filter((o) => o.grantedNow)).toHaveLength(1);
     expect((await caps(a.id)) + (await caps(b.id))).toBe(3000);
@@ -366,7 +377,7 @@ describe("welcome bonus", () => {
         old,
       ),
     );
-    expect((await grantWelcomeBonus(db(), a.id, old)).grantedNow).toBe(true);
+    expect((await grantWelcomeBonus(env, a.id, old)).grantedNow).toBe(true);
     await db().batch(
       recordSignalsStatements(
         db(),
@@ -375,6 +386,149 @@ describe("welcome bonus", () => {
         now,
       ),
     );
-    expect((await grantWelcomeBonus(db(), b.id, now)).grantedNow).toBe(true);
+    expect((await grantWelcomeBonus(env, b.id, now)).grantedNow).toBe(true);
+  });
+
+  it("deleting the account and signing in again with the same Discord or Google pays nothing", async () => {
+    const sf = snowflake();
+    const main = await discordSignIn(sf, { ip: uniqueIp() });
+    expect(await caps(main.uid)).toBe(3000);
+    // A Google identity linked after the bonus is covered too.
+    const gid = "g-welcome-" + sf;
+    await db()
+      .prepare(
+        `INSERT INTO identities (provider, provider_user_id, user_id, linked_at) VALUES ('google', ?, ?, ?)`,
+      )
+      .bind(gid, main.uid, Date.now())
+      .run();
+    await deleteAccount(main.session);
+
+    // Clean browser, clean network, same Discord account: a new user, no bonus.
+    resetWelcomeCache();
+    const again = await discordSignIn(sf, { ip: uniqueIp() });
+    expect(again.uid).not.toBe(main.uid);
+    expect(await caps(again.uid)).toBe(0);
+    expect(await welcomeRows(again.uid)).toEqual([
+      { d_caps: 0, note: "skipped:claimed" },
+    ]);
+    resetWelcomeCache();
+    expect((await refresh(again.session, uniqueIp())).status).toBe(200);
+    expect(await caps(again.uid)).toBe(0);
+    await expectLedgerMatchesWallet(again.uid);
+
+    // The same for the Google identity that was linked to the deleted account.
+    providerState.googleClaims = { sub: gid, email: gid + "@example.com" };
+    await signIn("google", { ip: uniqueIp() });
+    const g = await db()
+      .prepare(
+        `SELECT user_id FROM identities WHERE provider = 'google' AND provider_user_id = ?`,
+      )
+      .bind(gid)
+      .first<{ user_id: string }>();
+    expect(g).not.toBeNull();
+    expect(g!.user_id).not.toBe(main.uid);
+    expect(await caps(g!.user_id)).toBe(0);
+
+    // A skipped alt cannot re-roll by deleting and recreating either.
+    const { cookies } = await deviceCookie();
+    const m2 = await discordSignIn(snowflake(), { ip: uniqueIp(), cookies });
+    expect(await caps(m2.uid)).toBe(3000);
+    const altSf = snowflake();
+    const alt = await discordSignIn(altSf, { ip: uniqueIp(), cookies });
+    expect(await caps(alt.uid)).toBe(0);
+    await deleteAccount(alt.session);
+    resetWelcomeCache();
+    const alt2 = await discordSignIn(altSf, { ip: uniqueIp() });
+    expect(await caps(alt2.uid)).toBe(0);
+
+    // An account deleted before it was ever decided leaves no claim.
+    const fresh = await createUser();
+    await db()
+      .prepare(
+        `INSERT INTO identities (provider, provider_user_id, user_id, linked_at) VALUES ('discord', ?, ?, ?)`,
+      )
+      .bind("never-" + sf, fresh.id, Date.now())
+      .run();
+    const del = await call("/papi/users/@me", {
+      method: "DELETE",
+      headers: { ...authHeaders(await tokenFor(fresh)), origin: ORIGIN },
+    });
+    expect(del.status).toBe(204);
+    const claims = await db()
+      .prepare(`SELECT count(*) AS n FROM welcome_claims WHERE user_id = ?`)
+      .bind(fresh.id)
+      .first<{ n: number }>();
+    expect(claims!.n).toBe(0);
+  });
+
+  it("deleting a paid account does not free its device or network for a new alt", async () => {
+    // Same browser (device cookie), new Discord account after the delete.
+    const { cookies } = await deviceCookie();
+    const main = await discordSignIn(snowflake(), { ip: uniqueIp(), cookies });
+    expect(await caps(main.uid)).toBe(3000);
+    await deleteAccount(main.session);
+    resetWelcomeCache();
+    const alt = await discordSignIn(snowflake(), { ip: uniqueIp(), cookies });
+    expect(await caps(alt.uid)).toBe(0);
+    expect(await welcomeRows(alt.uid)).toEqual([
+      { d_caps: 0, note: "skipped:linked" },
+    ]);
+    await expectLedgerMatchesWallet(alt.uid);
+
+    // Same uncrowded network, cookies cleared.
+    const ip = uniqueIp();
+    const m2 = await discordSignIn(snowflake(), { ip });
+    expect(await caps(m2.uid)).toBe(3000);
+    await deleteAccount(m2.session);
+    resetWelcomeCache();
+    const alt2 = await discordSignIn(snowflake(), { ip });
+    expect(await caps(alt2.uid)).toBe(0);
+
+    // A signal claim older than the window does not count, like a signal.
+    const old = Date.now() - 31 * 24 * 3600_000;
+    const u = await createUser();
+    await db().batch(
+      recordSignalsStatements(
+        db(),
+        u.id,
+        { ipGroup: await ipGroup(env, uniqueIp()), deviceHash: null },
+        Date.now(),
+      ),
+    );
+    await db()
+      .prepare(
+        `INSERT INTO welcome_claims (identity_hash, user_id, at)
+         SELECT kind || ':' || hash, 'gone-user', ? FROM account_signals WHERE user_id = ?`,
+      )
+      .bind(old, u.id)
+      .run();
+    expect((await grantWelcomeBonus(env, u.id, Date.now())).grantedNow).toBe(
+      true,
+    );
+  });
+
+  it("the cron drops signal claims past retention and keeps identity claims", async () => {
+    const now = Date.now();
+    const ancient = now - 91 * 24 * 3600_000;
+    await db().batch([
+      db()
+        .prepare(
+          `INSERT INTO welcome_claims (identity_hash, user_id, at) VALUES (?, 'x', ?)`,
+        )
+        .bind("dev:prune-" + now, ancient),
+      db()
+        .prepare(
+          `INSERT INTO welcome_claims (identity_hash, user_id, at) VALUES (?, 'x', ?)`,
+        )
+        .bind("idprune" + now, ancient),
+    ]);
+    await cleanup(db(), now);
+    const left = await db()
+      .prepare(
+        `SELECT identity_hash FROM welcome_claims WHERE identity_hash IN (?, ?)`,
+      )
+      .bind("dev:prune-" + now, "idprune" + now)
+      .all<{ identity_hash: string }>();
+    expect(left.results.map((r) => r.identity_hash)).toEqual(["idprune" + now]);
   });
 });

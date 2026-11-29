@@ -4485,8 +4485,28 @@
     "close": "Close",
     "fine_print": "One welcome bonus per player.",
     "chip": "Sign in · +{caps} CAPS",
+    "chip_badge": "+{caps}",
     "chip_label": "Sign in and get {caps} CAPS free",
     "toast": "+{caps} CAPS welcome bonus",
     "toast_sub": "Thanks for signing in. Have fun!"
+  },
+  "home": {
+    "back": "Back",
+    "join": "Join",
+    "mode_ffa": "FFA",
+    "mode_ffa_sub": "Every player for themselves",
+    "mode_ranked_sub": "1v1 & 2v2",
+    "mode_special": "Special",
+    "mode_special_sub": "Wild rules",
+    "mode_teams": "Teams",
+    "mode_teams_sub": "Fight as a team",
+    "modes_label": "Game modes",
+    "next": "Next",
+    "players": "Players",
+    "players_waiting": "{count} waiting",
+    "queue_filling": "Next lobby is on its way…",
+    "queue_position": "#{position}",
+    "see_all": "See all lobbies",
+    "starts_in": "Starts in"
   }
 }

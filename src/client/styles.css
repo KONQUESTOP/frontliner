@@ -1051,3 +1051,39 @@ unit-display .tutorial-highlight::after {
     animation: none;
   }
 }
+
+/* The guest "+3,000" welcome-bonus coin badge on the desktop Sign in button
+   (NavAccountMenu.ts): a soft gold glow that breathes, a static glow on low
+   effects (<html data-fx="low">) and reduced motion. */
+.welcome-chip {
+  box-shadow:
+    0 0 0 1px rgb(120 53 15 / 0.35),
+    0 0 10px rgb(251 191 36 / 0.55);
+  animation: welcome-chip-glow 2.4s ease-in-out infinite;
+  transition: transform 150ms ease;
+}
+.welcome-chip:hover {
+  transform: scale(1.08);
+}
+@keyframes welcome-chip-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px rgb(120 53 15 / 0.35),
+      0 0 8px rgb(251 191 36 / 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgb(120 53 15 / 0.35),
+      0 0 16px rgb(251 191 36 / 0.85);
+  }
+}
+html[data-fx="low"] .welcome-chip {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome-chip {
+    animation: none;
+    transition: none;
+  }
+}

@@ -411,7 +411,7 @@ async function handleCallbackInner(
     const result = await linkIdentity(env.DB, st.link_uid, profile, now);
     if (result !== "linked") return finish(result);
     if (await verifyAtSignIn(env, req, st.link_uid, profile, device.id, now)) {
-      await grantWelcomeBonus(env.DB, st.link_uid, now);
+      await grantWelcomeBonus(env, st.link_uid, now);
     }
     return redirect(withFragment(back, key, provider), [
       clear,
@@ -437,7 +437,7 @@ async function handleCallbackInner(
   // The welcome bonus only after this request's signals are recorded, so a
   // new alt is already linked when it is decided.
   if (await verifyAtSignIn(env, req, result.user.id, profile, device.id, now)) {
-    await grantWelcomeBonus(env.DB, result.user.id, now);
+    await grantWelcomeBonus(env, result.user.id, now);
   }
   return redirect(back, [
     clear,

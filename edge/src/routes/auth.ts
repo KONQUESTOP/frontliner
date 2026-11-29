@@ -66,7 +66,7 @@ async function refresh(c: RequestContext): Promise<Response> {
   // Accounts made before the welcome bonus get it here, once this request's
   // signals are recorded (economy/welcome.ts).
   if (await verifyAtRefresh(c.env, c.req, out.user.id, device.id, now)) {
-    await grantWelcomeBonus(c.env.DB, out.user.id, now);
+    await grantWelcomeBonus(c.env, out.user.id, now);
   }
   const body: AuthRefreshResponse = { jwt, expiresIn };
   const res = json(body);

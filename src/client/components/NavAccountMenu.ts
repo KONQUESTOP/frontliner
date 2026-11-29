@@ -80,6 +80,7 @@ function prefersReducedMotion(): boolean {
 type MenuItem = {
   key: string;
   labelKey: string;
+  labelParams?: Record<string, string | number>;
   icon: TemplateResult;
   onSelect: () => void;
   danger?: boolean;
@@ -392,6 +393,17 @@ export class NavAccountMenu extends LitElement {
           icon: iconUser,
           onSelect: () => this.signIn(),
         },
+        ...(this.welcomeOffered()
+          ? [
+              {
+                key: "welcome-bonus",
+                labelKey: "welcome_signin.chip",
+                labelParams: { caps: welcomeBonusText() },
+                icon: html`<cap-icon .size=${16}></cap-icon>`,
+                onSelect: () => openWelcomeSignIn(),
+              },
+            ]
+          : []),
       ];
     }
 
@@ -543,29 +555,34 @@ export class NavAccountMenu extends LitElement {
     `;
   }
 
-  // "Sign in · +3,000 CAPS" beside the desktop Sign in button, for guests
-  // once auth has resolved: reopens the welcome prompt (WelcomePrompt.ts).
-  // From xl up only: narrower desktop navs have no room for it.
+  // A small glowing "+3,000" coin badge pinned to the desktop Sign in
+  // button's corner, for guests once auth has resolved: reopens the welcome
+  // prompt (WelcomePrompt.ts). Absolutely placed, so it takes no nav width;
+  // the account menu offers the same prompt (items()).
   private renderWelcomeChip(): TemplateResult | typeof nothing {
-    if (!welcomePromptAvailable() || gamePortal.isOnGamePortal()) {
-      return nothing;
-    }
-    if (latestUserMeResponse() === null || this.isSignedIn()) return nothing;
+    if (!this.welcomeOffered()) return nothing;
     const caps = welcomeBonusText();
     return html`<button
       type="button"
       data-welcome-chip
-      class="hidden xl:inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-amber-300/40 bg-amber-400/10 hover:bg-amber-400/20 pl-1.5 pr-3 text-[11px] font-black uppercase tracking-wider text-amber-200 whitespace-nowrap cursor-pointer transition-colors"
+      class="welcome-chip absolute -top-2.5 -right-3 z-10 inline-flex h-5 items-center gap-1 rounded-full border border-amber-200/70 bg-gradient-to-b from-amber-300 to-amber-500 pl-0.5 pr-1.5 text-[10px] font-black leading-none text-amber-950 tabular-nums whitespace-nowrap cursor-pointer"
       aria-label=${translateText("welcome_signin.chip_label", { caps })}
+      title=${translateText("welcome_signin.chip_label", { caps })}
       @click=${(e: MouseEvent) => {
         e.preventDefault();
         e.stopPropagation();
         openWelcomeSignIn();
       }}
     >
-      <cap-icon .size=${18}></cap-icon>
-      <span>${translateText("welcome_signin.chip", { caps })}</span>
+      <cap-icon .size=${14}></cap-icon>
+      <span>${translateText("welcome_signin.chip_badge", { caps })}</span>
     </button>`;
+  }
+
+  /** A guest on the web, auth resolved: the welcome bonus is on offer. */
+  private welcomeOffered(): boolean {
+    if (!welcomePromptAvailable() || gamePortal.isOnGamePortal()) return false;
+    return latestUserMeResponse() !== null && !this.isSignedIn();
   }
 
   private renderMenu(): TemplateResult {
@@ -598,7 +615,7 @@ export class NavAccountMenu extends LitElement {
             >
               <span class="w-4 h-4 shrink-0">${item.icon}</span>
               <span class="min-w-0 break-words"
-                >${translateText(item.labelKey)}</span
+                >${translateText(item.labelKey, item.labelParams)}</span
               >
             </button>
           `,
@@ -902,7 +919,7 @@ export class NavAccountMenu extends LitElement {
         <span
           id="nav-account-signin-text"
           data-account-signin-text
-          class="hidden text-xs font-bold tracking-widest"
+          class="hidden text-xs font-bold tracking-widest whitespace-nowrap"
           data-i18n="main.sign_in"
         >
         </span>

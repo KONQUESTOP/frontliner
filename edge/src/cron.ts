@@ -6,6 +6,7 @@
 import { refreshBoards } from "./core/economy/boards";
 import { refreshCrateOdds } from "./core/economy/crates";
 import { expirePending, VERIFY_PENDING_TTL_MS } from "./core/economy/verify";
+import { pruneWelcomeSignalClaimsStatement } from "./core/economy/welcome";
 import {
   pruneDeletedVerificationStatement,
   pruneSignalsStatement,
@@ -29,6 +30,8 @@ export async function cleanup(db: D1Database, now: number): Promise<void> {
     pruneSignalsStatement(db, now),
     // ...and the verification row a held deleted account kept with them.
     pruneDeletedVerificationStatement(db),
+    // ...and the welcome-bonus signal claims of deleted paid accounts.
+    pruneWelcomeSignalClaimsStatement(db, now),
   ]);
 }
 

@@ -9,6 +9,11 @@ import { clearSessionCookie } from "../auth/cookies";
 import { checkUsername } from "../auth/username";
 import { buildCosmeticsJson } from "../core/cosmeticsJson";
 import { changes, first } from "../core/db";
+import {
+  identityClaimHashes,
+  welcomeClaimsOnDeleteStatement,
+  welcomeSignalClaimsOnDeleteStatement,
+} from "../core/economy/welcome";
 import { buildUserMe, userMeJson } from "../core/userMe";
 import {
   deleteVerificationStatements,
@@ -106,6 +111,9 @@ async function deleteMe(c: RequestContext): Promise<Response> {
   const block = discord
     ? await discordBlockHash(c.env, discord.provider_user_id)
     : null;
+  // Its identities' welcome-bonus claims (economy/welcome.ts), so signing in
+  // again with the same Discord / Google account pays no second bonus.
+  const claims = await identityClaimHashes(c.env, id);
   const results = await db.batch([
     db
       .prepare(
@@ -114,6 +122,9 @@ async function deleteMe(c: RequestContext): Promise<Response> {
             AND NOT EXISTS (SELECT 1 FROM clan_members WHERE user_id = ? AND role = 'leader')`,
       )
       .bind(now, id, id),
+    // Before the signals and identities go (economy/welcome.ts).
+    welcomeSignalClaimsOnDeleteStatement(db, id, done, [id, now]),
+    welcomeClaimsOnDeleteStatement(db, id, claims, done, [id, now], now),
     ...deleteVerificationStatements(db, id, block, done, [id, now], now),
     db
       .prepare(`DELETE FROM identities WHERE user_id = ? AND ${done}`)
