@@ -15,10 +15,13 @@ export class PlayPage extends LitElement {
     return html`
       <div
         id="page-play"
-        class="flex flex-col gap-4 sm:compact:gap-3 w-full px-0 lg:px-4 min-h-0 [reading-flow:flex-visual]"
+        class="flex flex-col gap-4 sm:compact:gap-3 w-full px-0 lg:px-4 lg:my-auto min-h-0 [reading-flow:flex-visual]"
       >
         <token-login class="absolute"></token-login>
         <rewards-modal class="absolute"></rewards-modal>
+
+        <!-- (lg:my-auto: on desktop the play column sits vertically centred in
+             the space under the nav bar rather than hugging its top.) -->
 
         <!-- Mobile: Fixed top bar -->
         <div

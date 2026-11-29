@@ -156,6 +156,11 @@ export interface LobbyCardOptions {
   /** Right-hand pill: countdown, "Starting…", or a status word. */
   timeDisplay: string;
   timeDisplayUppercase?: boolean;
+  /**
+   * The countdown has run out: the pill shows a pulsing dot before
+   * `timeDisplay` (which the caller keeps short, e.g. "0s").
+   */
+  starting?: boolean;
   onClick: () => void;
   disabled?: boolean;
   /**
@@ -186,10 +191,150 @@ const CUSTOM_PILL =
 const BOOSTED_PILL =
   "rounded bg-green-600 px-2 py-1 text-xs font-bold tracking-widest text-white";
 
+/** The people glyph beside a lobby's player count. */
+const PLAYERS_ICON = svg`<path
+  d="M13 6a3 3 0 11-6 0 3 3 0 016 0zM18 8a2 2 0 11-4 0 2 2 0 014 0zM14 15a4 4 0 00-8 0v3h8v-3zM6 8a2 2 0 11-4 0 2 2 0 014 0zM16 18v-3a5.972 5.972 0 00-.75-2.906A3.005 3.005 0 0119 15v3h-3zM4.75 12.094A5.973 5.973 0 004 15v3H1v-3a3 3 0 013.75-2.906z"
+/>`;
+
 /** Extreme aspect ratios (Amazon River is ~20:1) show whole rather than cropped. */
 function fitsByContain(mapType: GameMapType): boolean {
   const ratio = mapAspectRatios.get(mapType);
   return ratio !== undefined && (ratio > 4 || ratio < 0.25);
+}
+
+/**
+ * Card widths (rem) at which the modifier line switches to a fuller variant,
+ * with literal container-query classes (show from here, hide from here) so
+ * Tailwind generates them. Ascending.
+ */
+const MODIFIER_LINE_BREAKPOINTS: readonly [number, string, string][] = [
+  [12, "@[12rem]:flex", "@[12rem]:hidden"],
+  [12.5, "@[12.5rem]:flex", "@[12.5rem]:hidden"],
+  [13, "@[13rem]:flex", "@[13rem]:hidden"],
+  [13.5, "@[13.5rem]:flex", "@[13.5rem]:hidden"],
+  [14, "@[14rem]:flex", "@[14rem]:hidden"],
+  [14.5, "@[14.5rem]:flex", "@[14.5rem]:hidden"],
+  [15, "@[15rem]:flex", "@[15rem]:hidden"],
+  [15.5, "@[15.5rem]:flex", "@[15.5rem]:hidden"],
+  [16, "@[16rem]:flex", "@[16rem]:hidden"],
+  [16.5, "@[16.5rem]:flex", "@[16.5rem]:hidden"],
+  [17, "@[17rem]:flex", "@[17rem]:hidden"],
+  [17.5, "@[17.5rem]:flex", "@[17.5rem]:hidden"],
+  [18, "@[18rem]:flex", "@[18rem]:hidden"],
+  [18.5, "@[18.5rem]:flex", "@[18.5rem]:hidden"],
+  [19, "@[19rem]:flex", "@[19rem]:hidden"],
+  [19.5, "@[19.5rem]:flex", "@[19.5rem]:hidden"],
+  [20, "@[20rem]:flex", "@[20rem]:hidden"],
+  [20.5, "@[20.5rem]:flex", "@[20.5rem]:hidden"],
+  [21, "@[21rem]:flex", "@[21rem]:hidden"],
+  [21.5, "@[21.5rem]:flex", "@[21.5rem]:hidden"],
+  [22, "@[22rem]:flex", "@[22rem]:hidden"],
+  [22.5, "@[22.5rem]:flex", "@[22.5rem]:hidden"],
+  [23, "@[23rem]:flex", "@[23rem]:hidden"],
+  [23.5, "@[23.5rem]:flex", "@[23.5rem]:hidden"],
+  [24, "@[24rem]:flex", "@[24rem]:hidden"],
+  [26, "@[26rem]:flex", "@[26rem]:hidden"],
+  [28, "@[28rem]:flex", "@[28rem]:hidden"],
+  [30, "@[30rem]:flex", "@[30rem]:hidden"],
+  [32, "@[32rem]:flex", "@[32rem]:hidden"],
+  [36, "@[36rem]:flex", "@[36rem]:hidden"],
+  [40, "@[40rem]:flex", "@[40rem]:hidden"],
+];
+
+/**
+ * Advance (px) of each glyph in the PILL font (bold uppercase 12px, widest
+ * tracking), measured in the browser; anything else counts as 10.5.
+ */
+const PILL_GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 :.,()-+";
+const PILL_GLYPH_WIDTHS = [
+  10, 9.5, 10.1, 10.2, 8.7, 8.4, 10.3, 10.6, 5, 8.4, 9.7, 8.3, 12.1, 10.4, 10.6,
+  9.3, 10.6, 9.5, 9.3, 9.1, 10.3, 9.9, 13.3, 10, 9.7, 9.3, 9.4, 7.3, 8.9, 9.2,
+  9.4, 9.2, 9.4, 8.7, 9.5, 9.4, 4.8, 5.4, 5.4, 5.4, 6.3, 6.3, 7, 9.3,
+];
+
+/**
+ * Rendered width (px) of a row of PILLs: their glyphs plus each pill's
+ * padding and the gaps between them, rounded up a little so a variant picked
+ * by it fits.
+ */
+function pillLineWidth(labels: string[]): number {
+  let width = 0;
+  for (const label of labels) {
+    for (const ch of label.toUpperCase()) {
+      const i = PILL_GLYPHS.indexOf(ch);
+      width += i === -1 ? 10.5 : PILL_GLYPH_WIDTHS[i];
+    }
+    width += 16 + 4;
+  }
+  return (width - 4) * 1.015;
+}
+
+/**
+ * The card's modifier pills: one line under the countdown that never wraps,
+ * and never cuts a pill short. Of these variants, the card shows the first
+ * that fits its width (by container query): the two longest pills, the
+ * longest, the shortest, or just a "+N"; pills left out fold into the "+N",
+ * whose tooltip lists them.
+ */
+function modifierLine(modifiers: string[]): TemplateResult | typeof nothing {
+  if (modifiers.length === 0) return nothing;
+  // `modifiers` is sorted longest first.
+  const line = (shown: number[], variant: string) => {
+    const hidden = modifiers.filter((_, i) => !shown.includes(i));
+    return html`<div
+      class="${variant} w-full min-w-0 flex-nowrap items-start gap-1"
+      data-modifiers=${shown.length}
+    >
+      ${shown.map(
+        (i) =>
+          html`<span
+            class="${PILL} shrink-0 whitespace-nowrap"
+            title=${modifiers[i]}
+            >${modifiers[i]}</span
+          >`,
+      )}
+      ${
+        hidden.length > 0
+          ? html`<span class="${PILL} shrink-0" title=${hidden.join(" · ")}
+              >+${hidden.length}</span
+            >`
+          : nothing
+      }
+    </div>`;
+  };
+  const last = modifiers.length - 1;
+  const candidates: number[][] = [
+    ...(modifiers.length > 1 ? [[0, 1]] : []),
+    [0],
+    ...(last > 0 ? [[last]] : []),
+    [],
+  ];
+  const variants: TemplateResult[] = [];
+  // Card width (rem) from which the variant before this one takes over.
+  let upper: [number, string, string] | undefined;
+  for (const shown of candidates) {
+    const hiddenCount = modifiers.length - shown.length;
+    const labels = [
+      ...shown.map((i) => modifiers[i]),
+      ...(hiddenCount > 0 ? [`+${hiddenCount}`] : []),
+    ];
+    // The card's own padding (inset-x-2) sits outside the line.
+    const needRem = (pillLineWidth(labels) + 16) / 16;
+    const fitsAlways = needRem <= MODIFIER_LINE_BREAKPOINTS[0][0];
+    const from = fitsAlways
+      ? undefined
+      : MODIFIER_LINE_BREAKPOINTS.find(([rem]) => rem >= needRem);
+    if (!fitsAlways && from === undefined) continue;
+    if (from !== undefined && upper !== undefined && from[0] >= upper[0]) {
+      continue;
+    }
+    const show = from === undefined ? "flex" : `hidden ${from[1]}`;
+    const hide = upper === undefined ? "" : upper[2];
+    variants.push(line(shown, `${show} ${hide}`));
+    if (from === undefined) break;
+    upper = from;
+  }
+  return html`${variants}`;
 }
 
 /**
@@ -202,6 +347,7 @@ export function lobbyCard({
   subtitle,
   timeDisplay,
   timeDisplayUppercase = false,
+  starting = false,
   onClick,
   disabled = false,
   blocked = false,
@@ -256,39 +402,49 @@ export function lobbyCard({
         class="pointer-events-none absolute inset-0 size-full select-none transition-transform duration-200 ${image}"
       />
 
-      <div
-        class="absolute inset-x-2 top-2 flex items-start justify-between gap-2"
-      >
-        <div class="flex min-w-0 flex-col items-start gap-1">
-          ${
-            custom
-              ? html`<span class=${CUSTOM_PILL}
-                  >${translateText("public_lobby.custom")}</span
-                >`
-              : nothing
-          }
-          ${
-            lobby.boosted
-              ? html`<span
-                  class=${BOOSTED_PILL}
-                  title=${translateText("public_lobby.boosted_tooltip")}
-                  >${translateText("public_lobby.boosted")}</span
-                >`
-              : nothing
-          }
-          ${modifiers.map(
-            // max-w-full: on a narrow card (the homepage's four-across row; the
-            // pills also shrink there, see PILL) a long label wraps instead of
-            // running under the countdown pill.
-            (label) => html`<span class="${PILL} max-w-full">${label}</span>`,
-          )}
+      <div class="absolute inset-x-2 top-2 flex flex-col items-start gap-1">
+        <div class="flex w-full items-start justify-between gap-2">
+          <div class="flex min-w-0 gap-1">
+            ${
+              custom
+                ? html`<span class=${CUSTOM_PILL}
+                    >${translateText("public_lobby.custom")}</span
+                  >`
+                : nothing
+            }
+            ${
+              lobby.boosted
+                ? html`<span
+                    class=${BOOSTED_PILL}
+                    title=${translateText("public_lobby.boosted_tooltip")}
+                    >${translateText("public_lobby.boosted")}</span
+                  >`
+                : nothing
+            }
+          </div>
+          <span
+            class="${PILL} ml-auto flex shrink-0 items-center gap-1.5 tabular-nums ${
+              timeDisplayUppercase ? "" : "normal-case"
+            }"
+            title=${starting ? translateText("public_lobby.starting_game") : nothing}
+            aria-label=${starting ? translateText("public_lobby.starting_game") : nothing}
+            data-countdown
+          >
+            ${
+              starting
+                ? html`<span class="relative flex size-1.5">
+                    <span
+                      class="absolute inset-0 animate-ping rounded-full bg-white/80"
+                    ></span>
+                    <span
+                      class="relative size-1.5 rounded-full bg-white"
+                    ></span>
+                  </span>`
+                : nothing
+            }${timeDisplay}
+          </span>
         </div>
-        <span
-          class="${PILL} shrink-0 tabular-nums ${
-            timeDisplayUppercase ? "" : "normal-case"
-          }"
-          >${timeDisplay}</span
-        >
+        ${modifierLine(modifiers)}
       </div>
 
       <div
@@ -306,9 +462,7 @@ export function lobbyCard({
             fill="currentColor"
             aria-hidden="true"
           >
-            <path
-              d="M13 6a3 3 0 11-6 0 3 3 0 016 0zM18 8a2 2 0 11-4 0 2 2 0 014 0zM14 15a4 4 0 00-8 0v3h8v-3zM6 8a2 2 0 11-4 0 2 2 0 014 0zM16 18v-3a5.972 5.972 0 00-.75-2.906A3.005 3.005 0 0119 15v3h-3zM4.75 12.094A5.973 5.973 0 004 15v3H1v-3a3 3 0 013.75-2.906z"
-            />
+            ${PLAYERS_ICON}
           </svg>
         </span>
         ${trustedOnly ? trustLockIcon(viewerTrusted) : nothing}
@@ -326,6 +480,242 @@ export function lobbyCard({
       </div>
     </button>
   `;
+}
+
+export interface LobbyRowOptions extends Omit<LobbyCardOptions, "heightClass"> {
+  /** The full mode label for the tooltip, when `subtitle` is a shortened one. */
+  subtitleFull?: string;
+  /** Shows a spinner in place of the countdown: this lobby is being joined. */
+  joining?: boolean;
+  /**
+   * Its place in the queue (the next lobby is 1) when it has no start time
+   * of its own yet: shown, dim, as "#2" in place of `timeDisplay`, which
+   * would otherwise read as if this lobby started with the next one.
+   */
+  queuePosition?: number;
+}
+
+/**
+ * The compact form of lobbyCard: one row with a map thumbnail, the map and
+ * mode, the player count and the countdown. The homepage lists a mode's
+ * later lobbies this way under its next one. Fills its parent's height.
+ */
+export function lobbyRow({
+  lobby,
+  subtitle,
+  subtitleFull,
+  timeDisplay,
+  timeDisplayUppercase = false,
+  starting = false,
+  onClick,
+  disabled = false,
+  blocked = false,
+  viewerTrusted = false,
+  joining = false,
+  queuePosition,
+}: LobbyRowOptions): TemplateResult {
+  const mapType = lobby.gameConfig!.gameMap as GameMapType;
+  const mapName = getMapName(lobby.gameConfig?.gameMap);
+  const title = (lobby.featured ? lobby.label : undefined) ?? mapName;
+  const modifiers = getModifierLabels(
+    lobby.gameConfig?.publicGameModifiers,
+    lobby.gameConfig?.doomsdayClock?.speed,
+  );
+  // The second line is the base mode alone (after the map, for a featured
+  // lobby), so it fits; modifiers show as a "+N" and in full in the tooltip.
+  const featuredMap = title !== mapName && mapName ? mapName : undefined;
+  const tooltip = [
+    title,
+    featuredMap,
+    subtitleFull ?? (typeof subtitle === "string" ? subtitle : undefined),
+    ...modifiers,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const capacity = lobby.gameConfig?.maxPlayers;
+  const playerCount =
+    capacity === undefined
+      ? String(lobby.numClients)
+      : `${lobby.numClients}/${capacity}`;
+  const trustedOnly = lobby.gameConfig?.trusted === true;
+  const custom = lobby.custom === true;
+  // The row being joined stays bright under its spinner; the rest dim.
+  const state = joining
+    ? "pointer-events-none"
+    : disabled
+      ? "opacity-50 cursor-not-allowed pointer-events-none"
+      : blocked
+        ? "opacity-50 cursor-not-allowed"
+        : "";
+  const TAG =
+    "shrink-0 rounded px-1 text-[9px] font-bold leading-4 tracking-wide";
+  // Map names run to 23 characters ("Gateway to the Atlantic"); the longest
+  // set a touch tighter so they show whole beside the queue place.
+  const titleLength = title?.length ?? 0;
+  const titleFit =
+    titleLength > 20
+      ? "text-[11.5px] tracking-tighter"
+      : titleLength > 18
+        ? "text-xs tracking-tighter"
+        : "text-xs tracking-tight";
+  const queueTitle =
+    queuePosition !== undefined
+      ? translateText("public_lobby.queue_position", {
+          position: queuePosition,
+        })
+      : undefined;
+
+  // Two lines beside the thumbnail. The first is the map name alone, across
+  // the row's full width (a real countdown, when the lobby has one, sits at
+  // its end, or else the queue place, dim); the second is the mode, with the
+  // player count at its end.
+  return html`
+    <button
+      @click=${onClick}
+      ?disabled=${disabled}
+      aria-disabled=${blocked}
+      title=${tooltip}
+      class="group flex h-full w-full min-w-0 items-center gap-1.5 rounded-xl border border-white/[0.06] bg-surface/85 p-1.5 pr-1.5 text-left uppercase text-white transition-colors duration-200 hover:border-malibu-blue/50 hover:bg-surface ${
+        joining ? "ring-2 ring-malibu-blue" : ""
+      } ${state}"
+    >
+      <span
+        class="relative h-full aspect-[5/6] max-w-9 shrink-0 overflow-hidden rounded-lg bg-black/40"
+      >
+        <img
+          src=${terrainMapFileLoader.getMapData(mapType).webpPath}
+          alt=""
+          draggable="false"
+          class="pointer-events-none size-full select-none transition-transform duration-200 ${
+            fitsByContain(mapType)
+              ? "object-contain"
+              : "object-cover scale-[1.05] group-hover:scale-[1.12]"
+          }"
+        />
+        ${
+          trustedOnly
+            ? html`<span
+                class="absolute bottom-0.5 left-0.5 flex rounded bg-black/75 p-0.5 ${
+                  viewerTrusted ? "text-green-400" : "text-red-400"
+                }"
+                data-trust=${viewerTrusted ? "unlocked" : "locked"}
+                title=${translateText(
+                  viewerTrusted
+                    ? "public_lobby.trusted_unlocked"
+                    : "public_lobby.trusted_locked",
+                )}
+                >${lockGlyph(viewerTrusted, "size-2.5")}</span
+              >`
+            : nothing
+        }
+      </span>
+      <span class="flex min-w-0 flex-1 flex-col gap-1">
+        <span class="flex min-w-0 items-center gap-1.5">
+          <span
+            class="min-w-0 flex-1 truncate font-bold leading-tight ${titleFit} 2xl:text-[13px]"
+            data-row-title
+            >${title}</span
+          >
+          ${
+            joining
+              ? html`<span
+                  class="size-3.5 shrink-0 rounded-full border-2 border-white/20 border-t-white animate-spin"
+                  role="status"
+                  aria-label=${timeDisplay}
+                ></span>`
+              : queuePosition !== undefined
+                ? html`<span
+                    class="shrink-0 text-[11px] font-bold leading-tight tabular-nums text-white/45"
+                    title=${queueTitle}
+                    aria-label=${queueTitle}
+                    data-queue
+                    >#${queuePosition}</span
+                  >`
+                : html`<span
+                    class="flex shrink-0 items-center gap-1 text-[11px] font-bold leading-tight tabular-nums text-malibu-blue ${
+                      timeDisplayUppercase ? "" : "normal-case"
+                    }"
+                    title=${starting ? translateText("public_lobby.starting_game") : nothing}
+                    aria-label=${starting ? translateText("public_lobby.starting_game") : nothing}
+                    >${
+                      starting
+                        ? html`<span
+                            class="size-1.5 animate-pulse rounded-full bg-malibu-blue"
+                          ></span>`
+                        : nothing
+                    }${timeDisplay}</span
+                  >`
+          }
+        </span>
+        <span
+          class="flex min-w-0 items-center gap-1 text-[11px] leading-tight tracking-tight text-white/60"
+        >
+          ${
+            custom
+              ? html`<span class="${TAG} bg-orange-500 text-white"
+                  >${translateText("public_lobby.custom")}</span
+                >`
+              : nothing
+          }
+          ${
+            lobby.boosted
+              ? html`<span
+                  class="${TAG} bg-green-600 text-white"
+                  title=${translateText("public_lobby.boosted_tooltip")}
+                  >${translateText("public_lobby.boosted")}</span
+                >`
+              : nothing
+          }
+          <span class="min-w-0 truncate" data-row-mode
+            >${featuredMap ? html`${featuredMap} · ` : nothing}${subtitle}</span
+          >
+          ${
+            modifiers.length > 0
+              ? html`<span class="shrink-0 font-bold text-malibu-blue"
+                  >+${modifiers.length}</span
+                >`
+              : nothing
+          }
+          <span
+            class="ml-auto flex shrink-0 items-center gap-px pl-0.5 text-xs font-bold tabular-nums tracking-tight text-white"
+            data-row-players
+          >
+            ${playerCount}
+            <svg
+              class="size-2.5 text-white/60"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              ${PLAYERS_ICON}
+            </svg>
+          </span>
+        </span>
+      </span>
+    </button>
+  `;
+}
+
+/** The trust lock's padlock alone, open (green) or closed (red). */
+function lockGlyph(open: boolean, sizeClass: string): TemplateResult {
+  return html`<svg
+    class=${sizeClass}
+    viewBox="0 0 20 20"
+    fill="currentColor"
+    aria-hidden="true"
+  >
+    ${
+      open
+        ? svg`<path
+          d="M14.5 1A4.5 4.5 0 0 0 10 5.5V9H3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1.5V5.5a3 3 0 1 1 6 0v2.75a.75.75 0 0 0 1.5 0V5.5A4.5 4.5 0 0 0 14.5 1Z"
+        />`
+        : svg`<path
+          fill-rule="evenodd"
+          d="M10 1a4.5 4.5 0 0 0-4.5 4.5V9H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-.5V5.5A4.5 4.5 0 0 0 10 1Zm3 8V5.5a3 3 0 1 0-6 0V9h6Z"
+          clip-rule="evenodd"
+        />`
+    }
+  </svg>`;
 }
 
 /**
@@ -424,23 +814,6 @@ export function trustLockIcon(
       <span class="font-bold">${tooltipTitle}</span>
       <span class="text-white/80">${label}</span>
     </span>
-    <svg
-      class=${small ? "size-[11px]" : "size-4"}
-      viewBox="0 0 20 20"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      ${
-        viewerTrusted
-          ? svg`<path
-            d="M14.5 1A4.5 4.5 0 0 0 10 5.5V9H3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1.5V5.5a3 3 0 1 1 6 0v2.75a.75.75 0 0 0 1.5 0V5.5A4.5 4.5 0 0 0 14.5 1Z"
-          />`
-          : svg`<path
-            fill-rule="evenodd"
-            d="M10 1a4.5 4.5 0 0 0-4.5 4.5V9H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-.5V5.5A4.5 4.5 0 0 0 10 1Zm3 8V5.5a3 3 0 1 0-6 0V9h6Z"
-            clip-rule="evenodd"
-          />`
-      }
-    </svg>
+    ${lockGlyph(viewerTrusted, small ? "size-[11px]" : "size-4")}
   </span>`;
 }

@@ -1,4 +1,12 @@
-import { GameMapType, GameType } from "@openfront/engine-api/game/GameTypes";
+import {
+  Duos,
+  GameMapType,
+  GameMode,
+  GameType,
+  HumansVsNations,
+  Quads,
+  Trios,
+} from "@openfront/engine-api/game/GameTypes";
 import { UserMeResponse } from "@openfront/shared/ApiSchemas";
 import { PublicGameInfo, PublicGames } from "@openfront/shared/WireSchemas";
 import { html, LitElement, nothing, type TemplateResult } from "lit";
@@ -9,6 +17,7 @@ import type { DetailedGameViewModal } from "./components/DetailedGameViewModal";
 import {
   canJoinTrustedLobby,
   lobbyCard,
+  lobbyRow,
   mapAspectRatios,
   trustLockIcon,
   trustRequiredDialog,
@@ -70,9 +79,58 @@ const TUTORIAL_CARD_MAX_GAMES = 5;
 /** The homepage's Upcoming sections: the same buckets as the See all browser. */
 const FRONT_PAGE_SECTIONS = ["ffa", "team", "special"] as const;
 type FrontPageSection = (typeof FRONT_PAGE_SECTIONS)[number];
-/** Height of each Upcoming section's card (compact: smaller than the old row). */
+/** Height of each Upcoming section's lead card: it grows with the viewport. */
 const FRONT_PAGE_SECTION_HEIGHT =
-  "h-[8.5rem] sm:h-[9.5rem] lg:h-[clamp(8.5rem,22vh,11.5rem)] sm:compact:h-[clamp(7rem,22vh,10rem)]";
+  "h-[8.5rem] sm:h-[9.5rem] lg:h-[clamp(9rem,28vh,19rem)] sm:compact:h-[clamp(7rem,25vh,12rem)]";
+/** Lobbies shown per Upcoming section on wider screens: the next as a card, the rest as rows. */
+const FRONT_PAGE_SECTION_LOBBIES = 3;
+/**
+ * The mode as a compact lobby row words it: getGameModeLabel without the
+ * parts the row's player count already says ("Humans vs Nations" rather than
+ * "40 Humans vs 40 Nations", "13 teams of 4" rather than "Quads (13 teams of
+ * 4)"), so it fits beside that count. The row's tooltip keeps the full label.
+ */
+function compactModeLabel(config: PublicGameInfo["gameConfig"] & {}): string {
+  const { gameMode, playerTeams, maxPlayers } = config;
+  if (gameMode === GameMode.Team) {
+    if (playerTeams === HumansVsNations) {
+      return translateText("public_lobby.teams_hvn");
+    }
+    const presetSize =
+      playerTeams === Duos
+        ? 2
+        : playerTeams === Trios
+          ? 3
+          : playerTeams === Quads
+            ? 4
+            : undefined;
+    const teamCount =
+      presetSize !== undefined
+        ? Math.floor((maxPlayers ?? 0) / presetSize)
+        : typeof playerTeams === "number"
+          ? playerTeams
+          : 0;
+    const playersPerTeam =
+      presetSize ?? (teamCount > 0 ? (maxPlayers ?? 0) / teamCount : 0);
+    if (
+      teamCount > 0 &&
+      Number.isInteger(playersPerTeam) &&
+      playersPerTeam > 0
+    ) {
+      return translateText("mode_selector.teams_of", {
+        teamCount,
+        playersPerTeam,
+      });
+    }
+  }
+  return getGameModeLabel(config);
+}
+/** Height of a section's compact lobby row. */
+const FRONT_PAGE_ROW_HEIGHT =
+  "h-12 lg:h-[clamp(3rem,6.5vh,4.25rem)] sm:compact:h-[clamp(2.75rem,6.5vh,3.25rem)]";
+/** The action buttons below the name row, scaled with the lobby block. */
+const ACTION_ROW_HEIGHT =
+  "h-14 lg:h-[clamp(3.5rem,6.5vh,4.5rem)] sm:compact:h-12";
 
 /** Sort key for a lobby's start: soonest first, unscheduled last. */
 function startsAtOrder(lobby: PublicGameInfo): number {
@@ -701,14 +759,28 @@ export class GameModeSelector extends LitElement {
 
   /**
    * One Upcoming section: its name and open-game count, the next lobby of
-   * that kind as a compact card, and a "+N more" link into the See all
-   * browser on that section's tab.
+   * that kind as a card, and (from `sm` up) the following ones as compact
+   * rows under it. Phones show the card alone, with a "+N more" link into the
+   * See all browser on that section's tab; wider screens show that link only
+   * for lobbies beyond the rows.
    */
   private renderLobbySection(type: FrontPageSection) {
     const lobbies = this.sectionLobbies(type);
-    const next = lobbies[0];
-    const more = lobbies.length - 1;
+    const [next, ...rest] = lobbies;
+    const rows = rest.slice(0, FRONT_PAGE_SECTION_LOBBIES - 1);
     const disabled = !this.inputValid || this.inLobby;
+    const moreLink = (count: number, visibility: string) =>
+      count > 0
+        ? html`<button
+            class="${visibility} shrink-0 rounded bg-malibu-blue/25 px-1.5 py-0.5 text-[11px] font-bold uppercase leading-none tracking-wider text-white/90 transition-colors hover:bg-malibu-blue hover:text-white ${
+              disabled ? DISABLED : ""
+            }"
+            ?disabled=${disabled}
+            @click=${() => this.openDetailedView(type)}
+          >
+            ${translateText("public_lobby.section_more", { count })}
+          </button>`
+        : nothing;
     return html`
       <section class="flex flex-col gap-1.5 min-w-0">
         <div class="flex items-center justify-between gap-2 px-1">
@@ -718,19 +790,8 @@ export class GameModeSelector extends LitElement {
             ${translateText(`public_lobby.section_${type}`)}
             <span class="text-white/40">${lobbies.length}</span>
           </h3>
-          ${
-            more > 0
-              ? html`<button
-                  class="shrink-0 text-[11px] font-bold uppercase tracking-wider text-malibu-blue hover:text-aquarius ${
-                    disabled ? DISABLED : ""
-                  }"
-                  ?disabled=${disabled}
-                  @click=${() => this.openDetailedView(type)}
-                >
-                  ${translateText("public_lobby.section_more", { count: more })}
-                </button>`
-              : nothing
-          }
+          ${moreLink(lobbies.length - 1, "sm:hidden")}
+          ${moreLink(lobbies.length - 1 - rows.length, "hidden sm:block")}
         </div>
         <div class="${FRONT_PAGE_SECTION_HEIGHT} min-w-0">
           ${
@@ -743,6 +804,12 @@ export class GameModeSelector extends LitElement {
                 </div>`
           }
         </div>
+        ${rows.map(
+          (lobby, i) =>
+            html`<div class="hidden sm:block ${FRONT_PAGE_ROW_HEIGHT} min-w-0">
+              ${this.renderLobbyRow(lobby, i + 2)}
+            </div>`,
+        )}
       </section>
     `;
   }
@@ -789,7 +856,7 @@ export class GameModeSelector extends LitElement {
         </section>
 
         <div
-          class="order-3 grid grid-cols-3 gap-3 sm:compact:gap-2 h-14 sm:compact:h-12 w-full px-4 sm:px-0"
+          class="order-3 grid grid-cols-3 gap-3 sm:compact:gap-2 ${ACTION_ROW_HEIGHT} w-full px-4 sm:px-0"
         >
           ${this.renderSmallActionCard(
             translateText("main.create"),
@@ -830,7 +897,7 @@ export class GameModeSelector extends LitElement {
         <!-- Solo sits at the bottom, full width (Tutorial beside it for new
              players). -->
         <div
-          class="order-4 flex gap-3 sm:compact:gap-2 h-14 sm:compact:h-12 w-full px-4 pb-4 sm:px-0 sm:pb-0"
+          class="order-4 flex gap-3 sm:compact:gap-2 ${ACTION_ROW_HEIGHT} w-full px-4 pb-4 sm:px-0 sm:pb-0"
         >
           <div class="flex-[3]">
             ${this.renderSmallActionCard(
@@ -1085,7 +1152,7 @@ export class GameModeSelector extends LitElement {
   private getLobbyTimeDisplay(
     lobby: PublicGameInfo,
     isJoining: boolean,
-  ): { text: string; uppercase: boolean } {
+  ): { text: string; uppercase: boolean; starting?: boolean } {
     if (isJoining) {
       return {
         text: translateText("public_lobby.connecting"),
@@ -1101,10 +1168,9 @@ export class GameModeSelector extends LitElement {
     if (timeRemaining > 0) {
       return { text: renderDuration(timeRemaining), uppercase: false };
     }
-    return {
-      text: translateText("public_lobby.starting_game"),
-      uppercase: true,
-    };
+    // Kept short so the card's countdown pill never crowds its modifier
+    // pills: a pulsing dot and "0s" (the pill's tooltip says "Starting…").
+    return { text: renderDuration(0), uppercase: false, starting: true };
   }
 
   private renderLobbyCard(
@@ -1127,6 +1193,7 @@ export class GameModeSelector extends LitElement {
       subtitle: titleContent,
       timeDisplay: time.text,
       timeDisplayUppercase: time.uppercase,
+      starting: time.starting,
       disabled: !this.inputValid || this.inLobby,
       blocked: shouldBlockSocketSourcedAction(
         this.desktopUpdateState,
@@ -1155,6 +1222,36 @@ export class GameModeSelector extends LitElement {
         </div>
       </div>
     `;
+  }
+
+  /**
+   * A later lobby of a section, as a compact row; joins like the card.
+   * `position` is its place in the section's queue (the card is 1). A lobby
+   * still waiting behind others has no start time of its own, and the
+   * default lobby time would read as if it started with the next one, so
+   * the row shows its queue place instead.
+   */
+  private renderLobbyRow(lobby: PublicGameInfo, position: number) {
+    const joining = this.isJoining(lobby);
+    const time = this.getLobbyTimeDisplay(lobby, joining);
+    return lobbyRow({
+      lobby,
+      subtitle: compactModeLabel(lobby.gameConfig!),
+      subtitleFull: getGameModeLabel(lobby.gameConfig!),
+      timeDisplay: time.text,
+      timeDisplayUppercase: time.uppercase,
+      starting: time.starting,
+      queuePosition: lobby.startsAt === undefined ? position : undefined,
+      disabled: !this.inputValid || this.inLobby,
+      // Socket-sourced, like the card: see renderLobbyCard.
+      blocked: shouldBlockSocketSourcedAction(
+        this.desktopUpdateState,
+        this.desktopSessionState,
+      ),
+      viewerTrusted: this.viewerTrusted,
+      joining,
+      onClick: () => this.validateAndJoin(lobby),
+    });
   }
 
   private validateAndJoin(lobby: PublicGameInfo) {
