@@ -12,6 +12,7 @@ import {
   OAuthProviderSchema,
 } from "@openfront/shared/FrontlinerApiSchemas";
 import { bytesToBase64url, randomToken } from "../core/db";
+import { grantWelcomeBonus } from "../core/economy/welcome";
 import {
   discordBlockHash,
   discordBlockStatement,
@@ -274,7 +275,8 @@ const isLoopback = isLoopbackIp;
  * anti-alt signals (ip group, device id hash) and the network risk, re-checks
  * a verified account whose signals changed, applies a Discord block and
  * runs the checks. Discord's email-verified flag is passed only from a
- * Discord callback. Never fails the sign-in.
+ * Discord callback. Never fails the sign-in. Returns whether the signals
+ * were recorded (the welcome bonus waits for them).
  */
 export async function verifyAtSignIn(
   env: Env,
@@ -283,7 +285,8 @@ export async function verifyAtSignIn(
   profile: ProviderProfile,
   device: string,
   now: number,
-): Promise<void> {
+): Promise<boolean> {
+  let recorded = false;
   try {
     const ip = clientIp(req);
     const db = env.DB;
@@ -310,6 +313,7 @@ export async function verifyAtSignIn(
       );
     }
     const res = await db.batch(stmts);
+    recorded = true;
     // A verified account seen with a new signal: re-check its links.
     if (res.slice(0, nSignals).some((r) => (r.meta?.changes ?? 0) > 0)) {
       await recheckLinks(db, [userId], now);
@@ -324,6 +328,7 @@ export async function verifyAtSignIn(
   } catch (e) {
     console.warn("verification at sign-in failed", e);
   }
+  return recorded;
 }
 
 export async function handleCallback(c: RequestContext): Promise<Response> {
@@ -405,7 +410,9 @@ async function handleCallbackInner(
   if (st.link_uid) {
     const result = await linkIdentity(env.DB, st.link_uid, profile, now);
     if (result !== "linked") return finish(result);
-    await verifyAtSignIn(env, req, st.link_uid, profile, device.id, now);
+    if (await verifyAtSignIn(env, req, st.link_uid, profile, device.id, now)) {
+      await grantWelcomeBonus(env.DB, st.link_uid, now);
+    }
     return redirect(withFragment(back, key, provider), [
       clear,
       ...deviceCookies,
@@ -427,7 +434,11 @@ async function handleCallbackInner(
     userAgent: req.headers.get("user-agent"),
   });
   await env.DB.batch([stmt, pruneSessionsStatement(env.DB, result.user.id)]);
-  await verifyAtSignIn(env, req, result.user.id, profile, device.id, now);
+  // The welcome bonus only after this request's signals are recorded, so a
+  // new alt is already linked when it is decided.
+  if (await verifyAtSignIn(env, req, result.user.id, profile, device.id, now)) {
+    await grantWelcomeBonus(env.DB, result.user.id, now);
+  }
   return redirect(back, [
     clear,
     sessionCookie(env, session.id, session.secret),

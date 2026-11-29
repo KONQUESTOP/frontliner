@@ -27,6 +27,7 @@ import {
   parseSessionCookie,
   refreshSession,
 } from "../auth/sessions";
+import { grantWelcomeBonus } from "../core/economy/welcome";
 import { verifyAtRefresh } from "../core/verification";
 import {
   checkOrigin,
@@ -61,7 +62,12 @@ async function refresh(c: RequestContext): Promise<Response> {
     out.provider,
   );
   const device = deviceId(c.env, c.req);
-  await verifyAtRefresh(c.env, c.req, out.user.id, device.id, Date.now());
+  const now = Date.now();
+  // Accounts made before the welcome bonus get it here, once this request's
+  // signals are recorded (economy/welcome.ts).
+  if (await verifyAtRefresh(c.env, c.req, out.user.id, device.id, now)) {
+    await grantWelcomeBonus(c.env.DB, out.user.id, now);
+  }
   const body: AuthRefreshResponse = { jwt, expiresIn };
   const res = json(body);
   if (device.setCookie) res.headers.append("set-cookie", device.setCookie);

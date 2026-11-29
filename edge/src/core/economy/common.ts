@@ -92,6 +92,12 @@ export const LedgerReason = {
   Game: "game",
   /** A store purchase (ref = its requestId). */
   Store: "store",
+  /**
+   * The one-time welcome bonus (ref WELCOME_BONUS_REF, economy/welcome.ts):
+   * d_caps = the bonus, or 0 with note 'skipped:linked' for an account that
+   * shares a device / network with one that already got it.
+   */
+  WelcomeBonus: "welcome_bonus",
 } as const;
 
 export function bpRef(seasonId: number, track: string, level: number): string {

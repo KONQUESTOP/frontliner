@@ -466,12 +466,12 @@ by hand in the database.
 
 **Skins.** 22: 10 common, 10 rare, 1 epic, 1 legendary.
 
-| Tier      | Skin                                | Where it comes from                                                  |
-| --------- | ----------------------------------- | -------------------------------------------------------------------- |
-| Legendary | Molten Core (`inferno_vanguard`)    | Frontliner Pass level 100, the rare crate's 1% roll, the store (600) |
-| Epic      | Sovereign Aurum (`sovereign_aurum`) | ranked track level 100, the common crate's 1% roll, the store (250)  |
-| Rare      | 10 skins                            | rare crates, the store                                               |
-| Common    | 10 skins (5 of them ranked-only)    | common crates, the ranked track every 10 levels, the store           |
+| Tier      | Skin                                | Where it comes from                                                    |
+| --------- | ----------------------------------- | ---------------------------------------------------------------------- |
+| Legendary | Molten Core (`inferno_vanguard`)    | Frontliner Pass level 100, the rare crate's 1% roll, the store (1,800) |
+| Epic      | Sovereign Aurum (`sovereign_aurum`) | ranked track level 100, the common crate's 1% roll, the store (750)    |
+| Rare      | 10 skins                            | rare crates, the store                                                 |
+| Common    | 10 skins (5 of them ranked-only)    | common crates, the ranked track every 10 levels, the store             |
 
 (The two top skins swapped tiers; their ids never change, so everyone keeps
 what they own. The deploy's catalog seed step applies the new rarities.)
@@ -489,8 +489,30 @@ A duplicate refunds CAPS (common 25, rare/epic/legendary 100).
 **Crate tickets** come only from the two battle-pass rows: the Free Pass pays
 a common ticket every 10th level and a rare one every 25th (25, 50, 75, 100);
 the Frontliner Pass pays two of each. Ranked, the store, finished games and
-new accounts never give tickets. Only the admin grant tool can add them by
+the welcome bonus never give tickets. Only the admin grant tool can add them by
 hand.
+
+**Welcome bonus** (`edge/src/core/economy/welcome.ts`, tests in
+`edge/test/welcome.test.ts`): every real account is paid **3,000 CAPS once**,
+by the server, at its first sign-in. Accounts made before the bonus existed
+get it at their next sign-in or token refresh (the client refreshes on every
+visit). It is one ledger row (reason `welcome_bonus`, ref `once`), so the
+`ledger_once` unique index makes it impossible to pay twice, also when two
+tabs or requests race. Never paid to a bot (`users.is_bot`), or to a banned,
+flagged or deleted account.
+
+Anti-alt: the bonus is decided only after the request's verification signals
+are recorded, and an account that is linked by those signals (the same
+device cookie, or the same uncrowded ip group, both seen in the last 30
+days: the verification rules above) to an account that was already paid is
+skipped. The skip is permanent and visible: a ledger row with `d_caps = 0`
+and `note = 'skipped:linked'`, a log line, and `welcomeBonus` in
+`GET /papi/admin/verification/:publicId` (`granted` / `skipped_linked` /
+null). To pay a legitimately skipped player (say, a sibling on the same home
+network) use the admin grant below. `GET /users/@me` carries
+`player.frontliner.welcomeBonus` (`{caps, at}` once paid), which the client
+uses for its one-time "+3,000 CAPS" toast. No migration: it uses the
+existing ledger columns.
 
 **Plutonium** is earn-only: nothing sells it for money. It comes from:
 
@@ -501,11 +523,11 @@ hand.
 | Ranked track    | 25, 50, 75, 100                              | 25             | 100        |
 | Admin grant     | tournament prizes                            | any (≤100,000) | –          |
 
-Both pass rows together (450) buy two rares and the epic. These are paid on
-top of the level's normal CAPS reward. A season maxed on every track pays
-550, less than the legendary's 600: the legendary in the store is a
-multi-season (or tournament-prize) goal, and the store's "earn Plutonium"
-panel says so. Players who finish the Frontliner Pass get it at level 100
+Both pass rows together (450) buy two commons, or one rare.
+These are paid on top of the level's normal CAPS reward. A season maxed on
+every track pays 550, far less than the legendary's 1,800: the epic and the
+legendary in the store are multi-season (or tournament-prize) goals, and the
+store's "earn Plutonium" panel says so. Players who finish the Frontliner Pass get it at level 100
 anyway.
 
 A level's Plutonium is ledgered on its own (reason `bp_pu` / `ranked_pu`, the
@@ -516,7 +538,7 @@ claimed level still owed it.
 **Level 100 skins already owned.** If the Frontliner Pass legendary or the
 ranked epic is already owned when its level 100 is claimed (bought in the
 store, or a crate's 1% roll), the claim still adds the copy and also pays
-the skin's store price in Plutonium (600 / 250), so the capstone is never
+the skin's store price in Plutonium (1,800 / 750), so the capstone is never
 worth nothing.
 
 **The store** (`GET /papi/store`, `POST /papi/store/purchase`): every day at
@@ -526,10 +548,14 @@ ranked-only commons are never sold.
 
 | Rarity    | Plutonium | CAPS (some offers)                  |
 | --------- | --------- | ----------------------------------- |
-| Common    | 75        | 1,000 (2 of the 3 commons each day) |
-| Rare      | 100       | 3,000 (1 of the 2 rares each day)   |
-| Epic      | 250       | –                                   |
-| Legendary | 600       | –                                   |
+| Common    | 225       | 3,000 (2 of the 3 commons each day) |
+| Rare      | 300       | 9,000 (1 of the 2 rares each day)   |
+| Epic      | 750       | –                                   |
+| Legendary | 1,800     | –                                   |
+
+(Prices were tripled from 75 / 100 / 250 / 600 Plutonium and 1,000 / 3,000
+CAPS. A purchase sent at an old price is refused with `price_mismatch`: the
+client always sends the price it shows, from the same `FrontlinerStore.ts`.)
 
 A purchase is checked on the server: the skin must be in today's rotation,
 at the price the player saw, in a currency that offer takes; not already

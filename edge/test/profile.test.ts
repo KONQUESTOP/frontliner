@@ -248,6 +248,8 @@ describe("buildUserMe", () => {
       tickets: { common: 0, rare: 0 },
       // The one track 1v1 and 2v2 share.
       ranked: { level: 3, xp: 350 },
+      // Made by the test helper, never signed in: no welcome bonus yet.
+      welcomeBonus: null,
     });
   });
 

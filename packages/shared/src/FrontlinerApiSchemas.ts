@@ -97,6 +97,15 @@ export const FrontlinerUserMeSchema = z.object({
   tickets: z.object({ common: Count, rare: Count }),
   /** The one ranked progression that 1v1 and 2v2 both feed. */
   ranked: z.object({ level: Level, xp: Count }),
+  /**
+   * The one-time welcome bonus, when this account was paid it: the CAPS and
+   * when (ms). null when not (yet) paid; absent on an older API.
+   */
+  welcomeBonus: z
+    .object({ caps: Count, at: z.number().int().nonnegative() })
+    .nullable()
+    .optional()
+    .catch(undefined),
 });
 export type FrontlinerUserMe = z.infer<typeof FrontlinerUserMeSchema>;
 

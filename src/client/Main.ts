@@ -214,6 +214,7 @@ import {
   translateText,
 } from "./Utils";
 import { isReplayShellHost } from "./VersionedReplay";
+import { startWelcomePrompt } from "./WelcomePrompt";
 
 import "./components/DesktopNavBar";
 import "./components/Footer";
@@ -872,6 +873,9 @@ class Client {
     setPurchaseAccountRefresh(broadcastFreshUserMe);
     // Before the first userMeResponse below, which starts the first drain.
     watchPlayPurchases();
+    // The guest "Sign in and get 3,000 CAPS" prompt and the welcome-bonus
+    // toast; listening before the first userMeResponse below.
+    startWelcomePrompt();
 
     const onUserMe = async (userMeResponse: UserMeResponse | false) => {
       if (gamePortal.isOnGamePortal()) {

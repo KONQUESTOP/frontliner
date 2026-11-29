@@ -2038,7 +2038,13 @@
     "src_store": "Store rotation",
     "src_common_crate_bonus": "1% Common Crate",
     "src_rare_crate_bonus": "1% Rare Crate",
-    "how_to_get": "How to get it"
+    "how_to_get": "How to get it",
+    "none": "None",
+    "locked": "Locked",
+    "preview_tag": "Preview",
+    "preview_name": "You",
+    "drag_to_tilt": "Drag to tilt",
+    "island_aria": "Your territory with the selected look. Drag, or hold the arrow keys, to tilt it."
   },
   "inventory_card": {
     "background": "Background",
@@ -4464,5 +4470,23 @@
     "prices_title": "Prices",
     "caps_line": "Some commons and rares can also be bought with CAPS: {common} CAPS for a common, {rare} CAPS for a rare. Epic and legendary skins are Plutonium only.",
     "with_plutonium": "{label} + {amount} Plutonium"
+  },
+  "welcome_signin": {
+    "badge": "Welcome bonus",
+    "title": "Sign in and get {caps} CAPS free",
+    "title_amount": "{caps} CAPS",
+    "subtitle": "A one-time gift for new players, added the moment you sign in.",
+    "benefit_progress": "Your progress, stats and CAPS are saved to your account",
+    "benefit_skins": "Level up the Battle Pass and collect skins",
+    "benefit_ranked": "Play ranked 1v1 and 2v2, and join a clan",
+    "discord": "Sign in with Discord",
+    "google": "Sign in with Google",
+    "later": "Maybe later",
+    "close": "Close",
+    "fine_print": "One welcome bonus per player.",
+    "chip": "Sign in · +{caps} CAPS",
+    "chip_label": "Sign in and get {caps} CAPS free",
+    "toast": "+{caps} CAPS welcome bonus",
+    "toast_sub": "Thanks for signing in. Have fun!"
   }
 }

@@ -81,7 +81,7 @@ describe("Plutonium (earn-only)", () => {
     expect(seasonPlutonium("premium")).toBe(400);
   });
 
-  it("both tracks together buy about two rares and the epic", () => {
+  it("both tracks together buy exactly two rares plus the epic", () => {
     const season = seasonPlutonium("free") + seasonPlutonium("premium");
     expect(season).toBe(2 * STORE_PRICES.rare + STORE_PRICES.epic);
   });
@@ -112,14 +112,14 @@ describe("Plutonium (earn-only)", () => {
 });
 
 describe("store prices", () => {
-  it("Plutonium: 75 / 100 / 250 / 600; CAPS: 1,000 / 3,000", () => {
+  it("Plutonium: 75 / 100 / 250 / 600; CAPS: 3,000 / 9,000", () => {
     expect(STORE_PRICES).toEqual({
       common: 75,
       rare: 100,
       epic: 250,
       legendary: 600,
     });
-    expect(STORE_CAPS_PRICES).toEqual({ common: 1000, rare: 3000 });
+    expect(STORE_CAPS_PRICES).toEqual({ common: 3000, rare: 9000 });
   });
 });
 
@@ -165,9 +165,9 @@ describe("daily store rotation", () => {
         expect(findOffer(r, o.skinId)).toBe(o);
       }
       // Two of the commons and one of the rares also take CAPS.
-      expect(by("common").filter((o) => o.caps === 1000)).toHaveLength(2);
+      expect(by("common").filter((o) => o.caps === 3000)).toHaveLength(2);
       expect(by("common").filter((o) => o.caps === null)).toHaveLength(1);
-      expect(by("rare").filter((o) => o.caps === 3000)).toHaveLength(1);
+      expect(by("rare").filter((o) => o.caps === 9000)).toHaveLength(1);
       expect(by("rare").filter((o) => o.caps === null)).toHaveLength(1);
       // The epic and the legendary are Plutonium only.
       for (const o of [...by("epic"), ...by("legendary")])

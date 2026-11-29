@@ -31,8 +31,8 @@ export const STORE_PRICES: Readonly<Record<SkinRarity, number>> = {
 
 /** CAPS price for the offers that also take CAPS (common and rare only). */
 export const STORE_CAPS_PRICES: Readonly<Record<"common" | "rare", number>> = {
-  common: 1_000,
-  rare: 3_000,
+  common: 3_000,
+  rare: 9_000,
 };
 
 export const STORE_COMMON_OFFERS = 3;

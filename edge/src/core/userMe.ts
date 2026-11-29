@@ -1,5 +1,5 @@
 // GET /users/@me, built from D1 in one batch of reads (§5.1). The GameRoom
-// calls it in-process at join (§4.5), so it must stay cheap: 10 indexed
+// calls it in-process at join (§4.5), so it must stay cheap: 11 indexed
 // SELECTs, one round trip.
 
 import type { UserMeResponse } from "@openfront/shared/ApiSchemas";
@@ -22,6 +22,8 @@ import type {
   UserRow,
   WalletRow,
 } from "./db";
+import { LedgerReason } from "./economy/common";
+import { WELCOME_BONUS_REF } from "./economy/welcome";
 import { verificationJson } from "./verification";
 
 type ClanJoin = Pick<ClanMemberRow, "tag" | "role" | "joined_at"> & {
@@ -51,6 +53,7 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
     ranked,
     seasons,
     verifications,
+    welcomes,
   ] = await db.batch([
     q(`SELECT * FROM users WHERE id = ?`, userId),
     q(`SELECT * FROM identities WHERE user_id = ? ORDER BY linked_at`, userId),
@@ -87,6 +90,10 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
       now,
     ),
     q(`SELECT * FROM account_verification WHERE user_id = ?`, userId),
+    q(
+      `SELECT d_caps, at FROM ledger WHERE user_id = ? AND reason = '${LedgerReason.WelcomeBonus}' AND ref = '${WELCOME_BONUS_REF}'`,
+      userId,
+    ),
   ]);
 
   const user = users.results[0] as UserRow | undefined;
@@ -96,6 +103,9 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
   const discord = ids.find((i) => i.provider === "discord");
   const google = ids.find((i) => i.provider === "google");
   const wallet = wallets.results[0] as WalletRow | undefined;
+  const welcome = welcomes.results[0] as
+    | { d_caps: number; at: number }
+    | undefined;
 
   const elo = new Map(
     (stats.results as unknown as PlayerStatsRow[]).map((s) => [
@@ -204,6 +214,10 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
           rare: wallet?.rare_tickets ?? 0,
         },
         ranked: rankedTrack,
+        welcomeBonus:
+          welcome && welcome.d_caps > 0
+            ? { caps: welcome.d_caps, at: welcome.at }
+            : null,
       },
     },
   };

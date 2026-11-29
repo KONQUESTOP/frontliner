@@ -286,8 +286,9 @@ describe("GET /auth/callback/:provider", () => {
     )
       .bind(user!.id)
       .first();
+    // The one-time welcome bonus (economy/welcome.ts); never tickets.
     expect(wallet).toMatchObject({
-      caps: 0,
+      caps: 3000,
       common_tickets: 0,
       rare_tickets: 0,
     });

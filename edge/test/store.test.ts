@@ -116,7 +116,7 @@ describe("GET /papi/store", () => {
 describe("POST /papi/store/purchase", () => {
   it("buys with Plutonium once per requestId, ledgered", async () => {
     const u = await createUser();
-    await grant(u, { plutonium: 1000, note: "tournament:test-cup:1st" });
+    await grant(u, { plutonium: 2000, note: "tournament:test-cup:1st" });
     const top = offerOf((o) => o.rarity === "epic" || o.rarity === "legendary");
     const id = crypto.randomUUID();
     // Racing replays of one request: charged once.
@@ -137,7 +137,7 @@ describe("POST /papi/store/purchase", () => {
       });
     }
     const w = (await wallet(u.id))!;
-    expect(w.plutonium).toBe(1000 - top.plutonium);
+    expect(w.plutonium).toBe(2000 - top.plutonium);
     expect(w.caps).toBe(0);
     // No tickets from the store.
     expect([w.common_tickets, w.rare_tickets]).toEqual([0, 0]);
@@ -158,36 +158,36 @@ describe("POST /papi/store/purchase", () => {
     // The same requestId later: the recorded purchase, nothing charged.
     const again = await buy(u, top, "plutonium", id);
     expect(again.status).toBe(200);
-    expect((await wallet(u.id))!.plutonium).toBe(1000 - top.plutonium);
+    expect((await wallet(u.id))!.plutonium).toBe(2000 - top.plutonium);
     // A new request for the owned skin: refused, nothing charged.
     const dup = await buy(u, top);
     expect(dup.status).toBe(409);
     expect(await dup.json()).toEqual({ code: ApiErrorCode.AlreadyOwned });
-    expect((await wallet(u.id))!.plutonium).toBe(1000 - top.plutonium);
+    expect((await wallet(u.id))!.plutonium).toBe(2000 - top.plutonium);
     await expectLedgerMatchesWallet(u);
   });
 
   it("buys a CAPS offer with CAPS, and refuses CAPS where the offer is Plutonium only", async () => {
     const u = await createUser();
-    await grant(u, { caps: 5000 });
+    await grant(u, { caps: 15000 });
     const capsCommon = offerOf((o) => o.rarity === "common" && o.caps !== null);
-    expect(capsCommon.caps).toBe(1000);
+    expect(capsCommon.caps).toBe(3000);
     const res = await buy(u, capsCommon, "caps");
     expect(res.status, await res.clone().text()).toBe(200);
     const body = StorePurchaseResponseSchema.parse(await res.json());
-    expect(body.wallet).toMatchObject({ caps: 4000, plutonium: 0 });
+    expect(body.wallet).toMatchObject({ caps: 12000, plutonium: 0 });
 
     const capsRare = offerOf((o) => o.rarity === "rare" && o.caps !== null);
-    expect(capsRare.caps).toBe(3000);
+    expect(capsRare.caps).toBe(9000);
     expect((await buy(u, capsRare, "caps")).status).toBe(200);
-    expect((await wallet(u.id))!.caps).toBe(1000);
+    expect((await wallet(u.id))!.caps).toBe(3000);
 
     for (const o of today().offers.filter((x) => x.caps === null)) {
-      const r = await buy(u, o, "caps", crypto.randomUUID(), 1000);
+      const r = await buy(u, o, "caps", crypto.randomUUID(), 3000);
       expect(r.status, o.skinId).toBe(409);
       expect(await r.json()).toEqual({ code: ApiErrorCode.PriceMismatch });
     }
-    expect((await wallet(u.id))!.caps).toBe(1000);
+    expect((await wallet(u.id))!.caps).toBe(3000);
     await expectLedgerMatchesWallet(u);
   });
 
@@ -319,9 +319,25 @@ describe("POST /papi/store/purchase", () => {
     expect(bad.status).toBe(400);
   });
 
+  it("refuses the old, pre-tripling CAPS prices with price_mismatch", async () => {
+    const u = await createUser();
+    await grant(u, { plutonium: 5000, caps: 20000 });
+    const oldCaps = { common: 1000, rare: 3000 } as const;
+    for (const o of today().offers) {
+      if (o.caps === null) continue;
+      const rarity = o.rarity as "common" | "rare";
+      expect(o.caps).toBe(oldCaps[rarity] * 3);
+      const c = await buy(u, o, "caps", crypto.randomUUID(), oldCaps[rarity]);
+      expect(c.status, o.skinId).toBe(409);
+      expect(await c.json()).toEqual({ code: ApiErrorCode.PriceMismatch });
+    }
+    expect(await wallet(u.id)).toMatchObject({ plutonium: 5000, caps: 20000 });
+    await expectLedgerMatchesWallet(u);
+  });
+
   it("never reveals another account's purchase by its requestId", async () => {
     const [a, b] = [await createUser(), await createUser()];
-    await adminGrant(env.DB, { publicId: a.publicId, plutonium: 100 });
+    await adminGrant(env.DB, { publicId: a.publicId, plutonium: 300 });
     const o = offerOf((x) => x.rarity === "common");
     const id = crypto.randomUUID();
     expect((await buy(a, o, "plutonium", id)).status).toBe(200);

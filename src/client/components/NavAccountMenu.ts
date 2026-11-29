@@ -31,6 +31,12 @@ import { steamSDK } from "../SteamSDK";
 import { playerProfileUrl } from "../utilities/PlayerProfileUrl";
 import { copyToClipboard, showToast, translateText } from "../Utils";
 import { renderVerificationStatus, verificationOf } from "../Verification";
+import {
+  openWelcomeSignIn,
+  welcomeBonusText,
+  welcomePromptAvailable,
+} from "../WelcomePrompt";
+import "./CapIcon";
 import { levelBadgeLabel } from "./LevelBadge";
 import { xpBar, xpProgressText } from "./XpBar";
 
@@ -321,6 +327,9 @@ export class NavAccountMenu extends LitElement {
     // A portal sign-in surfaces as a userMeResponse, so re-read the SDK
     // profile alongside it.
     this.refreshPortalUser();
+    // Signed out resolves to `false`, the initial state, so nothing above
+    // changed: re-render anyway, for the welcome chip (auth now resolved).
+    this.requestUpdate();
   };
 
   private refreshPortalUser(): void {
@@ -523,7 +532,8 @@ export class NavAccountMenu extends LitElement {
 
   render(): TemplateResult {
     return html`
-      <div class="relative" data-account-nav>
+      <div class="relative flex items-center gap-2" data-account-nav>
+        ${this.variant === "desktop" ? this.renderWelcomeChip() : nothing}
         ${
           this.variant === "mobile"
             ? this.renderMobileTrigger()
@@ -531,6 +541,31 @@ export class NavAccountMenu extends LitElement {
         }
       </div>
     `;
+  }
+
+  // "Sign in · +3,000 CAPS" beside the desktop Sign in button, for guests
+  // once auth has resolved: reopens the welcome prompt (WelcomePrompt.ts).
+  // From xl up only: narrower desktop navs have no room for it.
+  private renderWelcomeChip(): TemplateResult | typeof nothing {
+    if (!welcomePromptAvailable() || gamePortal.isOnGamePortal()) {
+      return nothing;
+    }
+    if (latestUserMeResponse() === null || this.isSignedIn()) return nothing;
+    const caps = welcomeBonusText();
+    return html`<button
+      type="button"
+      data-welcome-chip
+      class="hidden xl:inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-amber-300/40 bg-amber-400/10 hover:bg-amber-400/20 pl-1.5 pr-3 text-[11px] font-black uppercase tracking-wider text-amber-200 whitespace-nowrap cursor-pointer transition-colors"
+      aria-label=${translateText("welcome_signin.chip_label", { caps })}
+      @click=${(e: MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openWelcomeSignIn();
+      }}
+    >
+      <cap-icon .size=${18}></cap-icon>
+      <span>${translateText("welcome_signin.chip", { caps })}</span>
+    </button>`;
   }
 
   private renderMenu(): TemplateResult {

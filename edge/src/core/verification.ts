@@ -192,8 +192,12 @@ const LINK_FROM = `account_signals a
     JOIN account_signals b ON b.kind = a.kind AND b.hash = a.hash AND b.user_id <> a.user_id`;
 const LINK_WHERE = `a.user_id = ?1 AND a.last_at > ?2 AND b.last_at > ?2
      AND (a.kind = 'dev' OR NOT ${crowded("a.hash")})`;
-/** Accounts linked to ?1 (deleted ones included; callers filter). */
-const LINKED_IDS = `SELECT b.user_id FROM ${LINK_FROM} WHERE ${LINK_WHERE}`;
+/**
+ * Accounts linked to ?1 (deleted ones included; callers filter). Binds
+ * ?1 = user id, ?2 = window start (now - SIGNAL_WINDOW_MS). The welcome bonus
+ * (economy/welcome.ts) uses it too.
+ */
+export const LINKED_IDS = `SELECT b.user_id FROM ${LINK_FROM} WHERE ${LINK_WHERE}`;
 
 /**
  * u / v describe the other account. It blocks when it is verified, under
@@ -595,7 +599,7 @@ export function resetRefreshThrottle(): void {
  * re-checks a verified account whose signals changed, records the network
  * risk and re-evaluates a 'none' account at most every
  * REFRESH_EVAL_INTERVAL_MS per isolate, writing only when something
- * changed. Never throws.
+ * changed. Never throws; returns whether the signals were recorded.
  */
 export async function verifyAtRefresh(
   env: Pick<Env, "DB" | "IP_HASH_SALT" | "GAME_ENV">,
@@ -603,7 +607,8 @@ export async function verifyAtRefresh(
   userId: string,
   device: string,
   now: number,
-): Promise<void> {
+): Promise<boolean> {
+  let recorded = false;
   try {
     const db = env.DB;
     const ip = clientIp(req);
@@ -625,6 +630,7 @@ export async function verifyAtRefresh(
         .bind(userId),
     );
     const res = await db.batch(stmts);
+    recorded = true;
     const row = res[res.length - 1].results[0] as
       | Pick<AccountVerificationRow, "status">
       | undefined;
@@ -649,6 +655,7 @@ export async function verifyAtRefresh(
   } catch (e) {
     console.warn("verification at refresh failed", e);
   }
+  return recorded;
 }
 
 // --- What clients see ---------------------------------------------------------------
@@ -762,6 +769,15 @@ export interface AdminVerificationItem {
   reviewReason: VerificationReviewReason | null;
   checks: UserMeVerification["checks"];
   linked: LinkedAccount[];
+  /**
+   * The one-time welcome bonus (economy/welcome.ts): paid, or skipped because
+   * a linked account already got it; null = not decided yet.
+   */
+  welcomeBonus: {
+    status: "granted" | "skipped_linked";
+    caps: number;
+    at: string;
+  } | null;
 }
 
 const iso = (ms: number | null) =>
@@ -818,7 +834,7 @@ async function adminItem(
   user: AdminUser,
   now: number,
 ): Promise<AdminVerificationItem> {
-  const [row, discord, linked] = await Promise.all([
+  const [row, discord, linked, welcome] = await Promise.all([
     first<AccountVerificationRow>(db, SELECT_ROW, user.id),
     first<{ provider_user_id: string }>(
       db,
@@ -826,6 +842,11 @@ async function adminItem(
       user.id,
     ),
     linkedAccounts(db, user.id, now),
+    first<{ d_caps: number; at: number }>(
+      db,
+      `SELECT d_caps, at FROM ledger WHERE user_id = ? AND reason = 'welcome_bonus' AND ref = 'once'`,
+      user.id,
+    ),
   ]);
   const v = verificationJson(
     row,
@@ -846,6 +867,13 @@ async function adminItem(
     reviewReason: row?.review_reason ?? null,
     checks: v.checks,
     linked,
+    welcomeBonus: welcome
+      ? {
+          status: welcome.d_caps > 0 ? "granted" : "skipped_linked",
+          caps: welcome.d_caps,
+          at: new Date(welcome.at).toISOString(),
+        }
+      : null,
   };
 }
 
