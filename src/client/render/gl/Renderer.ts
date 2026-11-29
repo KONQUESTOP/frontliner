@@ -1136,7 +1136,7 @@ export class GPURenderer {
     this.smallPlayerGlowPass.update(set);
   }
 
-  /** Players (1 per smallID) whose territory gets the legendary gold aura. */
+  /** Players (1 per smallID) whose territory gets the legendary lava border. */
   updateLegendaryGlow(set: Uint8Array | null): void {
     if (set === null && this.legendaryGlowPass === null) return;
     this.legendaryGlowPass ??= new SmallPlayerGlowPass(

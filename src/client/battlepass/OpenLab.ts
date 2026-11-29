@@ -1,5 +1,6 @@
 import { GameEnv } from "@openfront/shared/configuration/Env";
 import { ClientEnv } from "../ClientEnv";
+import { isLowEffects } from "../EffectsQuality";
 import { isFrontlinerApi } from "../FrontlinerFlag";
 import { UserSettings } from "../UserSettings";
 
@@ -34,7 +35,8 @@ export function crateDevHooksEnabled(): boolean {
  * The vault doors' sound needs an AudioContext made inside the nav click
  * itself (browsers only start audio from a user gesture), so it is made here,
  * before the lab's chunk loads, and handed to the lab (CrateAudio.adopt).
- * None when sound is off or motion is reduced (no doors, so no door sound).
+ * None when sound is off, motion is reduced or effects are low (no doors, so
+ * no door sound).
  */
 function gestureAudioContext(): AudioContext | null {
   try {
@@ -46,6 +48,7 @@ function gestureAudioContext(): AudioContext | null {
       return null;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
       return null;
+    if (isLowEffects()) return null;
     const Ctor =
       globalThis.AudioContext ??
       (globalThis as unknown as { webkitAudioContext?: typeof AudioContext })

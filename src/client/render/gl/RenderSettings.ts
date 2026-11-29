@@ -435,6 +435,9 @@ export interface RenderSettings {
     pulseFloor: number; // dimmest point of the breathing pulse (0-1)
     tileScale: number; // map tiles per bloom cell (1-4); smaller = narrower aura
     inside: boolean; // clip the aura to a band just inside the territory border
+    // false = the lights and trails are off (low effects): the static border
+    // glow only. Read every frame, so it switches live.
+    lightsOn: boolean;
     lights: {
       speed: number; // light angular speed, radians per second
       headWidth: number; // angular half-width of a light head (radians)

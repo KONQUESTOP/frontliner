@@ -99,6 +99,7 @@ import type { JoinLobbyModal } from "./JoinLobbyModal";
 // The LangSelector class is used as a type; retain this for registration.
 // oxlint-disable-next-line import/no-duplicates -- Required custom-element registration.
 import "./LangSelector";
+import { initEffectsQuality } from "./EffectsQuality";
 import { LangSelector } from "./LangSelector";
 import { initLayout } from "./Layout";
 import { loadModal, prefetchModals, whenModalLoaded } from "./LazyModals";
@@ -2722,6 +2723,7 @@ const bootstrap = () => {
   installCtrlWheelZoomBlocker();
 
   initLayout();
+  initEffectsQuality();
   void new Client().initialize();
   initNavigation();
   prefetchGameClient();

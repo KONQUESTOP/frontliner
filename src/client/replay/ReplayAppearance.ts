@@ -170,7 +170,7 @@ export class ReplayAppearance {
   }
 
   /**
-   * Push the legendary gold aura (dev only), like
+   * Push the legendary lava border, like
    * WebGLFrameBuilder.syncLegendaryGlow: the pass rebuilds the aura from the
    * tile owners on each push, so re-push every few frames (and after a seek)
    * to follow the territory. Called by the viewer on each frame with that

@@ -22,8 +22,10 @@ const HASHED_PUBLIC_ASSET_GLOBS = [
 ] as const;
 
 // Dev-only assets the hashed manifest (production builds, CDN upload) leaves
-// out: the battle-pass test skins only render when GAME_ENV is dev.
-const DEV_ONLY_ASSET_PREFIXES = ["images/skins/test/"] as const;
+// out. Upstream left out images/skins/test/ here, but Frontliner's catalog
+// skins (FrontlinerCatalog.ts) use those textures in production, in every
+// menu swatch and in game, so nothing is left out any more.
+const DEV_ONLY_ASSET_PREFIXES: readonly string[] = [];
 
 const manifestCache = new Map<string, AssetManifest>();
 

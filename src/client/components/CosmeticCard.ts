@@ -122,14 +122,14 @@ if (!document.getElementById(COSMETIC_CARD_STYLE_ID)) {
       transform: skewX(-15deg);
     }
     [data-cosmetic-rarity="legendary"] [data-cosmetic-shimmer]::after {
-      background: linear-gradient(90deg, transparent 0%, rgba(255,200,80,0.5) 50%, transparent 100%);
+      background: linear-gradient(90deg, transparent 0%, rgba(255,140,50,0.5) 50%, transparent 100%);
     }
     cosmetic-card:hover [data-cosmetic-shimmer] { opacity: 1; }
     cosmetic-card:hover [data-cosmetic-shimmer]::after {
       animation: cosmetic-card-shimmer 0.8s ease-in-out;
     }
 
-    /* A gold conic gradient spinning about the card's centre, clipped to the
+    /* A molten-orange conic gradient (the legendary is lava) spinning about the card's centre, clipped to the
        card's rounded box. z-index:-1 puts it above the shell's own background
        but below the card content, so it reads as a full-card overlay sweeping
        around behind the preview and name. */
@@ -152,11 +152,11 @@ if (!document.getElementById(COSMETIC_CARD_STYLE_ID)) {
       background: conic-gradient(
         from 0deg,
         transparent 0deg,
-        rgba(255,200,80,0) 60deg,
-        rgba(255,200,80,0.9) 120deg,
-        rgba(255,200,80,1) 180deg,
-        rgba(255,200,80,0.9) 240deg,
-        rgba(255,200,80,0) 300deg,
+        rgba(255,122,26,0) 60deg,
+        rgba(255,122,26,0.9) 120deg,
+        rgba(255,170,60,1) 180deg,
+        rgba(255,122,26,0.9) 240deg,
+        rgba(255,122,26,0) 300deg,
         transparent 360deg
       );
     }
@@ -172,11 +172,11 @@ if (!document.getElementById(COSMETIC_CARD_STYLE_ID)) {
       position: absolute;
       z-index: 11;
       display: block;
-      color: rgba(255,220,100,0.9);
+      color: rgba(255,180,100,0.9);
       font-size: 10px;
       line-height: 1;
       opacity: 0;
-      text-shadow: 0 0 6px rgba(255,200,60,1);
+      text-shadow: 0 0 6px rgba(255,110,20,1);
     }
     cosmetic-card:hover [data-cosmetic-sparkle="0"] { animation: cosmetic-card-sparkle-0 1.6s ease-in-out infinite; }
     cosmetic-card:hover [data-cosmetic-sparkle="1"] { animation: cosmetic-card-sparkle-1 1.9s ease-in-out infinite 0.3s; }
@@ -184,7 +184,7 @@ if (!document.getElementById(COSMETIC_CARD_STYLE_ID)) {
     cosmetic-card:hover [data-cosmetic-sparkle="3"] { animation: cosmetic-card-sparkle-3 2s ease-in-out infinite 0.1s; }
 
     /* No prefers-reduced-motion opt-out: these animations are the legendary
-       treatment, and suppressing them left the card with a frozen gold wash
+       treatment, and suppressing them left the card with a frozen orange wash
        and invisible (opacity: 0) sparkles rather than a calmer effect. */
 
     /* A flash sale's item: the theme's accent (blue; orange under the
@@ -346,7 +346,7 @@ export class CosmeticCard extends LitElement {
       case "epic":
         return "border-fuchsia-300/70";
       case "legendary":
-        return "border-amber-400/70";
+        return "border-orange-500/70";
       default:
         return "border-white/20";
     }
@@ -361,7 +361,7 @@ export class CosmeticCard extends LitElement {
       case "epic":
         return "hover:shadow-[0_14px_34px_rgba(232,121,249,0.32)]";
       case "legendary":
-        return "hover:shadow-[0_16px_38px_rgba(251,191,36,0.38)]";
+        return "hover:shadow-[0_16px_38px_rgba(255,122,26,0.4)]";
       default:
         return "hover:shadow-[0_12px_26px_rgba(255,255,255,0.14)]";
     }
@@ -465,7 +465,7 @@ export class CosmeticCard extends LitElement {
    * sale band's place; with a sale running the discount keeps that outer
    * band and New runs parallel inside it, a little slimmer. Masters gold, not
    * the sale's blue, so the two read as different things; its dark edge
-   * keeps it apart from a legendary card's gold border.
+   * keeps it apart from a legendary card's molten orange border.
    */
   /** Whether this card marks its item New (renderNewBadge). */
   private showsNew(active: ResolvedCosmetic): boolean {

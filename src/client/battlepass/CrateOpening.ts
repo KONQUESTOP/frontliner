@@ -1,6 +1,7 @@
 import { crateBonusSkin } from "@openfront/shared/FrontlinerRewards";
 import { css, html, LitElement, nothing, PropertyValues } from "lit";
 import { customElement, property, query, state } from "lit/decorators.js";
+import { isLowEffects } from "../EffectsQuality";
 import { translateText } from "../Translate";
 import { CrateKind, crateArt } from "./CrateArt";
 import { CrateAudio, logCrateVisual } from "./CrateAudio";
@@ -150,6 +151,9 @@ export class CrateOpening extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    // Low effects (EffectsQuality.ts): fewer burst particles, no looping
+    // glows or spinning rays, no backdrop blur.
+    this.toggleAttribute("fx-low", isLowEffects());
     document.addEventListener("keydown", this.onKey);
     // Don't leave the button that opened us focused underneath: Enter/Space
     // would click it again.
@@ -171,7 +175,7 @@ export class CrateOpening extends LitElement {
     this.started = true;
     if (this.audio) this.audio.describe = () => this.describeState();
     this.buildReel();
-    this.burst = this.makeParticles(40, 140, 360);
+    this.burst = this.makeParticles(isLowEffects() ? 16 : 40, 140, 360);
     this.timers.push(
       setTimeout(() => (this.phase = "crate"), TICKET_MS),
       setTimeout(() => (this.phase = "spin"), TICKET_MS + CRATE_MS),
@@ -1413,6 +1417,21 @@ export class CrateOpening extends LitElement {
       .reel-window {
         height: 186px;
       }
+    }
+    :host([fx-low]) .backdrop {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+    :host([fx-low]) .card.legendary {
+      animation: none;
+    }
+    :host([fx-low]) .result-card.legendary {
+      animation: card-in 0.9s var(--ease) both;
+    }
+    :host([fx-low]) .rays,
+    :host([fx-low]) .result.epic .rays,
+    :host([fx-low]) .result.legendary .rays {
+      animation: fade-in 0.8s var(--ease);
     }
     @media (prefers-reduced-motion: reduce) {
       *,

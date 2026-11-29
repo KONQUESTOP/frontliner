@@ -125,7 +125,10 @@ export function processInBrowser(
       engine.postMessage(connect, [channel.port1]);
       const request: ProcessorRequest = {
         record,
-        cdnBase: getCdnBase(),
+        // The worker runs from a blob: URL, where a root-relative path such
+        // as "/_assets/maps/..." does not resolve. With no CDN (same-origin
+        // assets, as on Frontliner) send the page's origin instead.
+        cdnBase: getCdnBase() || window.location.origin,
         engine: channel.port2,
       };
       w.postMessage(request, [channel.port2]);

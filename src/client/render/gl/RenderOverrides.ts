@@ -209,3 +209,20 @@ function applyHexColor(
     assign(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255);
   }
 }
+
+/**
+ * The effects tier (src/client/EffectsQuality.ts) onto a RenderSettings in
+ * place. "low" keeps the legendary's lava border as a calm, steady glow: no
+ * lights or comet trails, no breathing, one blur pass instead of two. "high"
+ * leaves the defaults.
+ */
+export function applyEffectsTier(
+  settings: RenderSettings,
+  tier: "high" | "low",
+): void {
+  if (tier !== "low") return;
+  const g = settings.legendaryGlow;
+  g.lightsOn = false;
+  g.pulseFloor = 1;
+  g.blurPasses = 1;
+}

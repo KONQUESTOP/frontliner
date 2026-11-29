@@ -37,6 +37,7 @@ import { clearSavedLooks } from "./components/card/SavedLooks";
 import { MapLayerController } from "./controllers/MapLayerController";
 import { cancelPendingResume, setGameInProgress } from "./Cosmetics";
 import { isDesktopShell } from "./DesktopShell";
+import { EFFECTS_TIER_CHANGED_EVENT, effectsTier } from "./EffectsQuality";
 import { GameHealth } from "./GameHealth";
 import { GameMetrics } from "./GameMetrics";
 import { createRenderer, GameRenderer } from "./hud/GameRenderer";
@@ -64,6 +65,7 @@ import { rememberLobbyRoster } from "./LobbyRosterLevels";
 import { pagePin } from "./PagePin";
 import { groupTokenOf, loggableStartMessage } from "./PresenceGroup";
 import {
+  applyEffectsTier,
   applyGraphicsOverrides,
   createRenderSettings,
   deepAssign,
@@ -816,6 +818,7 @@ async function createClientGame(
     const resolveRenderSettings = (): RenderSettings => {
       const settings = createRenderSettings();
       applyGraphicsOverrides(settings, userSettings.graphicsOverrides());
+      applyEffectsTier(settings, effectsTier());
       return settings;
     };
 
@@ -891,6 +894,13 @@ async function createClientGame(
     globalThis.addEventListener(
       `${USER_SETTINGS_CHANGED_EVENT}:${GRAPHICS_KEY}`,
       onGraphicsChanged,
+      { signal: graphicsListenerAbort.signal },
+    );
+    // The effects tier (Settings > Graphics > Effects) only changes per-frame
+    // settings (the legendary's lava lights): no terrain or palette rebuild.
+    globalThis.addEventListener(
+      EFFECTS_TIER_CHANGED_EVENT,
+      regenerateRenderSettings,
       { signal: graphicsListenerAbort.signal },
     );
 

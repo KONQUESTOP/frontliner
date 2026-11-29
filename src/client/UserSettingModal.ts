@@ -36,6 +36,12 @@ import {
   type DesktopDisplaySnapshot,
 } from "./DesktopDisplay";
 import { isDesktopShell } from "./DesktopShell";
+import {
+  autoEffectsTier,
+  type EffectsChoice,
+  effectsChoice,
+  setEffectsChoice,
+} from "./EffectsQuality";
 import { KeyboardLayoutController } from "./KeyboardLayout";
 import { pushMapLayerState } from "./MapLayerSettings";
 import { KEYBOARD_DETECTED_EVENT, Platform } from "./Platform";
@@ -611,6 +617,36 @@ export class UserSettingModal extends BaseModal {
 
   private togglePerformanceOverlay() {
     this.userSettings.togglePerformanceOverlay();
+  }
+
+  private changeEffectsQuality(e: CustomEvent<{ value: string }>) {
+    const v = e.detail?.value;
+    if (v !== "auto" && v !== "high" && v !== "low") return;
+    setEffectsChoice(v as EffectsChoice);
+    this.requestUpdate();
+  }
+
+  /** Effects: Auto (with the tier it picked here) / High / Low. */
+  private renderEffectsQuality() {
+    const tierName = (t: "high" | "low") =>
+      translateText(`user_setting.effects_quality_${t}`);
+    return html`<setting-select
+      id="effects-quality-select"
+      label=${translateText("user_setting.effects_quality_label")}
+      description=${translateText("user_setting.effects_quality_desc")}
+      .value=${effectsChoice()}
+      .options=${[
+        {
+          value: "auto",
+          label: translateText("user_setting.effects_quality_auto", {
+            tier: tierName(autoEffectsTier()),
+          }),
+        },
+        { value: "high", label: tierName("high") },
+        { value: "low", label: tierName("low") },
+      ]}
+      @change=${this.changeEffectsQuality}
+    ></setting-select>`;
   }
 
   private toggleMapLayers() {
@@ -1960,6 +1996,8 @@ export class UserSettingModal extends BaseModal {
         </div>
         <graphics-preset-selector></graphics-preset-selector>
       </div>
+
+      ${this.renderEffectsQuality()}
 
       <!-- 💾 Save / share the whole configuration. Top level, not inside
            Advanced: a player who never expands the fold should still find it. -->

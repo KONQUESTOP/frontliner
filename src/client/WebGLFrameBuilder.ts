@@ -509,7 +509,7 @@ export class WebGLFrameBuilder {
   }
 
   /**
-   * Legendary glow: a gold aura around every alive player who shows a
+   * Legendary glow: the lava border around every alive player who shows a
    * legendary test skin (dev only). Unlike the small-player glow there is no
    * grace period. Pushed when the set of glowing players changes, and every
    * LEGENDARY_GLOW_REFRESH_TICKS while non-empty so the aura (rebuilt by the

@@ -53,8 +53,7 @@
     "edge:dev-vars": "tsx scripts/frontliner/genDevVars.ts",
     "edge:test": "cd edge && vitest run",
     "edge:typecheck": "tsc --noEmit -p edge",
-    "edge:deploy": "wrangler deploy -c edge/wrangler.toml",
-    "bots": "tsx scripts/frontliner/bots/run.ts"
+    "edge:deploy": "wrangler deploy -c edge/wrangler.toml"
   },
   "lint-staged": {
     "**/*.{js,mjs,cjs,ts,jsx,tsx}": [

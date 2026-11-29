@@ -7,8 +7,6 @@ import {
   AdminVerificationActionSchema,
   AdminVerificationRevokeSchema,
 } from "@openfront/shared/FrontlinerApiSchemas";
-import { z } from "zod";
-import { createBot, listBots, mintBotToken } from "../core/bots";
 import { lobbyDirectoryStub } from "../core/contracts";
 import { adminGrant, createSeason } from "../core/economy/admin";
 import {
@@ -25,51 +23,7 @@ function noStore(res: Response): Response {
   return res;
 }
 
-const BotCreateSchema = z.object({ name: z.string().min(1).max(64) });
-/** The bot runner's BOT_TOKEN_URL body (scripts/frontliner/bots/identities.ts). */
-const BotTokenSchema = z
-  .object({
-    publicId: z.string().min(1).max(32).optional(),
-    username: z.string().min(1).max(64).optional(),
-    botKey: z.string().max(64).optional(),
-  })
-  .refine((b) => b.publicId !== undefined || b.username !== undefined, {
-    message: "publicId or username required",
-  });
-
 export function register(r: Router): void {
-  // Bot accounts (core/bots.ts): ADMIN_API_KEY or an admin account only.
-  r.get("/papi/admin/bots", async (c) => {
-    await requireAdmin(c);
-    return noStore(json({ bots: await listBots(c.env.DB) }));
-  });
-
-  r.post("/papi/admin/bots", async (c) => {
-    await requireAdmin(c);
-    const body = await readJson(c.req, BotCreateSchema);
-    const { bot, created } = await createBot(c.env.DB, body.name, Date.now());
-    return noStore(json({ ...bot, created }, created ? 201 : 200));
-  });
-
-  r.post("/papi/admin/bots/token", async (c) => {
-    await requireAdmin(c);
-    const body = await readJson(c.req, BotTokenSchema);
-    return noStore(json(await mintBotToken(c.env, body, Date.now())));
-  });
-
-  r.post("/papi/admin/bots/:publicId/token", async (c) => {
-    await requireAdmin(c);
-    return noStore(
-      json(
-        await mintBotToken(
-          c.env,
-          { publicId: c.params.publicId ?? "" },
-          Date.now(),
-        ),
-      ),
-    );
-  });
-
   r.post("/papi/admin/grant", async (c) => {
     const actor = await requireAdmin(c);
     const body = await readJson(c.req, AdminGrantRequestSchema);

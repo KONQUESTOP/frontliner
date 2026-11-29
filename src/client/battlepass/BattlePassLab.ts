@@ -16,6 +16,7 @@ import {
 } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
+import { EFFECTS_TIER_CHANGED_EVENT, isLowEffects } from "../EffectsQuality";
 import { translateText } from "../Translate";
 import { UserSettings } from "../UserSettings";
 import { CrateKind, crateArt } from "./CrateArt";
@@ -182,7 +183,9 @@ export class BattlePassLab extends LitElement {
     testState.addEventListener(TEST_STATE_SYNCED, this.onSynced);
     document.addEventListener("keydown", this.onKey);
     document.addEventListener("visibilitychange", this.onVisibility);
+    window.addEventListener(EFFECTS_TIER_CHANGED_EVENT, this.onEffectsTier);
     this.onVisibility();
+    this.onEffectsTier();
     this.startIntro();
     if (testState.remote) {
       // A reload (or another tab) may have changed it: always re-read.
@@ -199,6 +202,7 @@ export class BattlePassLab extends LitElement {
     testState.removeEventListener(TEST_STATE_SYNCED, this.onSynced);
     document.removeEventListener("keydown", this.onKey);
     document.removeEventListener("visibilitychange", this.onVisibility);
+    window.removeEventListener(EFFECTS_TIER_CHANGED_EVENT, this.onEffectsTier);
     for (const id of this.introTimers) clearTimeout(id);
     this.introTimers = [];
     this.introAudio?.dispose();
@@ -223,13 +227,22 @@ export class BattlePassLab extends LitElement {
   };
 
   /**
+   * Low effects (EffectsQuality.ts): a still vault grid, a short fade instead
+   * of the doors, no backdrop blur and no looping glows.
+   */
+  private onEffectsTier = () => {
+    this.toggleAttribute("fx-low", isLowEffects());
+  };
+
+  /**
    * The opening: the vault doors part (with their cue, if the nav click made
    * an AudioContext), the content slides in, and the doors leave the DOM.
-   * They never take a click. Reduced motion: a quick fade and no sound.
+   * They never take a click. Reduced motion or low effects: a quick fade and
+   * no sound.
    * A first visit then opens the explainer.
    */
   private startIntro() {
-    const reduced = reducedMotion();
+    const reduced = reducedMotion() || isLowEffects();
     this.intro = reduced ? "fade" : "doors";
     const ctx = this.introAudioContext;
     this.introAudioContext = null;
@@ -3703,6 +3716,33 @@ export class BattlePassLab extends LitElement {
       .help-ok {
         align-self: stretch;
       }
+    }
+    /* Low effects: the same look, standing still, with no full-screen
+       blur behind the panel. */
+    :host([fx-low]) .backdrop {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      background: rgb(2 6 15 / 0.8);
+    }
+    :host([fx-low]) .vault-bg,
+    :host([fx-low]) .vault-bg *,
+    :host([fx-low]) .tile.ready,
+    :host([fx-low]) .crate-art,
+    :host([fx-low]) .skin.legendary,
+    :host([fx-low]) .preview-art.legendary,
+    :host([fx-low]) .ri-skin.legendary {
+      animation: none !important;
+      will-change: auto !important;
+    }
+    /* Hidden tab: every looping animation of the lab stands still. */
+    :host([bg-paused]) .tile.ready,
+    :host([bg-paused]) .crate-art,
+    :host([bg-paused]) .skin.legendary,
+    :host([bg-paused]) .preview-art.legendary,
+    :host([bg-paused]) .ri-skin.legendary,
+    :host([bg-paused]) .skin-swatch-glow,
+    :host([bg-paused]) .skin-swatch-sheen {
+      animation-play-state: paused !important;
     }
     @media (prefers-reduced-motion: reduce) {
       *,

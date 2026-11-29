@@ -59,10 +59,13 @@ const ACCENTS: Readonly<Record<string, string>> = {
   dragon_scales: "#2fae6a", // Dragon Scales
   argyle_diamond: "#9a6be0", // Argyle
   topo_contour: "#c9b27a", // Topographic
+  // The two showcase tiers glow in their rarity's colour (Rarity.ts), not the
+  // pattern's: the epic violet around the gold Sovereign Aurum, and the
+  // legendary molten orange around the lava Molten Core.
   // Epic
-  sovereign_aurum: "#ffcf40", // Sovereign Aurum
+  sovereign_aurum: "#b35cff", // Sovereign Aurum (RARITY_PALETTE.epic)
   // Legendary
-  inferno_vanguard: "#ff6a1a", // Molten Core
+  inferno_vanguard: "#ff7a1a", // Molten Core (RARITY_PALETTE.legendary)
 };
 
 /** Every catalog skin, in catalog order. */

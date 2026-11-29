@@ -54,6 +54,20 @@ void main() {
   ivec2 tc = ivec2(floor(tile));
   if (tc.x < 0 || tc.y < 0 || tc.x >= int(uMapSize.x) || tc.y >= int(uMapSize.y))
     discard;
+
+  // Lights off (low effects, uLightAlpha 0): only the calm border glow. A
+  // uniform branch, so every fragment takes the same side. The blurred mask
+  // is read first: where no class is mid-band (every channel empty, or deep
+  // inside: e = 0), nothing can be drawn, so most of the screen is dropped on
+  // one fetch, before the tile and set lookups.
+  bool glowOnly = uLightAlpha <= 0.0;
+  vec4 m = textureLod(uTex, vUV, uLod);
+  if (glowOnly) {
+    vec4 flat_ = vec4(lessThanEqual(m, vec4(0.0))) +
+                 vec4(greaterThanEqual(m, vec4(0.985)));
+    if (all(greaterThan(flat_, vec4(0.0)))) discard;
+  }
+
   uint owner = texelFetch(uTileTex, tc, 0).r & uint(OWNER_MASK);
   if (owner == 0u) discard;
   uint cls = texelFetch(uHighlightSet, ivec2(int(owner), 0), 0).r;
@@ -63,14 +77,22 @@ void main() {
   // 1 on the border, falling to 0 a few tiles (or, zoomed out, a few screen
   // pixels) inside it. A territory too small to have an interior is all band.
   // (The outermost owned tile reads ~0.65, so it maps to ~1.)
-  float g = dot(textureLod(uTex, vUV, uLod), sel);
+  float g = dot(m, sel);
   float e = 1.0 - smoothstep(0.6, 0.985, g);
-  float gw = dot(textureLod(uTex, vUV, uWideLod), sel);
-  float ew = 1.0 - smoothstep(0.55, 0.99, gw);
-  if (e <= 0.0 && ew <= 0.0) discard;
 
   // Subtle molten glow along the whole border.
   float glowA = clamp(e * uIntensity, 0.0, 1.0);
+
+  // Lights off: none of the lights' extra fetches and maths.
+  if (glowOnly) {
+    if (e <= 0.0) discard;
+    fragColor = vec4(uGlowColor * glowA, glowA);
+    return;
+  }
+
+  float gw = dot(textureLod(uTex, vUV, uWideLod), sel);
+  float ew = 1.0 - smoothstep(0.55, 0.99, gw);
+  if (e <= 0.0 && ew <= 0.0) discard;
 
   // Angle around the territory's centre. Without a centre yet (the first
   // ticks after spawning), sweep diagonal bands instead so the lights still

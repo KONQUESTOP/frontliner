@@ -2,6 +2,7 @@ import { assetUrl } from "@openfront/shared/AssetUrls";
 import { catalogSkin } from "@openfront/shared/FrontlinerCatalog";
 import { testSkinUrl } from "@openfront/shared/TestSkins";
 import { css, html, nothing, svg, type TemplateResult } from "lit";
+import { isLowEffects } from "../EffectsQuality";
 import { lockedFilter, RARITY_PALETTE } from "./Rarity";
 
 // The one skin preview for every menu: the Battle Pass (collection, preview,
@@ -23,7 +24,8 @@ import { lockedFilter, RARITY_PALETTE } from "./Rarity";
 //
 // Everything but two keyframes is inline (skinSwatchStyles carries those), so
 // it renders the same in any shadow root and in light DOM. Motion stops under
-// prefers-reduced-motion.
+// prefers-reduced-motion and on low effects (EffectsQuality.ts): the veins
+// then glow steadily and the epic has no sheen.
 
 /** The demo player colour under a swatch when the viewer's own is unknown. */
 export const SWATCH_BASE_COLOR = "#3d7bd1";
@@ -113,6 +115,7 @@ export function skinSwatch(
   const bw = opts.border ?? 3;
   const legendary = rarity === "legendary";
   const epic = rarity === "epic";
+  const still = isLowEffects();
   const url = assetUrl(testSkinUrl(id));
   const ground = legendary
     ? `color-mix(in srgb, ${player} ${BASALT_PLAYER_PCT}%, ${BASALT})`
@@ -143,7 +146,9 @@ export function skinSwatch(
     ...tile,
     "mix-blend-mode:screen",
     "filter:contrast(1.9) saturate(1.5) brightness(1.15) blur(1px)",
-    "animation:skin-swatch-molten 2.6s ease-in-out infinite",
+    still
+      ? "opacity:0.7"
+      : "animation:skin-swatch-molten 2.6s ease-in-out infinite",
   ].join(";");
   // Epic: a slow diagonal sheen across the gold.
   const sheen = [
@@ -168,7 +173,7 @@ export function skinSwatch(
           ? html`<span class="skin-swatch-glow" style=${glow}></span>`
           : nothing
       }${
-        epic
+        epic && !still
           ? html`<span class="skin-swatch-sheen" style=${sheen}></span>`
           : nothing
       }</span

@@ -45,6 +45,8 @@ const OWNER_CLASSES = 4;
  * shader: the glow is clipped to the highlighted players' own tiles, and two
  * bright lights travel around each one's border, opposite each other, each
  * with a cooling comet trail. It needs the players' centres (`setCentre`).
+ * `lightsOn: false` (read each frame) keeps the lava shader's calm border
+ * glow and drops the lights, their trails and the per-frame centre uploads.
  */
 export type GlowSettings = RenderSettings["smallPlayerGlow"] & {
   edge?: number;
@@ -52,6 +54,8 @@ export type GlowSettings = RenderSettings["smallPlayerGlow"] & {
   pulseFloor?: number;
   tileScale?: number;
   inside?: boolean;
+  /** With `lights`: false turns the lights and trails off (low effects). */
+  lightsOn?: boolean;
   lights?: LavaLightSettings;
 };
 
@@ -81,6 +85,15 @@ export function lavaNearness(zoom: number): number {
     Math.max(0, (zoom - LAVA_FAR_ZOOM) / (LAVA_NEAR_ZOOM - LAVA_FAR_ZOOM)),
   );
   return k * k * (3 - 2 * k);
+}
+
+/**
+ * The mask mip level that puts the lava band `px` screen pixels deep at
+ * `zoom`: at mip 0 the band is ~2.5 tiles deep (two blur passes); each mip
+ * level doubles it.
+ */
+function lavaLod(px: number, zoom: number): number {
+  return Math.min(LAVA_MAX_LOD, Math.max(0, Math.log2(px / (2.5 * zoom))));
 }
 
 export class SmallPlayerGlowPass {
@@ -131,6 +144,7 @@ export class SmallPlayerGlowPass {
 
   private active = false;
   private dirty = false; // aura needs rebuilding (set changed)
+  private builtBlurPasses = 0; // blur passes the cached aura was built with
   private animTime = 0;
   private lastTime = 0;
 
@@ -381,6 +395,9 @@ export class SmallPlayerGlowPass {
     this.lastTime = now;
     const floor = Math.min(1, Math.max(0, s.pulseFloor ?? 0));
     const pulse = floor + (1 - floor) * (0.5 + 0.5 * Math.sin(this.animTime));
+    const passes = Math.max(1, Math.min(8, (s.blurPasses ?? 1) | 0));
+    // A live blur change (the effects tier) rebuilds the aura.
+    if (passes !== this.builtBlurPasses) this.dirty = true;
 
     // Rebuild the blurred aura only when the set changed (~1/s); its inputs
     // don't move faster than that. The composite below still runs every frame.
@@ -402,7 +419,7 @@ export class SmallPlayerGlowPass {
       // Separable blur: horizontal A->B, then vertical B->A.
       gl.useProgram(this.blurProg);
       gl.activeTexture(gl.TEXTURE0);
-      const passes = Math.max(1, Math.min(8, (s.blurPasses ?? 1) | 0));
+      this.builtBlurPasses = passes;
       for (let i = 0; i < passes; i++) {
         this.blurAxis(a, b, 1 / a.w, 0); // horizontal A->B
         this.blurAxis(b, a, 0, 1 / b.h); // vertical B->A
@@ -453,20 +470,32 @@ export class SmallPlayerGlowPass {
   private bindLights(dt: number, zoom: number, strength: number): void {
     const gl = this.gl;
     const l = this.lights!;
+    const z = Math.max(1e-3, zoom);
+    if (this.settings.lightsOn === false) {
+      // The border glow only: the shader skips everything else on
+      // uLightAlpha 0, so the lights' uniforms and centres are left as they
+      // are.
+      gl.uniform1f(this.uLod, lavaLod(l.minBandPx, z));
+      gl.uniform1f(this.uLightAlpha, 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.tileTex);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.setTex);
+      // Still bound: WebGL checks every sampler's texture on each draw, even
+      // one the shader's branch never reads.
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.centreTex);
+      return;
+    }
     this.lightPhase = (this.lightPhase + (dt / 1000) * l.speed) % (2 * Math.PI);
     this.uploadCentres(dt);
-    // At mip 0 the band is ~2.5 tiles deep (two blur passes); each mip level
-    // doubles it.
-    const z = Math.max(1e-3, zoom);
-    const lodFor = (px: number): number =>
-      Math.min(LAVA_MAX_LOD, Math.max(0, Math.log2(px / (2.5 * z))));
     // 1 zoomed in (the full white-hot heads), 0 zoomed out: there a head
     // would cover a whole region of the map, so it shrinks towards the
     // border band, dims and stays orange instead of blooming white.
     const near = lavaNearness(z);
     const headPx = l.minBandPx + (l.headBandPx - l.minBandPx) * near;
-    gl.uniform1f(this.uLod, lodFor(l.minBandPx));
-    gl.uniform1f(this.uWideLod, lodFor(Math.max(l.minBandPx, headPx)));
+    gl.uniform1f(this.uLod, lavaLod(l.minBandPx, z));
+    gl.uniform1f(this.uWideLod, lavaLod(Math.max(l.minBandPx, headPx), z));
     gl.uniform1f(this.uNear, near);
     gl.uniform1f(this.uPhase, this.lightPhase);
     gl.uniform1f(this.uHeadWidth, Math.max(0.01, l.headWidth));

@@ -22,6 +22,7 @@ import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { MapLayerController } from "../controllers/MapLayerController";
 import { ViewModeController } from "../controllers/ViewModeController";
+import { effectsTier } from "../EffectsQuality";
 import { keepPressKeysFromGame } from "../hud/HudKeys";
 import { HUD_ICON_BUTTON } from "../hud/HudModal";
 import "../hud/layers/ColumnPicker";
@@ -41,6 +42,7 @@ import type { JoinLobbyEvent } from "../Main";
 import { buildTerrainRowSpans } from "../render/frame/derive/TerrainRowSpans";
 import { uploadFrameData } from "../render/frame/Upload";
 import {
+  applyEffectsTier,
   applyGraphicsOverrides,
   createRenderSettings,
   GLUnavailableError,
@@ -123,6 +125,7 @@ const STATS_TABLES: readonly StatsTableKind[] = ["player"];
 function renderSettings(userSettings: UserSettings) {
   const settings = createRenderSettings();
   applyGraphicsOverrides(settings, userSettings.graphicsOverrides());
+  applyEffectsTier(settings, effectsTier());
   return settings;
 }
 
