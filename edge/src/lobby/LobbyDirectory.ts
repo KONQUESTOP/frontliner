@@ -125,6 +125,8 @@ interface BudgetRow {
 }
 
 const utcDay = (ms: number) => Math.floor(ms / 86_400_000);
+const OTHER_REQUESTS_BATCH = 50;
+const OTHER_REQUESTS_FLUSH_MS = 60_000;
 
 export class LobbyDirectory
   extends DurableObject<Env>
@@ -134,6 +136,9 @@ export class LobbyDirectory
   private playlist: MapPlaylist | null = null;
   // Full-vs-counts state; after a hibernation wake the first frame is a full.
   private readonly frames = new LobbyListFrames();
+  // Requests not yet written to the budget row (see addOtherRequests).
+  private pendingOther = 0;
+  private pendingSince = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -252,9 +257,11 @@ export class LobbyDirectory
 
   private async subscriberLeft(ws: WebSocket): Promise<void> {
     if (this.subscribers(ws).length > 0) return;
-    // Nobody is watching: lobbies nobody joined are dropped (they would
-    // otherwise keep the alarm, and the DO, busy for nothing).
-    this.ctx.storage.sql.exec(`DELETE FROM lobbies WHERE materialized = 0`);
+    // Nobody is watching: the queued lobbies stay (dropping and re-creating
+    // them on every page load or lobby poll used the free tier's daily
+    // storage writes, and broke joins to a lobby just picked), but only a
+    // room someone joined keeps the alarm, and the DO, awake.
+    this.flushOtherRequests();
     await this.scheduleAlarm();
   }
 
@@ -352,7 +359,9 @@ export class LobbyDirectory
   private async scheduleAlarm(): Promise<void> {
     const row = this.ctx.storage.sql
       .exec<{ t: number | null }>(
-        `SELECT min(starts_at) AS t FROM lobbies WHERE starts_at IS NOT NULL`,
+        this.subscribers().length > 0
+          ? `SELECT min(starts_at) AS t FROM lobbies WHERE starts_at IS NOT NULL`
+          : `SELECT min(starts_at) AS t FROM lobbies WHERE starts_at IS NOT NULL AND materialized != 0`,
       )
       .one();
     if (row.t === null) {
@@ -363,6 +372,7 @@ export class LobbyDirectory
   }
 
   async alarm(): Promise<void> {
+    this.flushOtherRequests();
     const changed = await this.ensureLobbies();
     if (changed) this.broadcast(this.publicGames());
     await this.scheduleAlarm();
@@ -415,7 +425,10 @@ export class LobbyDirectory
   /** Estimated DO requests today: billed messages plus a few per room. */
   private estimatedRequests(b: BudgetRow): number {
     return (
-      Math.ceil(b.room_messages / 20) + b.rooms_created * 20 + b.other_requests
+      Math.ceil(b.room_messages / 20) +
+      b.rooms_created * 20 +
+      b.other_requests +
+      this.pendingOther
     );
   }
 
@@ -461,7 +474,29 @@ export class LobbyDirectory
     );
   }
 
+  /**
+   * Counted in memory and written in batches: one storage write per request
+   * was a large share of the free tier's daily rows-written allowance.
+   */
   private addOtherRequests(n: number, now: number): void {
+    if (utcDay(now) !== utcDay(this.pendingSince || now)) {
+      this.flushOtherRequests(this.pendingSince);
+    }
+    if (this.pendingOther === 0) this.pendingSince = now;
+    this.pendingOther += n;
+    if (
+      this.pendingOther >= OTHER_REQUESTS_BATCH ||
+      now - this.pendingSince >= OTHER_REQUESTS_FLUSH_MS
+    ) {
+      this.flushOtherRequests(now);
+    }
+  }
+
+  private flushOtherRequests(now = Date.now()): void {
+    if (this.pendingOther === 0) return;
+    const n = this.pendingOther;
+    this.pendingOther = 0;
+    this.pendingSince = 0;
     this.budgetRow(now);
     this.ctx.storage.sql.exec(
       `UPDATE budget SET other_requests = other_requests + ? WHERE day = ?`,

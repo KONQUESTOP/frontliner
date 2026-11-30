@@ -169,24 +169,30 @@ describe("LobbyDirectory", () => {
     );
   });
 
-  it("drops unjoined lobbies and its alarm when the last subscriber leaves", async () => {
+  it("keeps queued lobbies but idles the alarm when the last subscriber leaves", async () => {
     const feed = await LobbySocket.open("/w0/lobbies");
-    await waitUntil(() => feed.lastFull(), 10_000, "full frame");
+    const full = await waitUntil(() => feed.lastFull(), 10_000, "full frame");
     const watching = await directoryState();
     expect(watching.lobbies.length).toBeGreaterThan(0);
     expect(watching.alarm).not.toBeNull();
     feed.close();
     await waitUntil(
-      async () => {
-        const s = await directoryState();
-        return s.lobbies.length === 0 && s.alarm === null;
-      },
+      async () => (await directoryState()).alarm === null,
       10_000,
       "directory idle",
     );
-    // A lookup of a dropped lobby is a miss (no room is created for it).
-    const res = await lobbyDirectoryStub(env).materialize("aNOPE00000");
-    expect(res).toEqual({ ok: false, reason: "unknown" });
+    // The same lobbies are still there (no delete + re-create per visit), so
+    // a lobby picked just before the feed closed can still be joined.
+    const idle = await directoryState();
+    expect(idle.lobbies.length).toBe(watching.lobbies.length);
+    const queued = Object.values(full.games)
+      .flat()
+      .find((g) => g.startsAt === undefined);
+    expect(queued).toBeDefined();
+    expect(await lobbyDirectoryStub(env).lobbyInfo(queued!.gameID)).not.toBeNull();
+    // An id that never existed is still a miss (no room is created for it).
+    const miss = await lobbyDirectoryStub(env).materialize("aNOPE00000");
+    expect(miss).toEqual({ ok: false, reason: "unknown" });
   });
 });
 
@@ -218,13 +224,15 @@ describe("LobbyDirectory materialization limits", () => {
       expect(await roomIds()).not.toContain(roomId);
 
       const budgetOf = () =>
-        runInDurableObject(dir, async (_d: LobbyDirectory, state) =>
-          state.storage.sql
+        runInDurableObject(dir, async (d: LobbyDirectory, state) => {
+          // Requests are counted in memory and written in batches.
+          (d as unknown as { flushOtherRequests(): void }).flushOtherRequests();
+          return state.storage.sql
             .exec<{ rooms_created: number; other_requests: number }>(
               `SELECT rooms_created, other_requests FROM budget ORDER BY day DESC LIMIT 1`,
             )
-            .one(),
-        );
+            .one();
+        });
       const before = await budgetOf();
       const listedBefore = new Set(
         (await directoryState()).lobbies.map((l) => l.game_id as string),

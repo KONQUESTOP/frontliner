@@ -264,6 +264,7 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
   private readonly log = edgeLog({ comp: "matchmaking" });
   private playlist: MapPlaylist | null = null;
   private mode: MatchmakingQueue | null = null;
+  private alarmsCounted = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -443,22 +444,15 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
    * they are reported in batches so the report itself stays cheap.
    */
   private countAlarm(): void {
-    const sql = this.ctx.storage.sql;
-    const row = sql
-      .exec<{ v: string }>(`SELECT v FROM meta WHERE k = 'alarms'`)
-      .toArray()[0];
-    const count = Number(row?.v ?? 0) + 1;
-    if (count < ALARM_REPORT_BATCH) {
-      sql.exec(
-        `INSERT OR REPLACE INTO meta (k, v) VALUES ('alarms', ?)`,
-        String(count),
-      );
-      return;
-    }
-    sql.exec(`DELETE FROM meta WHERE k = 'alarms'`);
+    // In memory: a storage write per alarm (every few seconds while anyone
+    // waits) was a large share of the free tier's daily rows written. An
+    // eviction loses at most one batch of the estimate.
+    this.alarmsCounted++;
+    if (this.alarmsCounted < ALARM_REPORT_BATCH) return;
+    this.alarmsCounted = 0;
     this.ctx.waitUntil(
       lobbyDirectoryStub(this.env)
-        .extraRequests(count)
+        .extraRequests(ALARM_REPORT_BATCH)
         .catch((error: unknown) => {
           this.log.warn(`directory extraRequests failed: ${error}`);
         }),
