@@ -2280,7 +2280,8 @@
     "troubleshooting": "Troubleshooting",
     "tutorial": "Tutorial",
     "user_avatar_alt": "{username}'s avatar",
-    "source_code": "Source code (AGPL)"
+    "source_code": "Source code (AGPL)",
+    "source_code_portal": "Source code (AGPL): github.com/KONQUESTOP/frontliner"
   },
   "map": {
     "achiran": "Achiran",
@@ -2597,12 +2598,13 @@
     "invalid_clan": "Your selected clan is no longer valid. Please select a current clan and queue again.",
     "limit_reached": "You're out of free ranked matches.",
     "limit_reached_info": "Free matches refill daily. Subscribe for unlimited ranked play.",
+    "limit_reached_info_portal": "Free matches refill daily.",
     "limit_upsell": "Get unlimited ranked",
     "must_login": "You must be logged in to play ranked matchmaking.",
     "no_elo": "No ELO yet",
     "not_trusted": "Ranked is limited to verified accounts.",
     "not_trusted_info": "Your account is verified automatically once every check below passes.",
-    "not_trusted_info_crazygames": "Your account is verified automatically once every check below passes.",
+    "not_trusted_info_crazygames": "Ranked, creating a clan and tournament sign-ups are for verified accounts.",
     "queue_size": "Players in queue: {count}",
     "rejected": "Matchmaking is unavailable right now. Please try again later.",
     "replaced": "You joined matchmaking from another tab or window.",
@@ -2622,9 +2624,9 @@
     "ranked_pairing_note": "In team modes, clanmates and friends in the queue are placed on the same team where possible. Friends are paired first, then clanmates. If your ratings are too far apart you'll be matched separately to keep games fair. In Clan Wars, every team is one clan: you play only alongside members of the clan you queue for, and the clan's rating rises or falls with the result.",
     "ranked_title": "Ranked",
     "ranked_trust_required_body": "Ranked is for verified accounts. Your account is verified automatically once every check passes.",
-    "ranked_trust_required_body_crazygames": "Ranked is for verified accounts. Your account is verified automatically once every check passes.",
+    "ranked_trust_required_body_crazygames": "Ranked is for verified accounts.",
     "ranked_trust_required_body_signed_out": "Ranked is for verified accounts. Sign in with Discord first; your account is then verified automatically once every check passes.",
-    "ranked_trust_required_body_signed_out_crazygames": "Ranked is for verified accounts. Sign in with Discord first; your account is then verified automatically once every check passes.",
+    "ranked_trust_required_body_signed_out_crazygames": "Ranked is for verified accounts. Sign in first to save your progress.",
     "ranked_trust_required_title": "Verified accounts only",
     "ranked_trust_tooltip_title": "Verified ranked",
     "retry_lobbies": "Retry",
@@ -3069,9 +3071,9 @@
     "teams_hvn_detailed": "{num} Humans vs {num} Nations",
     "title": "Waiting for Game Start...",
     "trust_required_body": "This lobby only accepts verified accounts, but you can still join any other lobby. Your account is verified automatically once every check in your account menu passes.",
-    "trust_required_body_crazygames": "This lobby only accepts verified accounts, but you can still join any other lobby. Your account is verified automatically once every check in your account menu passes.",
+    "trust_required_body_crazygames": "This lobby only accepts verified accounts, but you can still join any other lobby.",
     "trust_required_body_signed_out": "This lobby only accepts verified accounts, but you can still join any other lobby. Sign in with Discord first; your account is then verified automatically once every check passes.",
-    "trust_required_body_signed_out_crazygames": "This lobby only accepts verified accounts, but you can still join any other lobby. Sign in with Discord first; your account is then verified automatically once every check passes.",
+    "trust_required_body_signed_out_crazygames": "This lobby only accepts verified accounts, but you can still join any other lobby. Sign in first to save your progress.",
     "trust_required_ok": "OK",
     "trust_required_title": "Verified-only lobby",
     "trusted_locked": "Trusted accounts only. Your account isn't trusted yet.",
@@ -4496,6 +4498,7 @@
     "check_now": "Check now with Discord",
     "check_standing": "Good standing",
     "guest_hint": "Sign in with Discord to save your progress.",
+    "guest_hint_portal": "Sign in to save your progress.",
     "hint_age": "{days} more days",
     "hint_link_discord": "Link your Discord account",
     "hint_play_games": "Play {count} more public games",
@@ -4514,7 +4517,8 @@
     "locked_clan_transfer": "Only a verified account can lead a clan. Pick a verified member.",
     "locked_ranked_body": "Ranked is for verified accounts. Your account is verified automatically once every check below passes.",
     "locked_ranked_title": "Verified accounts only",
-    "member_hint": "Your account is verified automatically once every check passes."
+    "member_hint": "Your account is verified automatically once every check passes.",
+    "member_hint_portal": "Ranked, creating a clan and tournament sign-ups are for verified accounts."
   },
   "frontliner_cosmetics": {
     "flag_frontline": "Frontline",
@@ -4611,5 +4615,17 @@
     "queue_position": "#{position}",
     "see_all": "See all lobbies",
     "starts_in": "Starts in"
+  },
+  "ad_reward": {
+    "watch_caps": "Watch an ad: +{amount} CAPS",
+    "watch_bp": "Watch an ad: +{amount} pass XP",
+    "playing": "Playing ad…",
+    "got_caps": "+{amount} CAPS added!",
+    "got_bp": "+{amount} battle pass XP added!",
+    "sign_in": "Sign in to keep your rewards.",
+    "no_ad": "No ad is available right now. Try again later.",
+    "daily_limit": "That's all the ad rewards for today. Come back tomorrow!",
+    "cooldown": "Please wait a moment before the next ad.",
+    "failed": "Something went wrong. Try again later."
   }
 }

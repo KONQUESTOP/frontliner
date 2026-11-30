@@ -102,6 +102,7 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
   const ids = identities.results as unknown as IdentityRow[];
   const discord = ids.find((i) => i.provider === "discord");
   const google = ids.find((i) => i.provider === "google");
+  const crazygames = ids.find((i) => i.provider === "crazygames");
   const wallet = wallets.results[0] as WalletRow | undefined;
   const welcome = welcomes.results[0] as
     | { d_caps: number; at: number }
@@ -157,6 +158,14 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
           }
         : {}),
       ...(google ? { google: { email: google.email ?? "" } } : {}),
+      ...(crazygames
+        ? {
+            crazygames: {
+              username: crazygames.display_name ?? "",
+              avatar: crazygames.avatar,
+            },
+          }
+        : {}),
     },
     ...(user.role === "banned"
       ? { ban: { category: "banned", reason: null, expiresAt: null } }

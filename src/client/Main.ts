@@ -2737,17 +2737,17 @@ const bootstrap = () => {
   // of the map. See issue #5098.
   installCtrlWheelZoomBlocker();
 
+  // Hides every .no-game-portal element on CrazyGames and Poki (styles.css);
+  // set before the client starts so every module reading it sees it.
+  if (gamePortal.isOnGamePortal()) {
+    document.documentElement.classList.add("game-portal");
+  }
   initLayout();
   initEffectsQuality();
   void new Client().initialize();
   initNavigation();
   prefetchGameClient();
   prefetchModals();
-
-  // Hides every .no-game-portal element on CrazyGames and Poki (styles.css).
-  if (gamePortal.isOnGamePortal()) {
-    document.documentElement.classList.add("game-portal");
-  }
 
   // Populate the portal account buttons once the nav/top-bar have rendered
   // (onUserMe also refreshes them after auth and on mid-session sign-in).

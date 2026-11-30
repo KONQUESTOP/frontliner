@@ -51,6 +51,11 @@ export interface Env {
   TURNSTILE_SITE_KEY: string;
   DISCORD_CLIENT_ID: string;
   GOOGLE_CLIENT_ID: string;
+  /**
+   * The game id the CrazyGames Developer Portal shows for Frontliner. Empty:
+   * CrazyGames sign-in answers 401, so players there stay guests.
+   */
+  CRAZYGAMES_GAME_ID?: string;
   /** Current public Ed25519 JWK, as JSON. */
   JWT_PUBLIC_JWK: string;
   /** The key being rotated out (JSON), or "". */

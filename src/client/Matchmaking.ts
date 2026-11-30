@@ -133,7 +133,7 @@ export class MatchmakingModal extends BaseModal {
           </p>
           <p class="text-sm text-white/60">${translateText(info)}</p>
           ${
-            verification !== null
+            verification !== null && !gamePortal.isOnGamePortal()
               ? html`<div class="text-left">
                   ${renderVerificationChecklist(verification)}
                 </div>`
@@ -149,14 +149,22 @@ export class MatchmakingModal extends BaseModal {
             ${translateText("matchmaking_modal.limit_reached")}
           </p>
           <p class="text-sm text-white/60">
-            ${translateText("matchmaking_modal.limit_reached_info")}
+            ${translateText(
+              gamePortal.isOnGamePortal()
+                ? "matchmaking_modal.limit_reached_info_portal"
+                : "matchmaking_modal.limit_reached_info",
+            )}
           </p>
-          <button
-            @click=${this.openSubscriptions}
-            class="px-6 py-3 bg-purple-600 hover:bg-purple-500 text-white font-bold uppercase tracking-wider rounded-xl transition-colors"
-          >
-            ${translateText("matchmaking_modal.limit_upsell")}
-          </button>
+          ${
+            gamePortal.isOnGamePortal()
+              ? ""
+              : html`<button
+                  @click=${this.openSubscriptions}
+                  class="px-6 py-3 bg-purple-600 hover:bg-purple-500 text-white font-bold uppercase tracking-wider rounded-xl transition-colors"
+                >
+                  ${translateText("matchmaking_modal.limit_upsell")}
+                </button>`
+          }
         </div>
       `;
     }

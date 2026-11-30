@@ -31,6 +31,7 @@ export function hasLinkedIdentity(
     user.google !== undefined ||
     user.apple !== undefined ||
     user.steam !== undefined ||
+    user.crazygames !== undefined ||
     (user.email ?? "") !== ""
   );
 }

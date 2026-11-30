@@ -64,5 +64,17 @@ export const gamePortal = {
     (await active()?.createInviteLink(gameId)) ?? null,
   getInviteGameId: async (): Promise<string | null> =>
     (await active()?.getInviteGameId()) ?? null,
-  requestMidgameAd: async (): Promise<void> => active()?.requestMidgameAd(),
+  /**
+   * Frontliner shows no ads the player did not ask for (owner's rule, 2026-11-30):
+   * no midgame or between-match ads on any portal. Only the optional
+   * "watch an ad for a reward" buttons play ads. Callers still await this.
+   */
+  requestMidgameAd: async (): Promise<void> => {},
+  /** A rewarded ad the player chose to watch (CrazyGames only). */
+  requestRewardedAd: async (
+    cb: { onStart?: () => void } = {},
+  ): Promise<boolean> =>
+    gamePortal.name() === "crazygames"
+      ? crazyGamesSDK.requestRewardedAd(cb)
+      : false,
 };

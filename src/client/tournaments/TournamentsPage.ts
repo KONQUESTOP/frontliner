@@ -1,6 +1,7 @@
 import { css, html, LitElement, nothing, svg, TemplateResult } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
+import { onGamePortal } from "../PortalFlag";
 import { getCurrentLanguage, textDirection, translateText } from "../Translate";
 import {
   Bracket,
@@ -543,8 +544,9 @@ export class TournamentsPage extends LitElement {
     >`;
   }
 
+  // Inside CrazyGames: no links that leave the game.
   private discordButton(t: Tournament) {
-    return t.links.discord
+    return t.links.discord && !onGamePortal()
       ? html`<a
           class="btn small"
           href=${t.links.discord}
@@ -556,7 +558,7 @@ export class TournamentsPage extends LitElement {
   }
 
   private organiserLink(t: Tournament) {
-    return t.resultsUrl
+    return t.resultsUrl && !onGamePortal()
       ? html`<a
           class="ext"
           href=${t.resultsUrl}

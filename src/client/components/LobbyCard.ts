@@ -98,7 +98,7 @@ export function trustRequiredDialog(
       ? verificationOf(lastUserMeResponse()?.response)
       : null;
   const message =
-    verification !== null
+    verification !== null && !gamePortal.isOnGamePortal()
       ? `${translateText("verification.locked_ranked_body")}\n\n${verificationChecklistText(verification)}`
       : translateText(body);
   return html`<confirm-dialog

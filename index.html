@@ -296,8 +296,14 @@
           ? Array.prototype.some.call(ancestors, isViverseUrl)
           : isViverseUrl(document.referrer);
       })();
-      // Frontliner is not on CrazyGames: its SDK is not loaded (the site's
-      // CSP would refuse it anyway), so CrazyGamesSDK sees no portal.
+      // Inside a frame that isn't Poki or VIVERSE: load the CrazyGames SDK
+      // (CrazyGamesSDK.ts waits for it). On the open web it never loads, so
+      // the site works exactly as before.
+      if (window.self !== window.top && !window.__onViverse) {
+        __loadThirdPartyScript(
+          "https://sdk.crazygames.com/crazygames-sdk-v3.js",
+        );
+      }
     </script>
 
     <!-- Cloudflare Turnstile -->

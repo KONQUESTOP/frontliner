@@ -415,7 +415,7 @@ export class HostLobbyModal extends BaseModal {
         currency: translateText("cosmetics.hard"),
         shortfall: Math.max(1, price - this.hardBalance),
         item: translateText("host_modal.queue_item"),
-        canTopUp: true,
+        canTopUp: !gamePortal.isOnGamePortal(),
       };
       return;
     }
@@ -913,10 +913,16 @@ export class HostLobbyModal extends BaseModal {
                 variant="warning"
                 .showClose=${true}
                 .buttons=${"confirmOnly"}
-                .confirmText=${translateText("host_modal.view_subscriptions")}
+                .confirmText=${translateText(
+                  gamePortal.isOnGamePortal()
+                    ? "public_lobby.trust_required_ok"
+                    : "host_modal.view_subscriptions",
+                )}
                 @cancel=${() => (this.showSubscriptionRequired = false)}
                 @confirm=${() => {
                   this.showSubscriptionRequired = false;
+                  // No store inside a game portal's frame.
+                  if (gamePortal.isOnGamePortal()) return;
                   window.location.href = "/#modal=store&tab=subscriptions";
                 }}
               ></confirm-dialog>`

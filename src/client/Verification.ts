@@ -2,6 +2,7 @@ import type { UserMeResponse } from "@openfront/shared/ApiSchemas";
 import { html, nothing, TemplateResult } from "lit";
 import { z } from "zod";
 import { responseHasLinkedIdentity } from "./AccountIdentity";
+import { onGamePortal } from "./PortalFlag";
 import { translateText } from "./Utils";
 
 // Account levels: Guest (not signed in), Member (signed in) and Verified,
@@ -180,6 +181,7 @@ export function verificationStatusNote(v: ViewerVerification): string | null {
 
 /** The checklist as plain lines, for dialogs that only take text. */
 export function verificationChecklistText(v: ViewerVerification): string {
+  if (onGamePortal()) return translateText("verification.member_hint_portal");
   return verificationChecklist(v)
     .map(
       (item) =>
@@ -214,6 +216,15 @@ export function renderVerificationChecklist(
   v: ViewerVerification,
   { compact = false }: { compact?: boolean } = {},
 ): TemplateResult {
+  if (onGamePortal()) {
+    // Inside CrazyGames: no checklist that points to Discord.
+    return html`<p
+      data-verification-portal
+      class="${compact ? "text-xs" : "text-sm"} text-white/60 normal-case tracking-normal"
+    >
+      ${translateText("verification.member_hint_portal")}
+    </p>`;
+  }
   const note = verificationStatusNote(v);
   return html`<div data-verification-checklist class="flex flex-col gap-1">
     <ul class="flex flex-col ${compact ? "gap-1" : "gap-1.5"}">
@@ -243,7 +254,7 @@ export function renderVerificationChecklist(
       )}
     </ul>
     ${
-      needsDiscordRecheck(v)
+      needsDiscordRecheck(v) && !onGamePortal()
         ? html`<button
             type="button"
             data-verification-recheck
@@ -299,16 +310,29 @@ export function renderVerificationStatus(
         ? html`<p
             class="${compact ? "text-xs" : "text-sm"} text-white/60 normal-case tracking-normal"
           >
-            ${translateText("verification.guest_hint")}
+            ${translateText(
+              onGamePortal()
+                ? "verification.guest_hint_portal"
+                : "verification.guest_hint",
+            )}
           </p>`
-        : level === "member" && v !== null
-          ? html`<p
-                class="${compact ? "text-xs" : "text-sm"} text-white/60 normal-case tracking-normal"
-              >
-                ${translateText("verification.member_hint")}
-              </p>
-              ${renderVerificationChecklist(v, { compact })}`
-          : nothing
+        : level === "member" && v !== null && onGamePortal()
+          ? // Inside CrazyGames: the Discord checks cannot be met there, so
+            // no checklist that points to Discord.
+            html`<p
+              data-verification-portal
+              class="${compact ? "text-xs" : "text-sm"} text-white/60 normal-case tracking-normal"
+            >
+              ${translateText("verification.member_hint_portal")}
+            </p>`
+          : level === "member" && v !== null
+            ? html`<p
+                  class="${compact ? "text-xs" : "text-sm"} text-white/60 normal-case tracking-normal"
+                >
+                  ${translateText("verification.member_hint")}
+                </p>
+                ${renderVerificationChecklist(v, { compact })}`
+            : nothing
     }
   </div>`;
 }

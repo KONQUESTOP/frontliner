@@ -7,6 +7,7 @@ import { GameView, PlayerView } from "../../view";
 import { EventBus, GameEvent } from "@openfront/shared/EventBus";
 import quickChatData from "resources/QuickChat.json";
 import { CloseViewEvent, ShowChatMenuEvent } from "../../InputHandler";
+import { onGamePortal, PORTAL_HIDDEN_PHRASES } from "../../PortalFlag";
 import "../../components/OfIcon";
 import { TransformHandler } from "../../TransformHandler";
 import { SendQuickChatEvent } from "../../Transport";
@@ -25,7 +26,14 @@ export type QuickChatPhrase = {
 
 export type QuickChatPhrases = Record<string, QuickChatPhrase[]>;
 
-export const quickChatPhrases: QuickChatPhrases = quickChatData;
+export const quickChatPhrases: QuickChatPhrases = onGamePortal()
+  ? Object.fromEntries(
+      Object.entries(quickChatData as QuickChatPhrases).map(([id, list]) => [
+        id,
+        list.filter((p) => !PORTAL_HIDDEN_PHRASES.has(p.key)),
+      ]),
+    )
+  : quickChatData;
 
 /** Opens quick chat aimed at a specific player. */
 export class ShowPlayerChatEvent implements GameEvent {

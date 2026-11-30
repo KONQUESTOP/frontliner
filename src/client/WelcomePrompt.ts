@@ -2,6 +2,7 @@ import type { UserMeResponse } from "@openfront/shared/ApiSchemas";
 import { WELCOME_BONUS_CAPS } from "@openfront/shared/FrontlinerWelcome";
 import { hasLinkedIdentity } from "./AccountIdentity";
 import { isFrontlinerApi } from "./FrontlinerFlag";
+import { gamePortal } from "./GamePortal";
 
 // The "Sign in and get 3,000 CAPS" prompt for guests, and the one-time
 // "+3,000 CAPS" toast once the server has paid the welcome bonus
@@ -96,7 +97,8 @@ function writeSession(key: string): void {
 
 /** Whether the prompt and the chip apply here at all (Frontliner, no portal). */
 export function welcomePromptAvailable(): boolean {
-  return isFrontlinerApi();
+  // On a game portal (CrazyGames) the portal owns sign-in: no Discord prompt.
+  return isFrontlinerApi() && !gamePortal.isOnGamePortal();
 }
 
 /** Opens the sign-in prompt (the chip, or the timer). */

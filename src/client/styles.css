@@ -245,6 +245,13 @@ body.page-open {
 .game-portal .no-game-portal {
   display: none !important;
 }
+/* The opposite: shown only inside a game portal's frame. */
+.game-portal-only {
+  display: none !important;
+}
+.game-portal .game-portal-only {
+  display: block !important;
+}
 
 .start-game-button {
   width: 100%;

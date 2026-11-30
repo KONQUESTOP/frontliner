@@ -222,7 +222,9 @@ export class RankedModal extends BaseModal {
     }
     if ((await userAuth()) === false) {
       this.close();
-      window.showPage?.("page-account");
+      // Inside CrazyGames their sign-in opens; elsewhere our account page.
+      if (gamePortal.isOnGamePortal()) void gamePortal.showAuthPrompt();
+      else window.showPage?.("page-account");
       return;
     }
 

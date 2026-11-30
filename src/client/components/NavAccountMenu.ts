@@ -422,7 +422,7 @@ export class NavAccountMenu extends LitElement {
     // Nothing to share without a publicId (older backend, or a session whose
     // player record hasn't resolved). Not on Poki: the link leads players off
     // Poki.
-    if (publicId && gamePortal.name() !== "poki") {
+    if (publicId && !gamePortal.isOnGamePortal()) {
       items.push({
         key: "copy-profile-url",
         labelKey: "nav_account_menu.copy_profile_url",
@@ -471,7 +471,7 @@ export class NavAccountMenu extends LitElement {
       });
     }
 
-    if (subscribed) {
+    if (subscribed && !gamePortal.isOnGamePortal()) {
       items.push({
         key: "subscription",
         labelKey: "nav_account_menu.change_subscription",

@@ -377,6 +377,32 @@ class CrazyGamesSDK {
     }
   }
 
+  /**
+   * A rewarded ad the player asked for. Resolves true only when it played to
+   * the end (adFinished); false for no ad / an error / ad blocker.
+   */
+  requestRewardedAd(cb: { onStart?: () => void } = {}): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (!this.isReady()) {
+        resolve(false);
+        return;
+      }
+      try {
+        window.CrazyGames!.SDK.ad.requestAd("rewarded", {
+          adStarted: () => cb.onStart?.(),
+          adFinished: () => resolve(true),
+          adError: (error: unknown) => {
+            console.log("Rewarded ad error", error);
+            resolve(false);
+          },
+        });
+      } catch (error) {
+        console.warn("Failed to request rewarded ad:", error);
+        resolve(false);
+      }
+    });
+  }
+
   requestMidgameAd(): Promise<void> {
     return new Promise((resolve) => {
       if (!this.isReady()) {

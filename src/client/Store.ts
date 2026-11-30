@@ -41,6 +41,7 @@ import {
 import type { TemplateResult } from "lit";
 import { html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
+import "./AdRewardButton";
 import { fetchUserMeUncached, invalidateUserMe } from "./Api";
 import { rarityColor } from "./battlepass/Rarity";
 import { skinSwatch } from "./battlepass/SkinSwatch";
@@ -367,7 +368,10 @@ export class StoreModal extends BaseModal {
         title: t("title"),
         onBack: () => this.close(),
         ariaLabel: translateText("common.back"),
-        rightContent: html`${this.renderBalance()}`,
+        rightContent: html`<div class="flex items-center gap-3">
+          <ad-reward-button kind="caps"></ad-reward-button
+          >${this.renderBalance()}
+        </div>`,
       })}
       <p
         data-store-status

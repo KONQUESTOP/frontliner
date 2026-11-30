@@ -122,13 +122,25 @@ function startDesktopLinkFlow(): boolean {
   return false;
 }
 
+/**
+ * Inside a game portal's frame (CrazyGames) our own logins are not allowed
+ * and would navigate out of the frame: the portal's sign-in opens instead.
+ */
+function portalSignInInstead(): boolean {
+  if (!gamePortal.isOnGamePortal()) return false;
+  void gamePortal.showAuthPrompt();
+  return true;
+}
+
 export function discordLogin() {
+  if (portalSignInInstead()) return;
   if (startDesktopLinkFlow()) return;
   const redirectUri = encodeURIComponent(window.location.href);
   window.location.href = `${getApiBase()}/auth/login/discord?redirect_uri=${redirectUri}`;
 }
 
 export async function googleLogin(): Promise<void> {
+  if (portalSignInInstead()) return;
   if (startDesktopLinkFlow()) return;
   // Past the Steam shell, so this is the Android app.
   if (isDesktopShell()) {

@@ -24,7 +24,7 @@ export interface UserRow {
 }
 
 export interface IdentityRow {
-  provider: "discord" | "google";
+  provider: "discord" | "google" | "crazygames";
   provider_user_id: string;
   user_id: string;
   email: string | null;

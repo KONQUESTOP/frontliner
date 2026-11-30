@@ -20,16 +20,17 @@ import {
   equippedCosmetics,
   storeRouteFor,
 } from "../EquippedCosmetics";
+import { onGamePortal } from "../PortalFlag";
 import { translateText } from "../Utils";
 import { type LoadoutItem, loadoutItems } from "./card/LoadoutItems";
 import type { PlayerCardView } from "./card/PlayerCardModel";
+import "./EffectPreview";
 import {
   hasSomethingToBuy,
   isLookSaved,
   saveLook,
   unsaveLook,
 } from "./card/SavedLooks";
-import "./EffectPreview";
 import { renderPatternPreview } from "./PatternPreview";
 
 const rarityRing: Record<string, string> = {
@@ -91,7 +92,7 @@ export class EquippedCosmeticsRow extends LitElement {
 
   private openStore(equipped: EquippedCosmetic) {
     const route = storeRouteFor(equipped);
-    if (route === null) return;
+    if (route === null || onGamePortal()) return;
     window.open(
       new URL(route, `${window.location.origin}/`).toString(),
       "_blank",
@@ -143,7 +144,8 @@ export class EquippedCosmeticsRow extends LitElement {
 
   private renderTile(equipped: EquippedCosmetic): TemplateResult {
     const name = this.displayName(equipped);
-    const buyable = storeRouteFor(equipped) !== null;
+    // Inside a game portal the store tab would open our own site: no link.
+    const buyable = !onGamePortal() && storeRouteFor(equipped) !== null;
     const rarity = equipped.resolved?.cosmetic?.rarity ?? "";
     const ring = rarityRing[rarity] ?? "ring-white/15";
     const label = buyable

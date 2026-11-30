@@ -217,7 +217,7 @@ export class AccountModal extends BaseModal {
         isLoggedIn &&
         !this.isLoadingUser &&
         publicId &&
-        gamePortal.name() !== "poki"
+        !gamePortal.isOnGamePortal()
           ? html`
               <copy-button
                 class="shrink-0"

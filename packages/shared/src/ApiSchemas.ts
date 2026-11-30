@@ -646,6 +646,11 @@ export const UserMeResponseSchema = z.object({
     apple: z.object({ email: z.string().optional() }).optional(),
     email: z.string().optional(),
     steam: SteamUserSchema.optional(),
+    // Frontliner: the account's CrazyGames identity (signed in inside the
+    // CrazyGames frame).
+    crazygames: z
+      .object({ username: z.string(), avatar: z.string().nullable() })
+      .optional(),
   }),
   // The caller's active account ban, shown to them (localized client-side), or
   // null. `category` is a server enum but kept as a string here so an

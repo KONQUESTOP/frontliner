@@ -112,6 +112,7 @@ export default defineConfig(async () => {
                   DISCORD_CLIENT_SECRET: "test-discord-secret",
                   GOOGLE_CLIENT_ID: "test-google",
                   GOOGLE_CLIENT_SECRET: "test-google-secret",
+                  CRAZYGAMES_GAME_ID: "test-cg-game",
                   COOKIE_SECRET: "test-cookie-secret",
                   IP_HASH_SALT: "test-ip-salt",
                   VERIFIER_KEY: "test-verifier-key",

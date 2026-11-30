@@ -17,9 +17,11 @@ import {
 import { customElement, query, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import { EFFECTS_TIER_CHANGED_EVENT, isLowEffects } from "../EffectsQuality";
+import { onGamePortal } from "../PortalFlag";
 import { translateText } from "../Translate";
 import { UserSettings } from "../UserSettings";
 import { CrateKind, crateArt } from "./CrateArt";
+import "../AdRewardButton";
 import { CrateAudio } from "./CrateAudio";
 import "./CrateOpening";
 import { battlePassLabAvailable } from "./OpenLab";
@@ -1753,6 +1755,13 @@ export class BattlePassLab extends LitElement {
           ${this.renderHeader()}
           <div class="body">
             ${
+              this.tab === "pass" && onGamePortal()
+                ? html`<div class="ad-reward-row">
+                    <ad-reward-button kind="bp"></ad-reward-button>
+                  </div>`
+                : nothing
+            }
+            ${
               testState.remote && testState.signedOut
                 ? html`<p class="pane-intro">${t("sign_in_required")}</p>`
                 : pane
@@ -2462,6 +2471,11 @@ export class BattlePassLab extends LitElement {
       letter-spacing: 0;
     }
 
+    .ad-reward-row {
+      display: flex;
+      justify-content: flex-end;
+      margin-bottom: 10px;
+    }
     .body {
       flex: 1;
       min-height: 0;

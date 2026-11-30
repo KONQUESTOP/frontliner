@@ -260,31 +260,41 @@ for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
 }
 
 const TURNSTILE = "https://challenges.cloudflare.com";
+// CrazyGames frames the game. Its SDK script comes from one host (script-src
+// stays exact: the hash-pinned scripts plus that file's host, never all of
+// crazygames.com, whose subdomains also serve other developers' uploads). The
+// SDK's API calls, avatars and overlay frames use other CrazyGames hosts.
+// frame-ancestors follows CrazyGames' documented sitelock setup (the iOS app
+// frames from capacitor://).
+const CRAZYGAMES_SDK = "https://sdk.crazygames.com";
+const CRAZYGAMES = "https://*.crazygames.com";
+const CRAZYGAMES_FRAMERS =
+  "https://crazygames.com https://*.crazygames.com capacitor://*.crazygames.com";
 const wsOrigin = publicOrigin.replace(/^http/, "ws");
 const csp = [
   "default-src 'self'",
   // Bundles come from this origin; the inline bootstrap scripts are pinned by
   // hash. No 'unsafe-inline', no 'unsafe-eval'.
-  `script-src 'self' ${[...new Set(scriptHashes)].join(" ")} ${TURNSTILE}`,
+  `script-src 'self' ${[...new Set(scriptHashes)].join(" ")} ${TURNSTILE} ${CRAZYGAMES_SDK}`,
   // Lit/Tailwind set inline styles.
   "style-src 'self' 'unsafe-inline'",
   // Discord avatars (and Google's, once Google sign-in is configured).
-  `img-src 'self' data: blob: https://cdn.discordapp.com${googleEnabled ? " https://lh3.googleusercontent.com" : ""}`,
+  `img-src 'self' data: blob: https://cdn.discordapp.com ${CRAZYGAMES}${googleEnabled ? " https://lh3.googleusercontent.com" : ""}`,
   "font-src 'self' data:",
   "media-src 'self' data: blob:",
   // The game socket (/w0) and /papi are same-origin.
-  `connect-src 'self' ${wsOrigin} ${TURNSTILE}`,
+  `connect-src 'self' ${wsOrigin} ${TURNSTILE} ${CRAZYGAMES}`,
   // The game engine runs in a Blob worker (Vite ?worker&inline).
   "worker-src 'self' blob:",
-  `child-src 'self' blob: ${TURNSTILE}`,
+  `child-src 'self' blob: ${TURNSTILE} ${CRAZYGAMES}`,
   // Turnstile's widget.
-  `frame-src ${TURNSTILE}`,
+  `frame-src ${TURNSTILE} ${CRAZYGAMES}`,
   "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   // OAuth starts with a same-origin GET that redirects to the provider.
   "form-action 'self' https://discord.com https://accounts.google.com",
-  "frame-ancestors 'self'",
+  `frame-ancestors 'self' ${CRAZYGAMES_FRAMERS}`,
   ...(httpsOnly ? ["upgrade-insecure-requests"] : []),
 ].join("; ");
 
@@ -292,7 +302,8 @@ const securityHeaders = [
   `Content-Security-Policy: ${csp}`,
   "X-Content-Type-Options: nosniff",
   "Referrer-Policy: strict-origin-when-cross-origin",
-  "X-Frame-Options: SAMEORIGIN",
+  // No X-Frame-Options: it cannot allow CrazyGames; frame-ancestors above
+  // limits framing to this site and CrazyGames.
   "Cross-Origin-Opener-Policy: same-origin-allow-popups",
   "Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
   ...(httpsOnly ? ["Strict-Transport-Security: max-age=31536000"] : []),

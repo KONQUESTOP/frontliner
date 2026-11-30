@@ -13,6 +13,7 @@ import {
   SESSION_COOKIE,
   sessionCookie,
 } from "../auth/cookies";
+import { crazyGamesLogin } from "../auth/crazygames";
 import { publicJwks, signAccessToken } from "../auth/jwt";
 import {
   authLimiter,
@@ -142,6 +143,7 @@ export function register(r: Router): void {
   r.get("/papi/auth/login/:provider", startLogin);
   r.get("/papi/auth/callback/:provider", handleCallback);
   r.get("/papi/auth/link/:provider", link);
+  r.post("/papi/auth/crazygames", crazyGamesLogin);
   r.post("/papi/auth/refresh", refresh);
   r.post("/papi/auth/logout", endSessions(false));
   r.post("/papi/auth/revoke", endSessions(true));

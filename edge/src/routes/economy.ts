@@ -12,6 +12,7 @@ import {
 } from "@openfront/shared/FrontlinerApiSchemas";
 import { z } from "zod";
 import { setEquipped } from "../core/economy/admin";
+import { grantAdReward } from "../core/economy/adRewards";
 import {
   battlePassMe,
   buyPremium,
@@ -59,12 +60,28 @@ async function mutatingCaller(
   return userId;
 }
 
+const AdRewardRequestSchema = z.object({ kind: z.enum(["caps", "bp"]) });
+
 const HistoryLimit = z.coerce.number().int().min(1).max(100).catch(50);
 
 export function register(r: Router): void {
   r.get("/papi/battlepass/@me", async (c) =>
     json(await battlePassMe(c.env.DB, await caller(c))),
   );
+
+  // An ad the player chose to watch inside CrazyGames (core/economy/adRewards.ts).
+  r.post("/papi/ads/reward", async (c) => {
+    const { userId, claims } = await requireUser(c);
+    if (claims.provider !== "crazygames") {
+      throw new HttpError(403, "crazygames_only");
+    }
+    await activeUser(c.env.DB, userId);
+    await takeMutation(c.env, userId, {});
+    const { kind } = await readJson(c.req, AdRewardRequestSchema);
+    const result = await grantAdReward(c.env.DB, userId, kind, Date.now());
+    if (!result.ok) throw new HttpError(429, result.reason);
+    return json(result);
+  });
 
   r.post("/papi/battlepass/claim", async (c) => {
     const userId = await mutatingCaller(c, { kind: "claim" });
