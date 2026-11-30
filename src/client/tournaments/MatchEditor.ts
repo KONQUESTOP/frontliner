@@ -6,6 +6,7 @@
 import {
   Difficulty,
   Duos,
+  GameMapSize,
   GameMapType,
   GameMode,
   UnitType,
@@ -14,10 +15,17 @@ import { TeamCountConfig } from "@openfront/engine-api/Schemas";
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import "../components/GameConfigSettings";
+import "../components/InputCard";
+import "../components/ToggleInputCard";
 import { translateText } from "../Translate";
 import {
+  getBotsForCompactMap,
   getRandomMapType,
   getUpdatedDisabledUnits,
+  parseBoundedFloatFromInput,
+  parseBoundedIntegerFromInput,
+  preventDisallowedKeys,
+  toOptionalNumber,
 } from "../utilities/GameConfigHelpers";
 import {
   type MatchConfig,
@@ -43,15 +51,135 @@ export interface EditorTeam {
   name: string;
 }
 
-const TOGGLES = [
+// Create Lobby's on/off settings (its labels), by group. The doomsday clock
+// is left out on purpose: tournament matches never use it.
+const RULE_TOGGLES = [
   ["game_settings.instant_build", "instantBuild"],
   ["game_settings.random_spawn", "randomSpawn"],
+  ["game_settings.compact_map", "compactMap"],
+  ["game_settings.water_nukes", "waterNukes"],
+] as const;
+const ECONOMY_TOGGLES = [
   ["host_modal.donate_gold", "donateGold"],
   ["host_modal.donate_troops", "donateTroops"],
   ["game_settings.infinite_gold", "infiniteGold"],
   ["game_settings.infinite_troops", "infiniteTroops"],
 ] as const;
+const PLAYER_TOGGLES = [
+  ["host_modal.anonymous_players", "anonymizeNames"],
+] as const;
+const TOGGLES = [...RULE_TOGGLES, ...ECONOMY_TOGGLES, ...PLAYER_TOGGLES];
 type ToggleKey = (typeof TOGGLES)[number][1];
+
+/**
+ * Create Lobby's on/off + number settings, with its labels, limits and the
+ * value a card starts at when switched on. `value` is what the card shows
+ * (minutes, %, millions); config() converts it to the GameConfig unit.
+ */
+interface NumberSetting {
+  labelKey: string;
+  min: number;
+  max: number;
+  step: number | string;
+  def: number;
+  placeholder: string;
+  integer: boolean;
+  zeroLabel?: string;
+}
+const NUMBER_SETTINGS = {
+  maxTimer: {
+    labelKey: "game_settings.max_timer",
+    min: 1,
+    max: 120,
+    step: 1,
+    def: 30,
+    placeholder: "mins",
+    integer: true,
+  },
+  overtime: {
+    labelKey: "game_settings.overtime",
+    min: 1,
+    max: 120,
+    step: 1,
+    def: 30,
+    placeholder: "mins",
+    integer: true,
+  },
+  winThreshold: {
+    labelKey: "game_settings.win_threshold",
+    min: 10,
+    max: 99.9,
+    step: "0.1",
+    def: 80,
+    placeholder: "80",
+    integer: false,
+  },
+  spawnImmunity: {
+    labelKey: "host_modal.player_immunity_duration",
+    min: 0,
+    max: 120,
+    step: 1,
+    def: 5,
+    placeholder: "mins",
+    integer: true,
+  },
+  customAlliances: {
+    labelKey: "game_settings.custom_alliances",
+    min: 0,
+    max: 15,
+    step: 1,
+    def: 0,
+    placeholder: "mins",
+    integer: true,
+    zeroLabel: "public_game_modifier.disable_alliances",
+  },
+  goldMultiplier: {
+    labelKey: "game_settings.gold_multiplier",
+    min: 0.1,
+    max: 1000,
+    step: "any",
+    def: 2,
+    placeholder: "2.0x",
+    integer: false,
+  },
+  startingGold: {
+    labelKey: "game_settings.starting_gold",
+    min: 0.1,
+    max: 1000,
+    step: "any",
+    def: 5,
+    placeholder: "5",
+    integer: false,
+  },
+} satisfies Record<string, NumberSetting>;
+type NumberKey = keyof typeof NUMBER_SETTINGS;
+type NumberState = Record<NumberKey, { on: boolean; value?: number }>;
+
+const off = (): NumberState => ({
+  maxTimer: { on: false },
+  overtime: { on: false },
+  winThreshold: { on: false },
+  spawnImmunity: { on: false },
+  customAlliances: { on: false },
+  goldMultiplier: { on: false },
+  startingGold: { on: false },
+});
+
+/** A stored number setting → its card (null/absent: off). */
+function loaded(v: number | null | undefined, scale = 1) {
+  return v === null || v === undefined
+    ? { on: false }
+    : { on: true, value: Math.round((v / scale) * 1000) / 1000 };
+}
+
+/** Public ids typed into a card: comma/space separated, at most 200. */
+function parseIds(text: string): string[] {
+  return text
+    .split(/[\s,]+/)
+    .map((x) => x.trim())
+    .filter((x) => x.length > 0)
+    .slice(0, 200);
+}
 
 /** ms → the value of an <input type="datetime-local"> (local time). */
 function toLocalInput(ms: number | null): string {
@@ -95,7 +223,17 @@ export class TournamentMatchEditor extends LitElement {
     donateTroops: false,
     infiniteGold: false,
     infiniteTroops: false,
+    compactMap: false,
+    waterNukes: false,
+    anonymizeNames: false,
   };
+  @state() private nums: NumberState = off();
+  /** Seconds between Start and the game; empty: right away. */
+  @state() private startDelay: number | undefined = undefined;
+  @state() private whitelist = false;
+  @state() private allowedIds = "";
+  @state() private reveals = false;
+  @state() private revealIds = "";
   @state() private disabledUnits: UnitType[] = [];
   @state() private busy = false;
   @state() private error: string | null = null;
@@ -127,7 +265,34 @@ export class TournamentMatchEditor extends LitElement {
           : c.nations === "default"
             ? 1
             : c.nations;
-      for (const [, k] of TOGGLES) this.flags[k] = c[k] === true;
+      this.flags = {
+        instantBuild: c.instantBuild === true,
+        randomSpawn: c.randomSpawn === true,
+        donateGold: c.donateGold === true,
+        donateTroops: c.donateTroops === true,
+        infiniteGold: c.infiniteGold === true,
+        infiniteTroops: c.infiniteTroops === true,
+        compactMap: c.gameMapSize === GameMapSize.Compact,
+        waterNukes: c.waterNukes === true,
+        anonymizeNames: c.anonymizeNames === true,
+      };
+      this.nums = {
+        maxTimer: loaded(c.maxTimerValue),
+        overtime:
+          c.overtime?.enabled === true
+            ? { on: true, value: c.overtime.startMinutes ?? 30 }
+            : { on: false },
+        winThreshold: loaded(c.winThresholdTenths, 10),
+        spawnImmunity: loaded(c.spawnImmunityDuration, 600),
+        customAlliances: loaded(c.customAllianceDuration),
+        goldMultiplier: loaded(c.goldMultiplier),
+        startingGold: loaded(c.startingGold, 1_000_000),
+      };
+      this.startDelay = c.startDelay ?? undefined;
+      this.allowedIds = (c.allowedPublicIds ?? []).join(", ");
+      this.whitelist = this.allowedIds.length > 0;
+      this.revealIds = (c.nameRevealPublicIds ?? []).join(", ");
+      this.reveals = this.revealIds.length > 0;
       this.disabledUnits = (c.disabledUnits ?? []) as UnitType[];
     } else {
       const size = this.teamSize;
@@ -160,9 +325,25 @@ export class TournamentMatchEditor extends LitElement {
     this.remove();
   }
 
+  /** A number card's value when it is on (null: off). */
+  private num(k: NumberKey): number | null {
+    const n = this.nums[k];
+    return n.on && n.value !== undefined ? n.value : null;
+  }
+
   private config(): MatchConfig {
+    const f = this.flags;
+    const timer = this.num("maxTimer");
+    const overtime = this.num("overtime");
+    const win = this.num("winThreshold");
+    const immunity = this.num("spawnImmunity");
+    const gold = this.num("startingGold");
+    const allowed = this.whitelist ? parseIds(this.allowedIds) : [];
+    const reveals =
+      f.anonymizeNames && this.reveals ? parseIds(this.revealIds) : [];
     return {
       gameMap: this.useRandomMap ? getRandomMapType() : this.gameMap,
+      gameMapSize: f.compactMap ? GameMapSize.Compact : GameMapSize.Normal,
       gameMode: this.gameMode,
       playerTeams:
         this.gameMode === GameMode.Team
@@ -172,9 +353,192 @@ export class TournamentMatchEditor extends LitElement {
       difficulty: this.difficulty,
       bots: this.bots,
       nations: this.nations > 0 ? this.nations : "disabled",
-      ...this.flags,
+      instantBuild: f.instantBuild,
+      randomSpawn: f.randomSpawn,
+      donateGold: f.donateGold,
+      donateTroops: f.donateTroops,
+      infiniteGold: f.infiniteGold,
+      infiniteTroops: f.infiniteTroops,
       disabledUnits: this.disabledUnits,
+      maxTimerValue: timer,
+      overtime:
+        overtime !== null
+          ? { enabled: true, startMinutes: overtime }
+          : { enabled: false },
+      winThresholdTenths: win === null ? null : Math.round(win * 10),
+      startDelay: this.startDelay ?? null,
+      spawnImmunityDuration:
+        immunity === null ? null : Math.round(immunity * 60 * 10),
+      customAllianceDuration: this.num("customAlliances"),
+      goldMultiplier: this.num("goldMultiplier"),
+      startingGold: gold === null ? null : Math.round(gold * 1_000_000),
+      waterNukes: f.waterNukes ? true : null,
+      anonymizeNames: f.anonymizeNames,
+      ...(reveals.length > 0 ? { nameRevealPublicIds: reveals } : {}),
+      ...(allowed.length > 0 ? { allowedPublicIds: allowed } : {}),
     };
+  }
+
+  private setNum(k: NumberKey, next: { on: boolean; value?: number }) {
+    this.nums = { ...this.nums, [k]: next };
+  }
+
+  /** Create Lobby's toggle + number card for one setting. */
+  private numberCard(k: NumberKey) {
+    const spec: NumberSetting = NUMBER_SETTINGS[k];
+    const n = this.nums[k];
+    const onValue = (e: Event) => {
+      const input = e.target as HTMLInputElement;
+      const v = spec.integer
+        ? parseBoundedIntegerFromInput(input, { min: spec.min, max: spec.max })
+        : parseBoundedFloatFromInput(input, { min: spec.min, max: spec.max });
+      if (v === undefined) return;
+      this.setNum(k, {
+        on: n.on,
+        // Tenths at most for a percentage, like Create Lobby.
+        value: k === "winThreshold" ? Math.round(v * 10) / 10 : v,
+      });
+    };
+    return html`<toggle-input-card
+      data-setting=${k}
+      .labelKey=${spec.labelKey}
+      .checked=${n.on}
+      .inputMin=${spec.min}
+      .inputMax=${spec.max}
+      .inputStep=${spec.step}
+      .inputValue=${n.value}
+      .inputAriaLabel=${translateText(spec.labelKey)}
+      .inputPlaceholder=${
+        spec.placeholder === "mins"
+          ? translateText("game_settings.mins_placeholder")
+          : spec.placeholder
+      }
+      .defaultInputValue=${spec.def}
+      .minValidOnEnable=${spec.min}
+      .zeroLabel=${
+        spec.zeroLabel ? `(${translateText(spec.zeroLabel)})` : undefined
+      }
+      .onToggle=${(checked: boolean, value: number | string | undefined) =>
+        this.setNum(k, { on: checked, value: toOptionalNumber(value) })}
+      .onInput=${spec.integer ? onValue : undefined}
+      .onChange=${spec.integer ? undefined : onValue}
+      .onKeyDown=${(e: KeyboardEvent) =>
+        preventDisallowedKeys(
+          e,
+          spec.integer ? ["-", "+", "e", "E", "."] : ["-", "+", "e", "E"],
+        )}
+    ></toggle-input-card>`;
+  }
+
+  /** A toggle + text card of public ids (whitelist, name reveals). */
+  private idsCard(
+    labelKey: string,
+    placeholderKey: string,
+    on: boolean,
+    value: string,
+    set: (on: boolean, value: string) => void,
+    id: string,
+  ) {
+    return html`<toggle-input-card
+      data-setting=${id}
+      .labelKey=${labelKey}
+      .checked=${on}
+      .inputType=${"text"}
+      .inputValue=${value}
+      .inputAriaLabel=${translateText(labelKey)}
+      .inputPlaceholder=${translateText(placeholderKey)}
+      .onToggle=${(checked: boolean) => set(checked, value)}
+      .onChange=${(e: Event) => set(on, (e.target as HTMLInputElement).value)}
+    ></toggle-input-card>`;
+  }
+
+  private toggles(list: readonly (readonly [string, ToggleKey])[]) {
+    return list.map(([labelKey, k]) => ({
+      labelKey,
+      checked: this.flags[k],
+    }));
+  }
+
+  /** Create Lobby's settings, grouped (the doomsday clock left out). */
+  private settingGroups() {
+    return [
+      {
+        titleKey: "tournament_matches.group_rules",
+        toggles: this.toggles(RULE_TOGGLES),
+        inputCards: [
+          this.numberCard("maxTimer"),
+          this.numberCard("overtime"),
+          this.numberCard("winThreshold"),
+          this.numberCard("spawnImmunity"),
+          html`<input-card
+            data-setting="startDelay"
+            .labelKey=${"host_modal.start_delay"}
+            .inputMin=${0}
+            .inputMax=${600}
+            .inputStep=${"1"}
+            .inputValue=${this.startDelay}
+            .inputAriaLabel=${translateText("host_modal.start_delay")}
+            .inputPlaceholder=${"0"}
+            .onChange=${(e: Event) => {
+              const input = e.target as HTMLInputElement;
+              const v = parseBoundedIntegerFromInput(input, {
+                min: 0,
+                max: 600,
+              });
+              this.startDelay = v;
+              if (v === undefined) input.value = "";
+            }}
+            .onKeyDown=${(e: KeyboardEvent) =>
+              preventDisallowedKeys(e, ["-", "+", "e", "E", "."])}
+          ></input-card>`,
+        ],
+      },
+      {
+        titleKey: "tournament_matches.group_economy",
+        toggles: this.toggles(ECONOMY_TOGGLES),
+        inputCards: [
+          this.numberCard("goldMultiplier"),
+          this.numberCard("startingGold"),
+        ],
+      },
+      {
+        titleKey: "tournament_matches.group_players",
+        toggles: this.toggles(PLAYER_TOGGLES),
+        inputCards: [
+          ...(this.flags.anonymizeNames
+            ? [
+                this.idsCard(
+                  "tournament_matches.name_reveals",
+                  "host_modal.player_whitelist_placeholder",
+                  this.reveals,
+                  this.revealIds,
+                  (on, v) => {
+                    this.reveals = on;
+                    this.revealIds = v;
+                  },
+                  "nameReveals",
+                ),
+              ]
+            : []),
+          this.numberCard("customAlliances"),
+          ...(this.entry === "open"
+            ? [
+                this.idsCard(
+                  "host_modal.player_whitelist",
+                  "host_modal.player_whitelist_placeholder",
+                  this.whitelist,
+                  this.allowedIds,
+                  (on, v) => {
+                    this.whitelist = on;
+                    this.allowedIds = v;
+                  },
+                  "whitelist",
+                ),
+              ]
+            : []),
+        ],
+      },
+    ];
   }
 
   private async save() {
@@ -490,6 +854,7 @@ export class TournamentMatchEditor extends LitElement {
           <game-config-settings
             class="block"
             .locked=${locked}
+            .advancedOpen=${true}
             .sectionGapClass=${"space-y-8"}
             .settings=${{
               map: {
@@ -514,11 +879,9 @@ export class TournamentMatchEditor extends LitElement {
                   labelKey: "game_settings.nations",
                   disabledKey: "common.disabled",
                 },
-                toggles: TOGGLES.map(([labelKey, k]) => ({
-                  labelKey,
-                  checked: this.flags[k],
-                })),
+                toggles: [],
                 inputCards: [],
+                groups: this.settingGroups(),
               },
               unitTypes: {
                 titleKey: "game_settings.disable_units",
@@ -552,7 +915,12 @@ export class TournamentMatchEditor extends LitElement {
               e: CustomEvent<{ labelKey: string; checked: boolean }>,
             ) => {
               const k = TOGGLES.find(([l]) => l === e.detail.labelKey)?.[1];
-              if (k) this.flags = { ...this.flags, [k]: e.detail.checked };
+              if (k === undefined) return;
+              this.flags = { ...this.flags, [k]: e.detail.checked };
+              // Like Create Lobby: a compact map holds fewer bots.
+              if (k === "compactMap") {
+                this.bots = getBotsForCompactMap(this.bots, e.detail.checked);
+              }
             }}
             @unit-toggle-changed=${(
               e: CustomEvent<{ unit: UnitType; checked: boolean }>,

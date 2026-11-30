@@ -3,6 +3,7 @@ import countries from "resources/countries.json";
 import { GameEnv } from "@openfront/shared/configuration/Env";
 import {
   Cosmetics,
+  effectTypeForSlot,
   findEffectForSlot,
   cardTrackerNamedByStat,
   ownsPlayerCard,
@@ -241,7 +242,8 @@ export class PrivilegeCheckerImpl implements PrivilegeChecker {
     }
     if (
       flares.includes("effect:*") ||
-      flares.includes(`effect:${found.name}`)
+      flares.includes(`effect:${found.name}`) ||
+      isFreeExtra("effect", found.name)
     ) {
       return {
         name: found.name,
@@ -385,6 +387,15 @@ export class FailOpenPrivilegeChecker implements PrivilegeChecker {
       : undefined;
     if (crownUrl && refs.crownName)
       cosmetics.crown = { name: refs.crownName, url: crownUrl };
+    // And the prototype bomb effects (one name fills every bomb slot).
+    if (refs.effects && ServerEnv.env() === GameEnv.Dev) {
+      for (const [slot, name] of Object.entries(refs.effects)) {
+        if (effectTypeForSlot(slot) !== "nukeExplosion") continue;
+        if (catalogExtra("effect", name) === undefined) continue;
+        cosmetics.effects ??= {};
+        cosmetics.effects[slot] = { name, effectType: "nukeExplosion" };
+      }
+    }
     return { type: "allowed", cosmetics };
   }
 

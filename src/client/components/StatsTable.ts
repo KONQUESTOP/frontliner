@@ -1,10 +1,12 @@
 import { LitElement, html, nothing } from "lit";
 import { property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
+import { isLowEffects } from "../EffectsQuality";
 import { TICKS_PER_SECOND } from "../hud/GameTicks";
 import { keepPressKeysFromGame } from "../hud/HudKeys";
 import { COLUMN_MEANING } from "../hud/layers/ColumnTooltip";
 import "./OfIcon";
+import "./StatsTable.css";
 import {
   type ColumnAlignment,
   type ColumnDef,
@@ -89,9 +91,34 @@ const OVERSCAN_ROWS = 4;
 const GLIDE_MAX_ROWS = 4;
 const GLIDE_MAX_DISTANCE = 3;
 const GLIDE: KeyframeAnimationOptions = {
-  duration: 220,
+  duration: 460,
   easing: "cubic-bezier(0.22, 1, 0.36, 1)",
 };
+// A row that overtakes lifts off the list as it slides over the rows it
+// passes, then settles; its edge flashes the climb's green and its rank pops.
+// A row that was passed takes a brief red tint. Only box-shadow, transform and
+// colour move: nothing is laid out again.
+const CLIMB_FLASH: KeyframeAnimationOptions = {
+  duration: 1300,
+  easing: "ease-out",
+};
+const PASSED_FLASH: KeyframeAnimationOptions = {
+  duration: 900,
+  easing: "ease-out",
+};
+const RANK_POP: KeyframeAnimationOptions = {
+  duration: 520,
+  easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+};
+const CLIMB_GLOW =
+  "inset 3px 0 0 rgb(74 222 128), inset 0 0 0 1px rgb(74 222 128 / 0.7), inset 0 0 16px rgb(74 222 128 / 0.35), 0 6px 14px rgb(0 0 0 / 0.55)";
+const PASSED_GLOW =
+  "inset 0 0 0 1px rgb(248 113 113 / 0.35), inset 0 0 14px rgb(248 113 113 / 0.22)";
+
+/** Whether rows may slide: not on low effects nor under reduced motion. */
+function canAnimateRows(): boolean {
+  return !prefersReducedMotion() && !isLowEffects();
+}
 // A mouse on the list holds the rows in place while it aims, which takes
 // about a second. One that has not moved for this long is parked there: the
 // rows go to their places again.
@@ -479,7 +506,7 @@ export abstract class StatsTable extends LitElement {
   private glideMovedRows(scroller: HTMLElement) {
     const moves = this.moves.take();
     if (moves.size === 0) return;
-    if (!("animate" in scroller) || prefersReducedMotion()) return;
+    if (!("animate" in scroller) || !canAnimateRows()) return;
     const moved = [
       ...scroller.querySelectorAll<HTMLElement>(".stats-table-row"),
     ].flatMap((row) => {
@@ -509,14 +536,24 @@ export abstract class StatsTable extends LitElement {
         -GLIDE_MAX_DISTANCE,
         Math.min(GLIDE_MAX_DISTANCE, from - to),
       );
+      const offset = rows * this.rowHeightPx;
+      const climbing = to < from;
+      // The climber lifts as it slides over; a row pushed down just slides.
       const glide = row.animate(
-        [
-          { transform: `translateY(${rows * this.rowHeightPx}px)` },
-          { transform: "none" },
-        ],
+        climbing
+          ? [
+              { transform: `translateY(${offset}px) scale(1)` },
+              {
+                transform: `translateY(${offset * 0.45}px) scale(1.025)`,
+                offset: 0.4,
+              },
+              { transform: "none" },
+            ]
+          : [{ transform: `translateY(${offset}px)` }, { transform: "none" }],
         GLIDE,
       );
-      row.toggleAttribute("data-climbing", to < from);
+      this.flash(row, climbing);
+      row.toggleAttribute("data-climbing", climbing);
       this.glides.add(glide);
       this.latestGlide.set(row, glide);
       // Ended or stopped: a stopped glide rejects.
@@ -528,6 +565,37 @@ export abstract class StatsTable extends LitElement {
       };
       void glide.finished.then(done, done);
     }
+  }
+
+  // The climber's green edge and rank pop, or the passed row's red tint.
+  // Your row keeps its own glow under it (the flash only lies over it).
+  private flash(row: HTMLElement, climbing: boolean) {
+    const flash = row.animate(
+      climbing
+        ? [
+            { boxShadow: CLIMB_GLOW },
+            { boxShadow: CLIMB_GLOW, offset: 0.35 },
+            {},
+          ]
+        : [{ boxShadow: PASSED_GLOW }, {}],
+      climbing ? CLIMB_FLASH : PASSED_FLASH,
+    );
+    this.glides.add(flash);
+    const done = () => this.glides.delete(flash);
+    void flash.finished.then(done, done);
+    if (!climbing) return;
+    const rank = row.querySelector<HTMLElement>(".lb-rank");
+    if (rank === null) return;
+    const pop = rank.animate(
+      [
+        { transform: "scale(1.45)", color: "rgb(134 239 172)" },
+        { transform: "none" },
+      ],
+      RANK_POP,
+    );
+    this.glides.add(pop);
+    const popped = () => this.glides.delete(pop);
+    void pop.finished.then(popped, popped);
   }
 
   private stopGlides() {
@@ -777,7 +845,7 @@ export abstract class StatsTable extends LitElement {
   ): LeavingRow[] {
     if (
       !followsOn ||
-      prefersReducedMotion() ||
+      !canAnimateRows() ||
       typeof Element.prototype.animate !== "function"
     ) {
       return [];
@@ -1011,7 +1079,7 @@ export abstract class StatsTable extends LitElement {
         ${gauge ? renderGauge(troopFill) : nothing}
         ${column.id === "rank" ? this.renderTrend(trend) : nothing}
         <span
-          class="min-w-0 truncate"
+          class="min-w-0 truncate ${column.id === "rank" ? "lb-rank" : ""}"
           dir=${isName ? "auto" : nothing}
           title=${isName ? text : nothing}
           >${noClan ? "–" : text}</span
@@ -1112,6 +1180,7 @@ export abstract class StatsTable extends LitElement {
         data-leaving=${leaving ? row.key : nothing}
         translate="no"
         data-key=${row.key}
+        data-podium=${!leaving && position <= 3 ? position : nothing}
         ?data-me=${state === "me"}
         ?data-mate=${state === "mate"}
         ?data-near=${near}
@@ -1200,7 +1269,7 @@ export abstract class StatsTable extends LitElement {
     ].join(" ");
 
     return html`
-      <div class="stats-table ${TABLE}">
+      <div class="stats-table lb-table ${TABLE}">
         <!-- The room a host leaves at the table's end for a button over the
              header row (--stats-end-track) is kept outside the sideways
              scroll: it stays at the visible end, over no column. -->

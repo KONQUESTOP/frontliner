@@ -12,15 +12,24 @@
 //   ranked   shared ranked track level N
 //   soon     not obtainable yet (shown locked as "Coming soon")
 //
-// Tier rules mirror the skins: epic items come only from ranked level 100,
-// legendary items only from Frontliner Pass (premium) level 100.
+// Tier rules: legendary items come only from Frontliner Pass (premium) level
+// 100, like the legendary skin. Epic items come from ranked level 100 or from
+// the Frontliner Pass (the paid track, any level), never from the Free Pass.
+// Commons and rares can sit on either pass track or the ranked track.
+//
+// Bomb effects are spread over both passes at odd levels that pay CAPS (no
+// ticket level, no Plutonium level, no other item): Shockwave (Free 17),
+// Comet Trail (Free 33), Fallout (Frontliner 43), Nova Burst (Frontliner 67)
+// and the legendary Stellar Core (Frontliner 100). Spark stays free.
 //
 // Prototype limits: a pass unlock follows the CURRENT season's level, so it
-// re-locks when a new season starts; effects are inventory-only (the game
-// does not draw them yet), flags and crowns show in game next to the name.
+// re-locks when a new season starts. Flags and crowns show in game next to
+// the name; an equipped effect colours the player's bomb explosions (atom,
+// hydrogen and MIRV warheads) for everyone, as FrontlinerEffects.ts describes.
 
 import type { Cosmetics } from "./CosmeticSchemas";
 import type { SkinRarity } from "./FrontlinerCatalog";
+import { effectCatalogEntries } from "./FrontlinerEffects";
 
 export type ExtraKind = "flag" | "crown" | "effect";
 export const EXTRA_KINDS = ["flag", "crown", "effect"] as const;
@@ -41,7 +50,6 @@ export interface CatalogExtra {
 }
 
 const free: ExtraSource = { type: "free" };
-const soon: ExtraSource = { type: "soon" };
 const pass = (level: number, premium = false): ExtraSource => ({
   type: "pass",
   level,
@@ -58,9 +66,12 @@ function extra(
   if (
     rarity === "epic" &&
     source.type !== "soon" &&
-    !(source.type === "ranked" && source.level === 100)
+    !(source.type === "ranked" && source.level === 100) &&
+    !(source.type === "pass" && source.premium)
   )
-    throw new Error(`${id}: epic items come only from ranked level 100`);
+    throw new Error(
+      `${id}: epic items come only from ranked level 100 or the Frontliner Pass`,
+    );
   if (
     rarity === "legendary" &&
     source.type !== "soon" &&
@@ -89,8 +100,11 @@ export const FRONTLINER_EXTRAS: readonly CatalogExtra[] = [
   extra("crown", "crown_ember", "epic", ranked(100)),
   extra("crown", "crown_aurum", "legendary", pass(100, true)),
   extra("effect", "effect_spark", "common", free),
-  extra("effect", "effect_comet", "rare", soon),
-  extra("effect", "effect_nova", "epic", soon),
+  extra("effect", "effect_shockwave", "common", pass(17)),
+  extra("effect", "effect_comet", "rare", pass(33)),
+  extra("effect", "effect_fallout", "rare", pass(43, true)),
+  extra("effect", "effect_nova", "epic", pass(67, true)),
+  extra("effect", "effect_stellar_core", "legendary", pass(100, true)),
 ];
 
 export function extrasOfKind(kind: ExtraKind): readonly CatalogExtra[] {
@@ -143,11 +157,14 @@ export function ownedExtraFlares(p: ExtraProgress): string[] {
 }
 
 /**
- * The flags and crowns in CosmeticsSchema shape, for /papi/cosmetics.json and
- * the join-time Privilege catalog. Effects are not listed: the game does not
- * draw them yet.
+ * The flags, crowns and effects in CosmeticsSchema shape, for
+ * /papi/cosmetics.json and the join-time Privilege catalog. An effect is
+ * listed once per bomb slot (effectCatalogEntries), all named after its id.
  */
-export function extraCosmeticEntries(): Pick<Cosmetics, "flags" | "crowns"> {
+export function extraCosmeticEntries(): Pick<
+  Cosmetics,
+  "flags" | "crowns" | "effects"
+> {
   const flags: Cosmetics["flags"] = {};
   const crowns: NonNullable<Cosmetics["crowns"]> = {};
   for (const e of FRONTLINER_EXTRAS) {
@@ -155,5 +172,6 @@ export function extraCosmeticEntries(): Pick<Cosmetics, "flags" | "crowns"> {
     if (e.kind === "flag") flags[e.id] = entry;
     else if (e.kind === "crown") crowns[e.id] = entry;
   }
-  return { flags, crowns };
+  const nukeExplosion = effectCatalogEntries(extrasOfKind("effect"));
+  return { flags, crowns, effects: { nukeExplosion } };
 }

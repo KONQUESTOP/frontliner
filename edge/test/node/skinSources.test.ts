@@ -7,6 +7,10 @@
 // expects), and that only the pass tracks pay crate tickets.
 
 import {
+  CosmeticsSchema,
+  findEffectForSlot,
+} from "@openfront/shared/CosmeticSchemas";
+import {
   catalogSkin,
   CRATE_KINDS,
   cratePoolSkins,
@@ -18,6 +22,7 @@ import {
 } from "@openfront/shared/FrontlinerCatalog";
 import {
   EXTRA_KINDS,
+  extraCosmeticEntries,
   extraFlare,
   extrasOfKind,
   extraUnlocked,
@@ -26,11 +31,16 @@ import {
   ownedExtraFlares,
 } from "@openfront/shared/FrontlinerCosmetics";
 import {
+  EFFECT_BLAST_COLORS,
+  EFFECT_SLOTS,
+} from "@openfront/shared/FrontlinerEffects";
+import {
   BONUS_PPM,
   BP_MAX_LEVEL,
   NOTHING_PPM,
   PASS_LEGENDARY_LEVEL,
   PASS_TRACKS,
+  passPlutonium,
   passReward,
   passRewardDelta,
   RANKED_MAX_LEVEL,
@@ -212,10 +222,10 @@ describe("prototype flags, crowns and effects", () => {
   const none = { passLevel: 0, passPremium: false, rankedLevel: 0 };
   const max = { passLevel: 100, passPremium: true, rankedLevel: 100 };
 
-  it("has 6 flags, 4 crowns and 3 effects with art on disk", () => {
+  it("has 6 flags, 4 crowns and 6 effects with art on disk", () => {
     expect(extrasOfKind("flag")).toHaveLength(6);
     expect(extrasOfKind("crown")).toHaveLength(4);
-    expect(extrasOfKind("effect")).toHaveLength(3);
+    expect(extrasOfKind("effect")).toHaveLength(6);
     for (const kind of EXTRA_KINDS) {
       // At least one free common per kind, so equipping can be tried.
       expect(
@@ -235,7 +245,10 @@ describe("prototype flags, crowns and effects", () => {
     for (const e of FRONTLINER_EXTRAS) {
       const s = e.source;
       if (s.type === "soon") continue;
-      if (e.rarity === "epic")
+      // Epic: ranked level 100 or the Frontliner Pass, never the Free Pass.
+      if (e.rarity === "epic" && s.type === "pass")
+        expect(s.premium, e.id).toBe(true);
+      else if (e.rarity === "epic")
         expect(s, e.id).toEqual({ type: "ranked", level: 100 });
       if (e.rarity === "legendary")
         expect(s, e.id).toEqual({ type: "pass", level: 100, premium: true });
@@ -256,5 +269,138 @@ describe("prototype flags, crowns and effects", () => {
       false,
     );
     expect(extraUnlocked(sovereign, { ...max, passLevel: 99 })).toBe(false);
+  });
+
+  it("puts bomb effects on both passes, the legendary at Frontliner 100", () => {
+    const sources = Object.fromEntries(
+      extrasOfKind("effect").map((e) => [e.id, [e.rarity, e.source]]),
+    );
+    expect(sources).toEqual({
+      effect_spark: ["common", { type: "free" }],
+      effect_shockwave: ["common", { type: "pass", level: 17, premium: false }],
+      effect_comet: ["rare", { type: "pass", level: 33, premium: false }],
+      effect_fallout: ["rare", { type: "pass", level: 43, premium: true }],
+      effect_nova: ["epic", { type: "pass", level: 67, premium: true }],
+      effect_stellar_core: [
+        "legendary",
+        { type: "pass", level: 100, premium: true },
+      ],
+    });
+    // Every effect is obtainable: none is "Coming soon" any more.
+    for (const e of extrasOfKind("effect"))
+      expect(e.source.type, e.id).not.toBe("soon");
+    // The Free Pass alone unlocks the free-track effects, not the premium ones.
+    const freeMax = { passLevel: 100, passPremium: false, rankedLevel: 0 };
+    expect(
+      ownedExtraFlares(freeMax).filter((f) => f.startsWith("effect:")),
+    ).toEqual([
+      "effect:effect_spark",
+      "effect:effect_shockwave",
+      "effect:effect_comet",
+    ]);
+    // Pass levels: on CAPS levels only (no ticket, no Plutonium), one item
+    // per level and track, except the level 100 legendaries.
+    const seen = new Set<string>();
+    for (const e of FRONTLINER_EXTRAS) {
+      const s = e.source;
+      if (s.type !== "pass" || e.kind !== "effect" || s.level === 100) continue;
+      const track = s.premium ? "premium" : "free";
+      expect(passReward(track, s.level).type, e.id).toBe("caps");
+      expect(passPlutonium(track, s.level), e.id).toBe(0);
+      const key = `${track}:${s.level}`;
+      expect(seen.has(key), e.id).toBe(false);
+      seen.add(key);
+    }
+  });
+});
+
+describe("bomb effects in game", () => {
+  const effects = extrasOfKind("effect");
+  const catalog = CosmeticsSchema.parse({
+    patterns: {},
+    ...extraCosmeticEntries(),
+  });
+
+  it("gives every effect blast colours (the Inventory preview's too)", () => {
+    for (const e of effects) {
+      expect(EFFECT_BLAST_COLORS[e.id], e.id).toHaveLength(2);
+    }
+  });
+
+  it("lists every effect once per bomb slot, under its own name", () => {
+    const entries = Object.values(
+      extraCosmeticEntries().effects!.nukeExplosion!,
+    );
+    expect(entries).toHaveLength(effects.length * EFFECT_SLOTS.length);
+    for (const e of effects) {
+      const mine = entries.filter((x) => x.name === e.id);
+      expect(mine.map((x) => x.attributes.nukeType).sort(), e.id).toEqual(
+        [...EFFECT_SLOTS].sort(),
+      );
+      for (const x of mine) {
+        // Core and rim first: the colours the Inventory drops the bomb in.
+        expect(x.attributes.colors.slice(0, 2), e.id).toEqual([
+          ...EFFECT_BLAST_COLORS[e.id],
+        ]);
+        expect(x.rarity).toBe(e.rarity);
+      }
+    }
+    // The schema keeps every entry (lenientRecord drops what fails).
+    expect(Object.keys(catalog.effects!.nukeExplosion!)).toHaveLength(
+      entries.length,
+    );
+  });
+
+  it("looks different for every effect", () => {
+    const looks = effects.map((e) => {
+      const a = findEffectForSlot(catalog, "atom", e.id)!;
+      return JSON.stringify(a.effectType === "nukeExplosion" && a.attributes);
+    });
+    expect(new Set(looks).size).toBe(effects.length);
+  });
+
+  it("resolves the entry of each bomb slot by name", () => {
+    for (const e of effects) {
+      for (const slot of EFFECT_SLOTS) {
+        const found = findEffectForSlot(catalog, slot, e.id);
+        expect(found?.name, `${e.id} ${slot}`).toBe(e.id);
+        expect(
+          found?.effectType === "nukeExplosion" && found.attributes.nukeType,
+        ).toBe(slot);
+      }
+    }
+    expect(findEffectForSlot(catalog, "atom", "effect_nope")).toBeUndefined();
+    // A slot that is not a bomb never takes a bomb effect.
+    expect(
+      findEffectForSlot(catalog, "nukeTrail", "effect_spark"),
+    ).toBeUndefined();
+  });
+
+  it("still resolves an upstream entry keyed by its name", () => {
+    const upstream = CosmeticsSchema.parse({
+      patterns: {},
+      flags: {},
+      effects: {
+        nukeExplosion: {
+          boom: {
+            name: "boom",
+            product: null,
+            rarity: "common",
+            effectType: "nukeExplosion",
+            attributes: {
+              type: "shockwave",
+              nukeType: "hydro",
+              colors: ["#ff0000"],
+              size: 100,
+              speed: 50,
+              thickness: 4,
+              transitionSpeed: 0,
+            },
+          },
+        },
+      },
+    });
+    expect(findEffectForSlot(upstream, "hydro", "boom")?.name).toBe("boom");
+    expect(findEffectForSlot(upstream, "atom", "boom")).toBeUndefined();
   });
 });

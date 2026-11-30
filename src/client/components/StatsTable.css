@@ -1,0 +1,187 @@
+/* Frontliner's in-game leaderboard: a dark translucent navy panel with thin
+   cyan edges and faint scanlines, cyan headers, gold/silver/bronze badges on
+   the top three ranks, and your own row lit with a cyan glow.
+
+   Plain CSS on purpose: unlayered, it lies over the Tailwind classes the
+   templates keep for structure. Everything here is static paint (no running
+   animation), so the table's once-a-second refresh costs nothing extra. The
+   overtake slide and flashes are Web Animations in StatsTable.ts. Panel
+   colours fade with the HUD opacity (--hud-opacity) like hud-panel's. */
+
+.lb-panel {
+  --lb-o: var(--hud-opacity, 1);
+  background-color: rgb(6 14 30 / calc(0.9 * var(--lb-o)));
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgb(125 211 252 / calc(0.035 * var(--lb-o))) 0 1px,
+      transparent 1px 3px
+    ),
+    linear-gradient(
+      160deg,
+      rgb(34 211 238 / calc(0.1 * var(--lb-o))),
+      transparent 45%
+    );
+  box-shadow:
+    inset 0 0 0 1px rgb(56 189 248 / calc(0.22 * var(--lb-o))),
+    inset -1px -1px 0 rgb(56 189 248 / calc(0.55 * var(--lb-o))),
+    0 0 18px rgb(14 165 233 / calc(0.16 * var(--lb-o))),
+    var(--shadow-hud-panel);
+}
+
+/* Header: cyan icons over a lit rule; the sorted column is underlined. */
+.lb-table .stats-table-header {
+  border-bottom-color: rgb(56 189 248 / 0.4);
+  background-image: linear-gradient(
+    180deg,
+    rgb(56 189 248 / 0.12),
+    rgb(56 189 248 / 0)
+  );
+}
+.lb-table .stats-table-header-cell {
+  border-inline-start-color: rgb(56 189 248 / 0.14);
+}
+.lb-table .stats-table-header-cell > * {
+  color: rgb(165 220 250 / 0.72);
+}
+.lb-table .stats-table-header-cell > button:hover {
+  color: rgb(240 249 255);
+}
+.lb-table
+  .stats-table-header-cell:is(
+    [aria-sort="ascending"],
+    [aria-sort="descending"]
+  ) {
+  box-shadow: inset 0 -2px 0 rgb(34 211 238);
+}
+.lb-table
+  .stats-table-header-cell:is([aria-sort="ascending"], [aria-sort="descending"])
+  > * {
+  color: rgb(207 250 254);
+  text-shadow: 0 0 8px rgb(34 211 238 / 0.6);
+}
+
+/* Rows: cyan hairlines, cool column rules, tabular numbers. */
+.lb-table .stats-table-row {
+  border-bottom-color: rgb(125 211 252 / 0.07);
+}
+.lb-table .stats-table-cell {
+  border-inline-start-color: rgb(125 211 252 / 0.07);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Ranks: the top three wear gold, silver and bronze badges. */
+.lb-table .lb-rank {
+  display: inline-block;
+  /* A three-digit rank in your bold row fills the 30px column to the pixel:
+     it may spill into the cell's padding rather than lose a digit. */
+  overflow: visible;
+  text-overflow: clip;
+  letter-spacing: -0.02em;
+}
+.lb-table .stats-table-row[data-podium] .lb-rank {
+  min-width: 1rem;
+  padding: 0 0.2rem;
+  border-radius: 0.25rem;
+  line-height: 0.95rem;
+  font-weight: 800;
+  text-align: center;
+  color: rgb(17 12 0);
+}
+.lb-table .stats-table-row[data-podium="1"] .lb-rank {
+  background: linear-gradient(160deg, #fff3b0, #facc15 45%, #b7791f);
+  box-shadow: 0 0 8px rgb(250 204 21 / 0.55);
+}
+.lb-table .stats-table-row[data-podium="2"] .lb-rank {
+  background: linear-gradient(160deg, #ffffff, #cbd5e1 45%, #64748b);
+  box-shadow: 0 0 6px rgb(203 213 225 / 0.45);
+}
+.lb-table .stats-table-row[data-podium="3"] .lb-rank {
+  background: linear-gradient(160deg, #fde0c2, #d97706 50%, #7c3f12);
+  box-shadow: 0 0 6px rgb(217 119 6 / 0.45);
+  color: rgb(255 247 237);
+}
+/* The podium rows carry a faint wash of their metal. */
+.lb-table .stats-table-row[data-podium="1"] {
+  background-image: linear-gradient(
+    90deg,
+    rgb(250 204 21 / 0.13),
+    rgb(250 204 21 / 0) 55%
+  );
+}
+.lb-table .stats-table-row[data-podium="2"] {
+  background-image: linear-gradient(
+    90deg,
+    rgb(203 213 225 / 0.09),
+    rgb(203 213 225 / 0) 55%
+  );
+}
+.lb-table .stats-table-row[data-podium="3"] {
+  background-image: linear-gradient(
+    90deg,
+    rgb(217 119 6 / 0.1),
+    rgb(217 119 6 / 0) 55%
+  );
+}
+
+/* Your row: a cyan band with a glowing edge. It keeps the opaque panel
+   colour under it (bg-hud-panel), so rows held under it stay hidden. */
+.lb-table .stats-table-row[data-me] {
+  background-image: linear-gradient(
+    90deg,
+    rgb(34 211 238 / 0.34),
+    rgb(14 165 233 / 0.16) 55%,
+    rgb(14 165 233 / 0.08)
+  );
+  box-shadow:
+    inset 0 0 0 1px rgb(103 232 249 / 0.5),
+    inset 0 0 14px rgb(34 211 238 / 0.22);
+}
+.lb-table .stats-table-row[data-me]:hover {
+  background-image: linear-gradient(
+    90deg,
+    rgb(34 211 238 / 0.44),
+    rgb(14 165 233 / 0.22) 55%,
+    rgb(14 165 233 / 0.12)
+  );
+}
+.lb-table .stats-table-row[data-me] > .stats-table-cell:first-child {
+  border-inline-start-color: rgb(103 232 249);
+}
+.lb-table .stats-table-row[data-me] [data-column="player"],
+.lb-table .stats-table-row[data-me] [data-column="team"] {
+  color: rgb(236 254 255);
+  text-shadow: 0 0 8px rgb(34 211 238 / 0.75);
+}
+
+/* A climbing row is drawn over the rows it passes: near-opaque navy under it
+   while it slides, so their names do not show through its own. */
+.lb-table .stats-table-row[data-climbing] {
+  background-color: rgb(6 14 30 / 0.96);
+}
+
+/* Troop gauge in the HUD's cyan while it is fine. */
+.lb-table [data-gauge-level="ok"] > div {
+  background: linear-gradient(90deg, #0ea5e9, #22d3ee);
+}
+
+.lb-table .stats-table-scroll,
+.lb-table .overflow-x-auto {
+  scrollbar-color: rgb(56 189 248 / 0.45) transparent;
+}
+
+/* Low effects: the same look without the extra paint. */
+html[data-fx="low"] .lb-panel {
+  background-image: none;
+  box-shadow:
+    inset 0 0 0 1px rgb(56 189 248 / calc(0.22 * var(--lb-o))),
+    inset -1px -1px 0 rgb(56 189 248 / calc(0.55 * var(--lb-o)));
+}
+html[data-fx="low"] .lb-table .stats-table-row[data-me] [data-column="player"],
+html[data-fx="low"] .lb-table .stats-table-row[data-me] [data-column="team"],
+html[data-fx="low"]
+  .lb-table
+  .stats-table-header-cell:is([aria-sort="ascending"], [aria-sort="descending"])
+  > * {
+  text-shadow: none;
+}

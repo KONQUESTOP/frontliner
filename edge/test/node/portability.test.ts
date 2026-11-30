@@ -169,4 +169,50 @@ describe("edge privilege outside dev", () => {
       process.env.GAME_ENV = before;
     }
   });
+
+  it("allows bomb effects that are free or owned, in every bomb slot", async () => {
+    const before = process.env.GAME_ENV;
+    process.env.GAME_ENV = "prod";
+    try {
+      const { PrivilegeCheckerImpl } = await import("src/server/Privilege");
+      const { edgeCosmetics } = await import("../../src/game/privilege");
+      const { base64url } = await import("jose");
+      const checker = new PrivilegeCheckerImpl(
+        edgeCosmetics(),
+        base64url.decode,
+        new Set(),
+      );
+      const spark = checker.isAllowed([], {
+        effects: {
+          atom: "effect_spark",
+          hydro: "effect_spark",
+          mirvWarhead: "effect_spark",
+        },
+      });
+      expect(spark.type).toBe("allowed");
+      if (spark.type === "allowed") {
+        expect(spark.cosmetics.effects).toEqual({
+          atom: { name: "effect_spark", effectType: "nukeExplosion" },
+          hydro: { name: "effect_spark", effectType: "nukeExplosion" },
+          mirvWarhead: { name: "effect_spark", effectType: "nukeExplosion" },
+        });
+      }
+      // Not owned, owned, unknown.
+      expect(
+        checker.isAllowed([], { effects: { atom: "effect_nova" } }).type,
+      ).toBe("forbidden");
+      const owned = checker.isAllowed(["effect:effect_nova"], {
+        effects: { hydro: "effect_nova" },
+      });
+      expect(owned.type).toBe("allowed");
+      if (owned.type === "allowed")
+        expect(owned.cosmetics.effects?.hydro?.name).toBe("effect_nova");
+      expect(
+        checker.isAllowed(["effect:*"], { effects: { atom: "effect_nope" } })
+          .type,
+      ).toBe("forbidden");
+    } finally {
+      process.env.GAME_ENV = before;
+    }
+  });
 });

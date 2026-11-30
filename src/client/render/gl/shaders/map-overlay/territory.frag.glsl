@@ -123,9 +123,11 @@ void main() {
     );
     if (skinEntry.g == SKIN_MODE_MOLTEN) {
       // Molten rock. The texture's lava veins are orange-hot (red far above
-      // blue); its plates are dark rock.
+      // blue), their white-hot cores (#fff3c4) too: red well above half the
+      // blue. The plates are dark rock. (The menus' SkinFill.ts runs the
+      // same maths; keep the two in step.)
       float lava =
-        smoothstep(0.22, 0.62, skin.r - skin.b) * smoothstep(0.25, 0.6, skin.a);
+        smoothstep(0.22, 0.62, skin.r - 0.5 * skin.b) * smoothstep(0.25, 0.6, skin.a);
       // Basalt: dark rock tinted with the owner's colour, so the territory
       // still reads as theirs rather than a grey wash.
       vec3 basalt = color.rgb * 0.3 + skin.rgb * 0.32;

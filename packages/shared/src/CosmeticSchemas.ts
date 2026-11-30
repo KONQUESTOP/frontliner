@@ -517,10 +517,17 @@ export function findEffectForSlot(
   name: string,
 ): Effect | undefined {
   const effectType = effectTypeForSlot(slot);
-  const effect = effectType
-    ? findEffect(cosmetics, effectType, name)
-    : undefined;
-  return effect && effectMatchesSlot(effect, slot) ? effect : undefined;
+  if (!effectType) return undefined;
+  const effect = findEffect(cosmetics, effectType, name);
+  if (effect && effectMatchesSlot(effect, slot)) return effect;
+  // One name may be listed once per slot (a Frontliner effect fills atom,
+  // hydro and mirvWarhead under one name): take the entry that fits.
+  const byName = (
+    cosmetics?.effects as Record<string, Record<string, Effect>> | undefined
+  )?.[effectType];
+  return Object.values(byName ?? {}).find(
+    (e) => e.name === name && effectMatchesSlot(e, slot),
+  );
 }
 
 // Slots put nukeType and effectType names in one flat string namespace

@@ -6,6 +6,7 @@ import {
   cratePoolSkins,
   FRONTLINER_SKINS,
 } from "@openfront/shared/FrontlinerCatalog";
+import { FRONTLINER_EXTRAS } from "@openfront/shared/FrontlinerCosmetics";
 import {
   CRATE_BONUS,
   CRATE_ODDS,
@@ -18,6 +19,7 @@ import {
   firstTicketLevel,
   formatChance,
   nextTicketLevel,
+  passExtrasAt,
   passOffer,
   seasonSkinIds,
   xpRules,
@@ -49,6 +51,33 @@ describe("seasonOffer", () => {
     expect(passOffer("free").cosmetics).toEqual([]);
     const premium = passOffer("premium").cosmetics;
     expect(premium.map((c) => c.level)).toEqual([100]);
+  });
+
+  it("lists every pass flag, crown and bomb effect on its track and level", () => {
+    for (const track of ["free", "premium"] as const) {
+      const premium = track === "premium";
+      const expected = FRONTLINER_EXTRAS.filter(
+        (e) => e.source.type === "pass" && e.source.premium === premium,
+      );
+      const listed = passOffer(track).extras;
+      expect(new Set(listed)).toEqual(new Set(expected));
+      // In level order, and each one found again at its own level.
+      const levels = listed.map((e) =>
+        e.source.type === "pass" ? e.source.level : 0,
+      );
+      expect(levels).toEqual([...levels].sort((a, b) => a - b));
+      for (const e of listed)
+        expect(
+          passExtrasAt(track, e.source.type === "pass" ? e.source.level : 0),
+        ).toContain(e);
+    }
+    expect(passExtrasAt("free", 17).map((e) => e.id)).toEqual([
+      "effect_shockwave",
+    ]);
+    expect(passExtrasAt("premium", 100).map((e) => e.id)).toContain(
+      "effect_stellar_core",
+    );
+    expect(passExtrasAt("free", 1)).toEqual([]);
   });
 
   it("shows each crate's real odds, pool and bonus skin", () => {

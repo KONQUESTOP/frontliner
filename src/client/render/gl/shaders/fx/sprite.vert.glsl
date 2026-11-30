@@ -4,6 +4,8 @@ precision highp float;
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec3 aInstPos;   // x, y, fxType
 layout(location = 2) in vec2 aInstFlags; // frameIdx (uint8), alpha (uint8)
+layout(location = 3) in vec4 aTintCore;  // bomb effect core rgb, a = tinted
+layout(location = 4) in vec3 aTintRim;   // bomb effect rim rgb
 
 uniform mat3 uCamera;
 uniform vec4 uFxUV[FX_TYPE_COUNT];    // vTop, vSpan, uFrameSpan, 0
@@ -11,6 +13,8 @@ uniform vec4 uFxWorld[FX_TYPE_COUNT]; // worldW, worldH, 0, 0
 
 out vec2  vAtlasUV;
 flat out float vAlpha;
+flat out vec4 vTintCore;
+flat out vec3 vTintRim;
 
 void main() {
   int type = int(aInstPos.z + 0.5);
@@ -30,4 +34,6 @@ void main() {
   float v = uv.x + aPos.y * uv.y;
   vAtlasUV = vec2(u, v);
   vAlpha = alpha;
+  vTintCore = aTintCore;
+  vTintRim = aTintRim;
 }

@@ -33,6 +33,24 @@ export interface MatchConfig {
   infiniteGold?: boolean;
   infiniteTroops?: boolean;
   disabledUnits?: string[];
+  // Create Lobby's other settings (GameConfig names; null or absent: off).
+  /** Game length, minutes. */
+  maxTimerValue?: number | null;
+  overtime?: { enabled: boolean; startMinutes?: number };
+  /** Tenths of a percent. */
+  winThresholdTenths?: number | null;
+  /** Seconds. */
+  startDelay?: number | null;
+  /** Ticks (10 a second). */
+  spawnImmunityDuration?: number | null;
+  /** Minutes; 0 disables alliances. */
+  customAllianceDuration?: number | null;
+  goldMultiplier?: number | null;
+  startingGold?: number | null;
+  waterNukes?: boolean | null;
+  anonymizeNames?: boolean;
+  nameRevealPublicIds?: string[];
+  allowedPublicIds?: string[];
 }
 
 export interface MatchWinner {

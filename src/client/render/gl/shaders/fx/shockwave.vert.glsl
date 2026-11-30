@@ -12,7 +12,7 @@ layout(location = 7) in float aColorCount; // active palette size (1..4)
 layout(location = 8) in float aSpeed;   // animation-speed multiplier
 layout(location = 9) in float aTransSpeed; // palette step rate (colors/s)
 layout(location = 10) in float aThickness; // EMP: ring band thickness (world tiles)
-layout(location = 11) in float aCell;   // sparkles: grid pitch (front-normalized)
+layout(location = 11) in float aCell;   // sparkles, embers: grid pitch (front-normalized)
 
 uniform mat3 uCamera;
 uniform float uTime;
@@ -72,8 +72,9 @@ void main() {
   // Quad extent: ring radius plus the full band thickness. The band is
   // absolute (world tiles), so while the ring is young it can be wider than
   // the radius itself — a pure percentage margin would clip it into a box.
+  // The band's outer glow reaches ~1.7 thicknesses past the front.
   // aThickness is 0 for the classic style, giving the original r * MARGIN.
-  float extent = (r + aThickness) * MARGIN;
+  float extent = (r + 2.0 * aThickness) * MARGIN;
   vec2 worldPos = center + (aPos - 0.5) * 2.0 * extent;
 
   vec3 clip = uCamera * vec3(worldPos, 1.0);

@@ -254,7 +254,8 @@
     "nukeRadiusAtom": 70,
     "nukeRadiusHydro": 160,
     "nukeRadiusMirv": 70,
-    "debrisDensity": 1
+    "debrisDensity": 1,
+    "nukeCosmeticExtras": true
   },
   "nukeTrajectory": {
     "lineWidth": 2.5,

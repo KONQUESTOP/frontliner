@@ -27,6 +27,7 @@ import {
 import {
   catalogExtra,
   extraCosmeticEntries,
+  type ExtraKind,
   isFreeExtra,
 } from "@openfront/shared/FrontlinerCosmetics";
 import {
@@ -1677,16 +1678,23 @@ function withDevTestSkins(cosmetics: Cosmetics): Cosmetics {
     ...cosmetics,
     flags: { ...extras.flags, ...cosmetics.flags },
     crowns: { ...extras.crowns, ...cosmetics.crowns },
+    effects: {
+      ...cosmetics.effects,
+      nukeExplosion: {
+        ...extras.effects?.nukeExplosion,
+        ...cosmetics.effects?.nukeExplosion,
+      },
+    },
     skins: { ...devTestSkinEntries(), ...cosmetics.skins },
   };
 }
 
 /**
- * A Frontliner flag or crown everyone may send without a flare: the free
- * prototype items, and in dev the ones the Battle pass sandbox's progress
- * unlocks (as the test skins).
+ * A Frontliner flag, crown or effect everyone may send without a flare: the
+ * free prototype items, and in dev the ones the Battle pass sandbox's
+ * progress unlocks (as the test skins).
  */
-function extraNeedsNoFlare(kind: "flag" | "crown", id: string): boolean {
+function extraNeedsNoFlare(kind: ExtraKind, id: string): boolean {
   if (isFreeExtra(kind, id)) return true;
   return (
     devTestSkinsEnabled() &&
@@ -2565,6 +2573,11 @@ export async function getPlayerCosmeticsRefs(): Promise<PlayerCosmeticRefs> {
       if (catalogIsAuthoritative) {
         userSettings.setSelectedEffectName(slot, undefined);
       }
+      continue;
+    }
+    if (extraNeedsNoFlare("effect", effect.name)) {
+      // Free (or dev): nothing to check.
+      effects[slot] = name;
       continue;
     }
     const userMe = await getUserMe();

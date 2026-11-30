@@ -16,6 +16,7 @@
 
 import { requireHost } from "../core/hostSession";
 import {
+  adminMatch,
   cancelMatch,
   createMatch,
   getMatch,
@@ -90,7 +91,7 @@ const openNow: Handler = async (c) => {
   await admin(c);
   const now = Date.now();
   await openMatch(c.env, matchId(c), now);
-  return json(await getMatch(c.env, matchId(c), now));
+  return json(await adminMatch(c.env, matchId(c), now));
 };
 
 const start: Handler = async (c) => {

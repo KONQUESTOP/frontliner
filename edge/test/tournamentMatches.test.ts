@@ -436,6 +436,125 @@ describe("open tournament match", () => {
   });
 });
 
+describe("match game settings (Create Lobby's)", () => {
+  async function roomConfigOf(gameID: string): Promise<any> {
+    return runInDurableObject(
+      gameRoomStub(env, gameID),
+      async (room: GameRoom) =>
+        (room as unknown as { gs: { gameConfig: unknown } | null }).gs
+          ?.gameConfig,
+    );
+  }
+
+  it("carries game length, overtime and anonymous names into the room", async () => {
+    const caster = await who();
+    const m = await hostMatch({
+      config: {
+        ...duos,
+        maxTimerValue: 30,
+        overtime: { enabled: true, startMinutes: 25 },
+        anonymizeNames: true,
+        nameRevealPublicIds: [caster.publicId],
+        winThresholdTenths: 755,
+        startDelay: 10,
+        spawnImmunityDuration: 3000,
+        customAllianceDuration: 5,
+        goldMultiplier: 1.5,
+        startingGold: 2_000_000,
+        waterNukes: true,
+        gameMapSize: "Compact",
+      },
+    });
+    expect(m.body.status).toBe("lobby");
+    const c = await roomConfigOf(m.gameID);
+    expect(c.maxTimerValue).toBe(30);
+    expect(c.overtime).toEqual({ enabled: true, startMinutes: 25 });
+    expect(c.anonymizeNames).toBe(true);
+    expect(c.nameRevealPublicIds).toEqual([caster.publicId]);
+    expect(c.winThresholdTenths).toBe(755);
+    expect(c.startDelay).toBe(10);
+    expect(c.spawnImmunityDuration).toBe(3000);
+    expect(c.customAllianceDuration).toBe(5);
+    expect(c.goldMultiplier).toBe(1.5);
+    expect(c.startingGold).toBe(2_000_000);
+    expect(c.waterNukes).toBe(true);
+    expect(c.gameMapSize).toBe("Compact");
+    expect(c.doomsdayClock).toBeUndefined();
+
+    // The host reads them back to edit; the public never sees account ids.
+    const host = await who("admin");
+    const mine = await api(host, "GET", `/admin/matches?tournament=${KON}`);
+    const saved = mine.body.matches.find((x: any) => x.id === m.id);
+    expect(saved.config.maxTimerValue).toBe(30);
+    expect(saved.config.overtime).toEqual({ enabled: true, startMinutes: 25 });
+    expect(saved.config.anonymizeNames).toBe(true);
+    expect(saved.config.nameRevealPublicIds).toEqual([caster.publicId]);
+    const pub = await api(null, "GET", `/matches/${m.id}`);
+    expect(pub.body.config.maxTimerValue).toBe(30);
+    expect(pub.text).not.toContain(caster.publicId);
+
+    // Editing the open lobby turns settings off in the room too.
+    const edit = await api(host, "PATCH", `/admin/matches/${m.id}`, {
+      config: { ...duos, maxTimerValue: 45 },
+    });
+    expect(edit.status).toBe(200);
+    const after = await roomConfigOf(m.gameID);
+    expect(after.maxTimerValue).toBe(45);
+    expect(after.overtime?.enabled).toBe(false);
+    expect(after.anonymizeNames).toBe(false);
+    expect(after.winThresholdTenths).toBeUndefined();
+    expect(after.startDelay).toBeUndefined();
+    expect(after.waterNukes).toBeUndefined();
+  });
+
+  it("refuses the doomsday clock and out-of-range settings", async () => {
+    const a = await who("admin");
+    for (const bad of [
+      { doomsdayClock: { enabled: true, speed: "fast" } },
+      { maxTimerValue: 0 },
+      { maxTimerValue: 121 },
+      { overtime: { enabled: true, startMinutes: 0 } },
+      { winThresholdTenths: 1000 },
+      { startDelay: 601 },
+      { customAllianceDuration: 16 },
+      { goldMultiplier: 0 },
+    ]) {
+      const res = await api(
+        a,
+        "POST",
+        "/admin/matches",
+        matchBody({ config: { ...duos, ...bad } }),
+      );
+      expect(res.status, JSON.stringify(bad)).toBe(400);
+    }
+  });
+
+  it("leaves the room's defaults alone when the settings are omitted", async () => {
+    const m = await hostMatch();
+    const c = await roomConfigOf(m.gameID);
+    expect(c.maxTimerValue).toBeUndefined();
+    expect(c.overtime).toBeUndefined();
+    expect(c.anonymizeNames).toBeUndefined();
+    expect(c.winThresholdTenths).toBeUndefined();
+    expect(c.startDelay).toBeUndefined();
+    expect(c.spawnImmunityDuration).toBeUndefined();
+    expect(c.allowedPublicIds).toBeUndefined();
+    expect(c.doomsdayClock).toBeUndefined();
+    expect(c.gameMapSize).toBe("Normal");
+  });
+
+  it("an open match's whitelist lets only those accounts play", async () => {
+    const ok = await who("user", "kq_listed");
+    const m = await hostMatch({
+      config: { ...duos, allowedPublicIds: [ok.publicId] },
+    });
+    const c = await roomConfigOf(m.gameID);
+    expect(c.allowedPublicIds).toEqual([ok.publicId]);
+    const pub = await api(null, "GET", `/matches?tournament=${KON}`);
+    expect(pub.text).not.toContain(ok.publicId);
+  });
+});
+
 describe("registered-teams match", () => {
   it("lets only approved team members play, pins teams, and lets anyone spectate", async () => {
     const a1 = await who("user", "reg_a1");

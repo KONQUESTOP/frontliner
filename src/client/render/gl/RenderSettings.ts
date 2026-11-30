@@ -322,6 +322,12 @@ export interface RenderSettings {
     nukeRadiusMirv: number;
     /** Multiplier on the nuke debris sprite count (1 = default scatter). */
     debrisDensity: number;
+    /**
+     * A bomb effect's extras: coloured flash, companion ring under
+     * particles, hydrogen's second ring (off on low effects; the tinted
+     * fireball costs nothing and stays).
+     */
+    nukeCosmeticExtras: boolean;
   };
   nukeTrajectory: {
     lineWidth: number; // px — main line stroke width

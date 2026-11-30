@@ -3,6 +3,10 @@ import {
   cratePoolSkins,
 } from "@openfront/shared/FrontlinerCatalog";
 import {
+  type CatalogExtra,
+  FRONTLINER_EXTRAS,
+} from "@openfront/shared/FrontlinerCosmetics";
+import {
   BP_DAILY_XP_CAP,
   BP_MAX_LEVEL,
   BP_XP_PER_LEVEL,
@@ -33,9 +37,45 @@ export interface PassMilestone {
   count: number;
 }
 
+/**
+ * The flags, crowns and bomb effects a pass track unlocks, by level
+ * (FrontlinerCosmetics.ts). Owned while the track's level is reached, so
+ * there is nothing to claim.
+ */
+export function passExtras(track: PassTrack): CatalogExtra[] {
+  const premium = track === "premium";
+  return FRONTLINER_EXTRAS.filter(
+    (e) => e.source.type === "pass" && e.source.premium === premium,
+  ).sort((a, b) => extraLevel(a) - extraLevel(b));
+}
+
+/** The pass level of a pass item (0 for any other source). */
+export function extraLevel(e: CatalogExtra): number {
+  return e.source.type === "pass" ? e.source.level : 0;
+}
+
+// The catalog is a frozen const: index each track's items by level once (the
+// reward track asks for all 200 tiles on every render).
+const EXTRAS_BY_LEVEL = new Map<string, CatalogExtra[]>();
+for (const track of ["free", "premium"] as const)
+  for (const e of passExtras(track)) {
+    const key = `${track}:${extraLevel(e)}`;
+    EXTRAS_BY_LEVEL.set(key, [...(EXTRAS_BY_LEVEL.get(key) ?? []), e]);
+  }
+
+/** The items a pass track unlocks at exactly this level. */
+export function passExtrasAt(
+  track: PassTrack,
+  level: number,
+): readonly CatalogExtra[] {
+  return EXTRAS_BY_LEVEL.get(`${track}:${level}`) ?? [];
+}
+
 export interface PassOffer {
   track: PassTrack;
   cosmetics: PassCosmetic[];
+  /** Flags, crowns and bomb effects, by level. */
+  extras: CatalogExtra[];
   milestones: PassMilestone[];
   /** CAPS over the whole track, and on how many levels. */
   capsTotal: number;
@@ -65,6 +105,7 @@ export function passOffer(track: PassTrack): PassOffer {
   const out: PassOffer = {
     track,
     cosmetics: [],
+    extras: passExtras(track),
     milestones: [],
     capsTotal: 0,
     capsLevels: 0,

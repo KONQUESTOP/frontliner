@@ -18,7 +18,6 @@
 // closes its sockets and clears its timers; it then idles and is evicted.
 
 import {
-  type GameConfig,
   type GameConfigPatch,
   isValidGameID,
 } from "@openfront/engine-api/Schemas";
@@ -421,7 +420,8 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
     if (gs.activeClients().filter((c) => !c.spectator).length === 0) {
       return "empty";
     }
-    gs.setStartsAt(Date.now());
+    // The match's start delay (Create Lobby's), if it has one.
+    gs.setStartsAt(Date.now() + (gs.gameConfig.startDelay ?? 0) * 1000);
     void this.pushIfChanged();
     return "ok";
   }
@@ -435,10 +435,10 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
   }
 
   /** Not in GameRoomRpc: the host changed the settings of the open lobby. */
-  async tournamentConfig(config: Partial<GameConfig>): Promise<void> {
+  async tournamentConfig(config: GameConfigPatch): Promise<void> {
     if (this.params?.tournament === undefined || !this.live()) return;
     if (this.gs!.hasStarted()) return;
-    this.gs!.updateGameConfig(config as GameConfigPatch);
+    this.gs!.updateGameConfig(config);
   }
 
   /** Not in GameRoomRpc: the host cancelled the match; everyone leaves. */

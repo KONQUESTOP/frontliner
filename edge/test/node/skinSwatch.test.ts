@@ -1,7 +1,8 @@
 // The menus' one skin preview (src/client/battlepass/SkinSwatch.ts, used by
 // the Battle Pass, the Store and the Inventory) shows the skin's real
-// territory texture tiled, with a corner padlock when locked, and the
-// legendary's molten treatment. Checked on the lit template, in Node.
+// territory as the game draws it (SkinFill.ts runs the game's territory
+// shader), with a corner padlock when locked and the in-game border. Checked
+// on the lit template and the pure shader maths, in Node.
 
 import {
   EPIC_SKIN_ID,
@@ -14,6 +15,13 @@ import {
   lockedFilter,
   RARITY_PALETTE,
 } from "../../../src/client/battlepass/Rarity";
+import {
+  bakePixels,
+  FOCUSED_BORDER_COLOR,
+  plainFillColor,
+  skinBorderColor,
+  skinLook,
+} from "../../../src/client/battlepass/SkinFill";
 import {
   skinSwatch,
   skinSwatchStyles,
@@ -36,18 +44,14 @@ function flatten(v: unknown): string {
 }
 
 describe("skinSwatch", () => {
-  it("tiles every skin's own texture over a player colour", () => {
+  it("fills with the skin as the game draws it, in the player colour", () => {
     for (const s of FRONTLINER_SKINS) {
       const markup = flatten(skinSwatch(s.id, { base: "#123456" }));
-      expect(markup, s.id).toContain(`url('${s.url}')`);
-      expect(markup, s.id).toContain("background-repeat:repeat");
+      expect(markup, s.id).toContain("<skin-fill");
+      expect(markup, s.id).toContain(s.id);
       expect(markup, s.id).toContain("#123456");
       expect(markup, s.id).not.toContain("skin-swatch-lock");
     }
-    // Commons and rares: the plain player colour, exactly as in game.
-    expect(flatten(skinSwatch("field_olive", { base: "#123456" }))).toContain(
-      "background-color:#123456",
-    );
   });
 
   it("locked: commons dimmed with a corner padlock", () => {
@@ -66,26 +70,75 @@ describe("skinSwatch", () => {
     }
   });
 
-  it("the legendary (whatever its id) is molten: basalt, pulsing veins, orange border", () => {
+  it("borders as in game: the molten line for the legendary, the focused border otherwise", () => {
     const orange = RARITY_PALETTE.legendary.color;
-    const legendary = flatten(skinSwatch(LEGENDARY_SKIN_ID));
-    expect(legendary).toContain(orange);
-    expect(legendary).toContain("skin-swatch-glow");
-    expect(legendary).toContain("skin-swatch-molten");
-    // The epic gets its sheen, not the molten look.
-    const epic = flatten(skinSwatch(EPIC_SKIN_ID));
-    expect(epic).not.toContain(orange);
-    expect(epic).toContain("skin-swatch-sheen");
-    expect(flatten(skinSwatch("plasma_rift"))).not.toContain(orange);
+    expect(flatten(skinSwatch(LEGENDARY_SKIN_ID))).toContain(orange);
+    for (const id of [EPIC_SKIN_ID, "plasma_rift", "field_olive"]) {
+      const markup = flatten(skinSwatch(id));
+      expect(markup, id).not.toContain(orange);
+      expect(markup, id).toContain(FOCUSED_BORDER_COLOR);
+      // No menu-only extras: the game has no sheen.
+      expect(markup, id).not.toContain("skin-swatch-sheen");
+    }
   });
 });
 
 describe("skinSwatchStyles", () => {
-  it("defines the keyframes and stops them under reduced motion", () => {
-    const css = skinSwatchStyles.cssText;
-    expect(css).toContain("@keyframes skin-swatch-molten");
-    expect(css).toContain("@keyframes skin-swatch-sheen");
-    expect(css).toContain("prefers-reduced-motion");
+  it("stops any motion under reduced motion", () => {
+    expect(skinSwatchStyles.cssText).toContain("prefers-reduced-motion");
+  });
+});
+
+/** One straight-RGBA pixel, baked over the land for `player`. */
+function bake1(
+  look: "tiled" | "molten",
+  px: [number, number, number, number],
+  player: string,
+  land = "#000000",
+): number[] {
+  return [...bakePixels(new Uint8ClampedArray(px), 1, look, player, land)];
+}
+
+describe("SkinFill (the game's territory shader, for the menus)", () => {
+  it("knows how the game draws each skin", () => {
+    expect(skinLook(LEGENDARY_SKIN_ID)).toBe("molten");
+    expect(skinLook(EPIC_SKIN_ID)).toBe("tiled");
+    expect(skinLook("field_olive")).toBe("tiled");
+    expect(skinLook(null)).toBe("plain");
+    expect(skinBorderColor(LEGENDARY_SKIN_ID)).toBe("#ff7a1a");
+    expect(skinBorderColor("field_olive")).toBe(FOCUSED_BORDER_COLOR);
+  });
+
+  it("tiled: a clear texel is the player colour at the territory alpha", () => {
+    // White player over black land, no skin: 0.588 * saturation-neutral white.
+    const [r, g, b, a] = bake1("tiled", [0, 0, 0, 0], "#ffffff");
+    expect(a).toBe(255);
+    expect(r).toBeCloseTo(0.588 * 255, -1);
+    expect(g).toBe(r);
+    expect(b).toBe(r);
+    expect(plainFillColor("#ffffff").toLowerCase()).not.toBe("#ffffff");
+  });
+
+  it("tiled: an opaque texel is the skin colour at the tiled skin alpha", () => {
+    const [r, g, b] = bake1("tiled", [255, 255, 255, 255], "#000000");
+    expect(r).toBeCloseTo(0.86 * 255, -1);
+    expect(g).toBe(r);
+    expect(b).toBe(r);
+  });
+
+  it("molten: veins (and their white-hot cores) glow, plates are dark and player-tinted", () => {
+    const vein = bake1("molten", [255, 122, 26, 255], "#60a5fa");
+    const core = bake1("molten", [255, 243, 196, 255], "#60a5fa");
+    const plate = bake1("molten", [58, 31, 22, 140], "#60a5fa");
+    expect(vein[0]).toBeGreaterThan(130);
+    expect(vein[0]).toBeGreaterThan(vein[2] * 2);
+    // The core reads hot (bright), not grey basalt.
+    expect(core[0] + core[1]).toBeGreaterThan(250);
+    expect(plate[0]).toBeLessThan(110);
+    // Blue player: the basalt leans blue.
+    expect(plate[2]).toBeGreaterThan(
+      bake1("molten", [58, 31, 22, 140], "#000000")[2],
+    );
   });
 });
 

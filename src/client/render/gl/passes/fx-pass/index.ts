@@ -15,6 +15,7 @@ import type {
   DeadUnitFx,
   RendererConfig,
 } from "../../../types";
+import { UT_HYDROGEN_BOMB } from "../../../types";
 import type { RenderSettings } from "../../RenderSettings";
 import { GLContextLostError } from "../../utils/GlUtils";
 import { FxAttackRingPass } from "./FxAttackRingPass";
@@ -153,7 +154,13 @@ export class FxPass {
     if (nukeRadius !== undefined) {
       if (unit.reachedTarget) {
         this.spritePass.spawnFxForUnit(unit, now);
-        this.shockwavePass.pushNukeShockwave(x, y, nukeRadius, unit.explosion);
+        this.shockwavePass.pushNukeShockwave(
+          x,
+          y,
+          nukeRadius,
+          unit.explosion,
+          typeName === UT_HYDROGEN_BOMB,
+        );
       } else {
         // SAM interception: sprite pass handles the SAM explosion sprite
         this.spritePass.spawnFxForUnit(unit, now);

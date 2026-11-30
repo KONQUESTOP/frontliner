@@ -30,7 +30,11 @@ import {
   Trios,
   UnitType,
 } from "@openfront/engine-api/game/GameTypes";
-import { type GameConfig, MAX_BOTS } from "@openfront/engine-api/Schemas";
+import {
+  type GameConfig,
+  type GameConfigPatch,
+  MAX_BOTS,
+} from "@openfront/engine-api/Schemas";
 import type { GameRecord } from "@openfront/shared/WireSchemas";
 import { z } from "zod";
 import type { Env } from "../env";
@@ -102,6 +106,61 @@ export const MatchConfigSchema = z
     infiniteGold: flag,
     infiniteTroops: flag,
     disabledUnits: z.array(z.enum(UnitType)).max(32).default([]),
+    // The rest of Create Lobby's settings, under their GameConfig names and
+    // with the engine schema's limits (packages/engine-api/src/Schemas.ts).
+    // Omitted or null: off (the engine default). The doomsday clock is not
+    // offered: `.strict()` refuses a config that carries it.
+    /** Game length, in minutes. */
+    maxTimerValue: z.number().int().min(1).max(120).nullable().optional(),
+    /** Overtime: the win bar starts dropping after `startMinutes`. */
+    overtime: z
+      .object({
+        enabled: z.boolean(),
+        startMinutes: z.number().int().min(1).max(120).optional(),
+      })
+      .strict()
+      .optional(),
+    /** Tile share needed to win, in tenths of a percent (755 = 75.5%). */
+    winThresholdTenths: z
+      .number()
+      .int()
+      .min(100)
+      .max(999)
+      .nullable()
+      .optional(),
+    /** Seconds between Start and the game starting. */
+    startDelay: z.number().int().min(0).max(600).nullable().optional(),
+    /** PvP immunity after spawning, in ticks (10 a second; 2 hours at most). */
+    spawnImmunityDuration: z
+      .number()
+      .int()
+      .min(0)
+      .max(120 * 60 * 10)
+      .nullable()
+      .optional(),
+    /** Alliance length in minutes; 0 disables alliances. */
+    customAllianceDuration: z
+      .number()
+      .int()
+      .min(0)
+      .max(15)
+      .nullable()
+      .optional(),
+    goldMultiplier: z.number().min(0.1).max(1000).nullable().optional(),
+    startingGold: z
+      .number()
+      .int()
+      .min(0)
+      .max(1_000_000_000)
+      .nullable()
+      .optional(),
+    waterNukes: z.boolean().nullable().optional(),
+    /** Players see "Anonymous" names (Create Lobby's Anonymous players). */
+    anonymizeNames: z.boolean().optional(),
+    /** Accounts (public ids) that still see real names: casters, staff. */
+    nameRevealPublicIds: z.array(z.string().min(1).max(64)).max(200).optional(),
+    /** Open matches: only these accounts may play (Create Lobby's whitelist). */
+    allowedPublicIds: z.array(z.string().min(1).max(64)).max(200).optional(),
   })
   .strict();
 export type MatchConfig = z.infer<typeof MatchConfigSchema>;
@@ -273,6 +332,45 @@ async function checkMatch(
   }
 }
 
+/**
+ * The Create-Lobby settings a match turned on, as GameConfig fields (what a
+ * private lobby's host would have sent). Settings left off are absent, so the
+ * room keeps the engine defaults.
+ */
+function lobbySettings(config: MatchConfig): Partial<GameConfig> {
+  const out: Partial<GameConfig> = {};
+  const nullable = [
+    "maxTimerValue",
+    "winThresholdTenths",
+    "startDelay",
+    "spawnImmunityDuration",
+    "customAllianceDuration",
+    "goldMultiplier",
+    "startingGold",
+  ] as const;
+  for (const k of nullable) {
+    const v = config[k];
+    if (v !== undefined && v !== null) out[k] = v;
+  }
+  if (config.waterNukes === true) out.waterNukes = true;
+  if (config.overtime?.enabled === true) {
+    out.overtime = {
+      enabled: true,
+      startMinutes: config.overtime.startMinutes ?? 30,
+    };
+  }
+  if (config.anonymizeNames === true) {
+    out.anonymizeNames = true;
+    if ((config.nameRevealPublicIds?.length ?? 0) > 0) {
+      out.nameRevealPublicIds = config.nameRevealPublicIds;
+    }
+  }
+  if ((config.allowedPublicIds?.length ?? 0) > 0) {
+    out.allowedPublicIds = config.allowedPublicIds;
+  }
+  return out;
+}
+
 /** The room's game config (the allowlist and team pins come from `teams`). */
 export function roomConfig(
   config: MatchConfig,
@@ -295,6 +393,7 @@ export function roomConfig(
     infiniteGold: config.infiniteGold,
     infiniteTroops: config.infiniteTroops,
     disabledUnits: config.disabledUnits,
+    ...lobbySettings(config),
   };
   if (team) {
     // A registered team game has one in-game team per tournament team.
@@ -304,6 +403,40 @@ export function roomConfig(
     out.allowedPublicIds = teams.flatMap((t) => t.publicIds).slice(0, 200);
   }
   return out;
+}
+
+/**
+ * The open lobby's config patch for an edited match: roomConfig, plus an
+ * explicit "off" for every setting the edit turned off (a patch leaves an
+ * absent key alone, src/server/ConfigPatch.ts).
+ */
+export function roomConfigPatch(
+  config: MatchConfig,
+  teams: TeamRoster[] | null,
+): GameConfigPatch {
+  return {
+    maxTimerValue: null,
+    winThresholdTenths: null,
+    startDelay: null,
+    spawnImmunityDuration: null,
+    customAllianceDuration: null,
+    goldMultiplier: null,
+    startingGold: null,
+    waterNukes: null,
+    overtime: { enabled: false },
+    anonymizeNames: false,
+    nameRevealPublicIds: [],
+    allowedPublicIds: [],
+    ...roomConfig(config, teams),
+  } as GameConfigPatch;
+}
+
+/** What the public sees of a match's config: no account ids. */
+function publicConfig(config: MatchConfig): MatchConfig {
+  const rest = { ...config };
+  delete rest.allowedPublicIds;
+  delete rest.nameRevealPublicIds;
+  return rest;
 }
 
 // --- JSON -----------------------------------------------------------------------------
@@ -332,8 +465,10 @@ function matchJson(
   row: MatchRow,
   teamNames: Map<string, { tag: string; name: string }>,
   live: TournamentRoomSummary | null,
+  admin: boolean,
 ): MatchJson {
   const open = row.status === "lobby" || row.status === "live";
+  const config = JSON.parse(row.config_json) as MatchConfig;
   return {
     id: row.id,
     tournament: row.tournament_ref,
@@ -345,7 +480,8 @@ function matchJson(
       const t = teamNames.get(id);
       return t === undefined ? [] : [{ id, tag: t.tag, name: t.name }];
     }),
-    config: JSON.parse(row.config_json) as MatchConfig,
+    // Allowlists and name reveals hold account ids: the host's view only.
+    config: admin ? config : publicConfig(config),
     scheduledAt: row.scheduled_at,
     gameID: open ? row.game_id : null,
     players: live?.players ?? null,
@@ -609,7 +745,7 @@ export async function updateMatch(
         entry === "registered"
           ? await rosters(env.DB, row.tournament_ref, teams)
           : null;
-      await room.tournamentConfig(roomConfig(config, regTeams));
+      await room.tournamentConfig(roomConfigPatch(config, regTeams));
     }
     if (patch.scheduledAt !== undefined) {
       await room.tournamentStartsAt(
@@ -676,10 +812,11 @@ export async function matchRoster(env: Env, id: string) {
   };
 }
 
-async function adminMatch(env: Env, id: string, now: number) {
+/** One match as the host sees it. */
+export async function adminMatch(env: Env, id: string, now: number) {
   const row = await loadMatch(env.DB, id);
   const live = await liveState(env, row, now);
-  return matchJson(row, await teamNamesOf(env.DB, [row]), live);
+  return matchJson(row, await teamNamesOf(env.DB, [row]), live, true);
 }
 
 // --- Public ---------------------------------------------------------------------------
@@ -703,7 +840,7 @@ export async function listMatches(
   const visible = admin ? rows : rows.filter((r) => r.status !== "cancelled");
   const lives = await Promise.all(visible.map((r) => liveState(env, r, now)));
   const names = await teamNamesOf(env.DB, visible);
-  return visible.map((r, i) => matchJson(r, names, lives[i]));
+  return visible.map((r, i) => matchJson(r, names, lives[i], admin));
 }
 
 export async function getMatch(env: Env, id: string, now: number) {
@@ -713,7 +850,7 @@ export async function getMatch(env: Env, id: string, now: number) {
     throw matchError(404, "match_not_found");
   }
   const live = await liveState(env, row, now);
-  return matchJson(row, await teamNamesOf(env.DB, [row]), live);
+  return matchJson(row, await teamNamesOf(env.DB, [row]), live, false);
 }
 
 // --- Room hooks (GameRoom) -----------------------------------------------------------

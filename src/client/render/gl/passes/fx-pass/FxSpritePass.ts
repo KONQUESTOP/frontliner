@@ -17,7 +17,7 @@ import {
 import { DynamicInstanceBuffer } from "../../DynamicBuffer";
 import type { RenderSettings } from "../../RenderSettings";
 import { createProgram, shaderSrc } from "../../utils/GlUtils";
-import { nukeExplosionRadius } from "./FxSettings";
+import { explosionTint, type FxTint, nukeExplosionRadius } from "./FxSettings";
 
 import { assetUrl } from "@openfront/shared/AssetUrls";
 import fxAtlasMeta from "resources/atlases/fx-atlas-meta.json";
@@ -154,10 +154,14 @@ function seededRandom(seed: number): number {
 // Active FX state
 // ---------------------------------------------------------------------------
 
+// Debris that is fire (tinted with the bomb effect); smoke stays grey.
+const TINTED_DEBRIS = new Set([FX_MINI_FIRE, FX_MINI_SMOKE_FIRE]);
+
 interface ActiveFx {
   x: number;
   y: number;
   fxType: number;
+  tint?: FxTint;
   startMs: number;
   lifetimeMs: number;
   fadeIn: number; // fraction 0–1 (start of full alpha)
@@ -168,8 +172,10 @@ interface ActiveFx {
 // Instance data layout
 // ---------------------------------------------------------------------------
 
-const SPRITE_FLOATS = 4; // x, y, fxType, [frameIdx u8, alpha u8, pad, pad]
-const SPRITE_BYTES = 16;
+// x, y, fxType, [frameIdx u8, alpha u8, pad, pad],
+// [tint core r g b u8, tinted u8], [tint rim r g b u8, pad]
+const SPRITE_FLOATS = 6;
+const SPRITE_BYTES = 24;
 
 // ---------------------------------------------------------------------------
 // FxSpritePass
@@ -259,6 +265,12 @@ export class FxSpritePass {
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2, 2, gl.UNSIGNED_BYTE, false, SPRITE_BYTES, 12);
     gl.vertexAttribDivisor(2, 1);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, SPRITE_BYTES, 16);
+    gl.vertexAttribDivisor(3, 1);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 3, gl.UNSIGNED_BYTE, true, SPRITE_BYTES, 20);
+    gl.vertexAttribDivisor(4, 1);
 
     gl.bindVertexArray(null);
 
@@ -355,7 +367,14 @@ export class FxSpritePass {
     const nukeRadius = nukeExplosionRadius(this.settings.fx, typeName);
     if (nukeRadius !== undefined) {
       if (unit.reachedTarget) {
-        this.spawnNukeSprites(x, y, nukeRadius, now, unit.pos);
+        this.spawnNukeSprites(
+          x,
+          y,
+          nukeRadius,
+          now,
+          unit.pos,
+          explosionTint(unit.explosion),
+        );
       } else {
         this.pushFx(x, y, FX_SAM_EXPLOSION, now);
       }
@@ -389,8 +408,9 @@ export class FxSpritePass {
     radius: number,
     now: number,
     pos: number,
+    tint?: FxTint,
   ): void {
-    this.pushFx(x, y, FX_NUKE, now);
+    this.pushFx(x, y, FX_NUKE, now, tint);
 
     let debrisIdx = 0;
     const densityScale = this.settings.fx.debrisDensity;
@@ -403,17 +423,30 @@ export class FxSpritePass {
         const dist = seededRandom(seed + 0x10000) * (r / 2);
         const dx = Math.floor(Math.cos(angle) * dist);
         const dy = Math.floor(Math.sin(angle) * dist);
-        this.pushDebris(x + dx, y + dy, type, now);
+        this.pushDebris(
+          x + dx,
+          y + dy,
+          type,
+          now,
+          TINTED_DEBRIS.has(type) ? tint : undefined,
+        );
       }
     }
   }
 
-  pushFx(x: number, y: number, fxType: number, now: number): void {
+  pushFx(
+    x: number,
+    y: number,
+    fxType: number,
+    now: number,
+    tint?: FxTint,
+  ): void {
     const cfg = FX_CONFIG[fxType];
     this.activeFx.push({
       x,
       y,
       fxType,
+      tint,
       startMs: now,
       lifetimeMs: cfg.frameDurationMs * cfg.frameCount,
       fadeIn: 0,
@@ -421,12 +454,19 @@ export class FxSpritePass {
     });
   }
 
-  private pushDebris(x: number, y: number, fxType: number, now: number): void {
+  private pushDebris(
+    x: number,
+    y: number,
+    fxType: number,
+    now: number,
+    tint?: FxTint,
+  ): void {
     const fx = this.settings.fx;
     this.activeFx.push({
       x,
       y,
       fxType,
+      tint,
       startMs: now,
       lifetimeMs: fx.debrisLifetimeMs,
       fadeIn: fx.debrisFadeIn,
@@ -487,8 +527,17 @@ export class FxSpritePass {
       this.instanceBuf.float32[off + 1] = fx.y;
       this.instanceBuf.float32[off + 2] = fx.fxType;
       const byteOff = i * SPRITE_BYTES;
-      this.instanceBuf.uint8[byteOff + 12] = frameIdx;
-      this.instanceBuf.uint8[byteOff + 13] = alpha;
+      const u8 = this.instanceBuf.uint8;
+      u8[byteOff + 12] = frameIdx;
+      u8[byteOff + 13] = alpha;
+      const tint = fx.tint;
+      u8[byteOff + 16] = tint ? tint.core[0] : 0;
+      u8[byteOff + 17] = tint ? tint.core[1] : 0;
+      u8[byteOff + 18] = tint ? tint.core[2] : 0;
+      u8[byteOff + 19] = tint ? 255 : 0;
+      u8[byteOff + 20] = tint ? tint.rim[0] : 0;
+      u8[byteOff + 21] = tint ? tint.rim[1] : 0;
+      u8[byteOff + 22] = tint ? tint.rim[2] : 0;
     }
 
     this.spriteCount = count;

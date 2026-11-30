@@ -6,8 +6,12 @@ import type {
   Winner,
 } from "@openfront/engine-api/Schemas";
 import type { Progress, UserMeResponse } from "@openfront/shared/ApiSchemas";
-import type { Cosmetics, Pattern } from "@openfront/shared/CosmeticSchemas";
+import type { Cosmetics } from "@openfront/shared/CosmeticSchemas";
 import { EventBus } from "@openfront/shared/EventBus";
+import {
+  WIN_CAPS_MIN_DURATION_S,
+  winCaps,
+} from "@openfront/shared/FrontlinerWinReward";
 import { html, LitElement, nothing, PropertyValues, TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import {
@@ -20,7 +24,7 @@ import {
 } from "../../../client/Utils";
 import { fetchUserMeUncached, getUserMe, invalidateUserMe } from "../../Api";
 import { knownSignedOut, sessionUncertain, userAuth } from "../../Auth";
-import "../../components/CosmeticCard";
+import "../../components/CapIcon";
 import {
   CARD_ITEM_GROUP,
   type CardItem,
@@ -37,7 +41,6 @@ import {
   onSavedLooksChanged,
   savedLooks,
 } from "../../components/card/SavedLooks";
-import { cosmeticSelectionLabel } from "../../components/CosmeticPresentation";
 import "../../components/OfIcon";
 import "./EndCardSection";
 import {
@@ -48,20 +51,11 @@ import {
 import type { GameXpPanelState } from "../../components/GameXpPanel";
 import type { OfIconName } from "../../components/OfIcon";
 import { Controller } from "../../Controller";
-import {
-  currentPrice,
-  fetchCosmetics,
-  getCachedCosmetics,
-  purchaseCosmetic,
-  resolveCosmetics,
-  type ResolvedCosmetic,
-} from "../../Cosmetics";
-import { isDesktopShell } from "../../DesktopShell";
+import { fetchCosmetics, getCachedCosmetics } from "../../Cosmetics";
 import { COSMETICS_CHANGED } from "../../Experiments";
 import { gamePortal } from "../../GamePortal";
 import { lobbyPublicGameType } from "../../LobbyPublicGameType";
 import "../../components/ProfileShare";
-import "../../components/PurchaseButton";
 import { lobbyLevelBadge } from "../../LobbyRosterLevels";
 import type { MatchmakingMode } from "../../Matchmaking";
 import {
@@ -109,6 +103,7 @@ import {
   type PromoChoice,
   promoChoice,
 } from "./LoadoutRow";
+import { installWinModalFx, renderConfetti, celebrationOn } from "./WinModalFx";
 
 // What the end-of-game provisional figure is worked out from: the result and
 // the stats this client votes to the server, which the archived record holds.
@@ -146,20 +141,12 @@ function loadFfaRatingPanel(): Promise<unknown> {
   return import("../../components/ffaRating/FfaRatingPanel");
 }
 
-/** The patterns a post-game offer can show. */
-function purchasablePatterns(
-  cosmetics: Cosmetics | null,
-  me: Awaited<ReturnType<typeof getUserMe>>,
-): ResolvedCosmetic[] {
-  return resolveCosmetics(cosmetics, me, null).filter(
-    (r) => r.type === "pattern" && r.relationship === "purchasable",
-  );
-}
-
-/** One offered pattern and colour, across catalogs. */
-function offerKey(resolved: ResolvedCosmetic): string {
-  return `${resolved.cosmetic?.name ?? ""}:${resolved.colorPalette?.name ?? ""}`;
-}
+// What the end screen says about the win reward (WIN_CAPS):
+//   earned        a signed-in player won an online game: "+500 CAPS"
+//   sign_in       a signed-out player won one: sign in to earn it
+//   online        a singleplayer game: online wins pay
+//   next_win      an online game lost: the next win pays
+type RewardNote = "none" | "earned" | "sign_in" | "online" | "next_win";
 
 @customElement("win-modal")
 export class WinModal extends LitElement implements Controller {
@@ -220,8 +207,12 @@ export class WinModal extends LitElement implements Controller {
   @state()
   private requeueMode: MatchmakingMode | null = null;
 
+  // The win reward line under the stats.
   @state()
-  private patternContent: TemplateResult | null = null;
+  private reward: RewardNote = "none";
+  // The line under a win's VICTORY ("Your team won!"), or the small caps
+  // line over a loss's title ("Game over").
+  private heroLine = "";
 
   // The XP this game earned. Stays hidden unless there is something to say:
   // no progression, a spectator or a replay never see the section at all.
@@ -285,6 +276,7 @@ export class WinModal extends LitElement implements Controller {
 
   render() {
     // No scrim: the map stays visible and clickable around the dialog.
+    const win = this.isWin;
     return html`
       <div
         class="${
@@ -296,21 +288,25 @@ export class WinModal extends LitElement implements Controller {
         <div
           role="dialog"
           aria-labelledby="win-modal-title"
-          class="hud-modal pointer-events-auto flex max-h-[calc(100dvh-24px)] w-[min(640px,100%)] flex-col overflow-hidden text-white animate-hud-rise motion-reduce:animate-none"
+          data-win-result=${win ? "win" : "loss"}
+          class="wmx-dialog ${win ? "wmx-win" : ""} hud-modal pointer-events-auto flex max-h-[calc(100dvh-24px)] w-[min(640px,100%)] flex-col overflow-hidden text-white animate-hud-rise motion-reduce:animate-none"
         >
-          <div class="px-3 pt-6 pb-4 text-center">
-            <div class="flex items-center gap-4">
-              <span
-                aria-hidden="true"
-                class="h-px min-w-0 flex-1 bg-linear-to-r from-transparent to-white/20"
-              ></span>
-              ${this.renderTitle()}
-              <span
-                aria-hidden="true"
-                class="h-px min-w-0 flex-1 bg-linear-to-l from-transparent to-white/20"
-              ></span>
-            </div>
-            ${this.renderStats()}
+          ${
+            // Keyed on the screen's showing, so each opening replays it.
+            this.isVisible && win ? renderConfetti() : nothing
+          }
+          <div class="wmx-hero shrink-0 px-3 pt-6 pb-4 text-center">
+            ${
+              win
+                ? html`<div class="wmx-rays" aria-hidden="true"></div>
+                    ${
+                      celebrationOn()
+                        ? html`<div class="wmx-burst" aria-hidden="true"></div>`
+                        : nothing
+                    }`
+                : nothing
+            }
+            ${this.renderTitle()} ${this.renderStats()} ${this.renderReward()}
           </div>
           <div class="min-h-0 flex-1 overflow-y-auto px-3">
             <end-card-section
@@ -389,9 +385,12 @@ export class WinModal extends LitElement implements Controller {
     `;
   }
 
-  private setTitle(title: string, headline: boolean): void {
+  // `line` is the hero's second line: under a win's VICTORY, or the small
+  // caps line over a loss's title.
+  private setTitle(title: string, headline: boolean, line = ""): void {
     this._title = title;
     this.titleIsHeadline = headline;
+    this.heroLine = line;
   }
 
   // "main" is the blue action (keep playing, play again); "quiet" is leaving.
@@ -419,65 +418,98 @@ export class WinModal extends LitElement implements Controller {
     </button>`;
   }
 
-  // A fixed headline is drawn as a big uppercase heading. A title with a
-  // name in it never is: uppercase would rewrite the name.
+  // A win: a big VICTORY that slams in with a light sweep, the result
+  // ("Your team won!") under it. A loss: a calm "Game over" over the title.
+  // A fixed headline ("You died") is drawn in the display font; a title with
+  // a name in it never is, nor uppercased: that would rewrite the name.
   private renderTitle(): TemplateResult {
     const title = this._title ?? "";
+    if (this.isWin) {
+      return html`<h2
+          id="win-modal-title"
+          data-title-font="display"
+          class="wmx-title hud-caps font-display m-0 min-w-0 break-words"
+        >
+          ${translateText("win_modal.victory")}
+        </h2>
+        <div class="wmx-rule" aria-hidden="true"></div>
+        ${
+          this.heroLine === ""
+            ? nothing
+            : html`<p data-win-line class="wmx-sub m-0 mt-2">
+                ${this.heroLine}
+              </p>`
+        }`;
+    }
     const display = this.titleIsHeadline;
-    return html`<h2
-      id="win-modal-title"
-      data-title-font=${display ? "display" : "ui"}
-      class="m-0 min-w-0 text-balance break-words ${
-        display
-          ? "hud-caps font-display uppercase leading-none tracking-wide text-[clamp(1.875rem,9vw,3.5rem)]"
-          : "text-2xl font-extrabold leading-tight"
-      } ${this.isWin ? "text-cyber-yellow" : "text-white/90"}"
-    >
-      ${title}
-    </h2>`;
+    return html`${
+        this.heroLine === ""
+          ? nothing
+          : html`<div data-win-line class="wmx-kicker mb-2">
+              ${this.heroLine}
+            </div>`
+      }
+      <h2
+        id="win-modal-title"
+        data-title-font=${display ? "display" : "ui"}
+        class="wmx-title wmx-loss ${
+          display
+            ? "wmx-display hud-caps font-display"
+            : "wmx-plain font-extrabold"
+        } m-0 min-w-0 text-balance break-words"
+      >
+        ${title}
+      </h2>
+      <div class="wmx-rule" aria-hidden="true"></div>`;
   }
 
   private renderStats(): TemplateResult | typeof nothing {
     const stats = this.stats;
     if (stats === null) return nothing;
-    return html`<ul
-      data-win-stats
-      class="m-0 mt-4 flex list-none flex-wrap justify-center gap-2 p-0 text-sm font-bold tabular-nums text-white/70"
-    >
-      ${this.statChip(
+    const chips: TemplateResult[] = [
+      this.statChip(
         "time",
         "hourglass",
         translateText("win_modal.stat_time"),
         renderDuration(stats.seconds),
-      )}
-      ${
-        stats.landShare === null
-          ? nothing
-          : this.statChip(
-              "land",
-              "land",
-              translateText(
-                stats.team ? "win_modal.stat_team_land" : "win_modal.stat_land",
-              ),
-              formatPercentage(stats.landShare),
-            )
-      }
-      ${
-        stats.rank === null
-          ? nothing
-          : this.statChip(
-              "rank",
-              // The team icon says the rank is among teammates.
-              stats.team ? "team" : "leaderboard",
-              translateText(
-                stats.team ? "win_modal.stat_team_rank" : "win_modal.stat_rank",
-              ),
-              translateText("win_modal.stat_rank_value", {
-                rank: stats.rank,
-                players: stats.players,
-              }),
-            )
-      }
+        0,
+      ),
+    ];
+    if (stats.landShare !== null) {
+      chips.push(
+        this.statChip(
+          "land",
+          "land",
+          translateText(
+            stats.team ? "win_modal.stat_team_land" : "win_modal.stat_land",
+          ),
+          formatPercentage(stats.landShare),
+          chips.length,
+        ),
+      );
+    }
+    if (stats.rank !== null) {
+      chips.push(
+        this.statChip(
+          "rank",
+          // The team icon says the rank is among teammates.
+          stats.team ? "team" : "leaderboard",
+          translateText(
+            stats.team ? "win_modal.stat_team_rank" : "win_modal.stat_rank",
+          ),
+          translateText("win_modal.stat_rank_value", {
+            rank: stats.rank,
+            players: stats.players,
+          }),
+          chips.length,
+        ),
+      );
+    }
+    return html`<ul
+      data-win-stats
+      class="m-0 mt-5 flex list-none flex-wrap justify-center gap-2 p-0"
+    >
+      ${chips}
     </ul>`;
   }
 
@@ -486,20 +518,68 @@ export class WinModal extends LitElement implements Controller {
     icon: OfIconName,
     label: string,
     value: string,
+    index: number,
   ): TemplateResult {
     return html`<li
       data-win-stat=${stat}
       title=${label}
-      class="inline-flex items-center gap-2 rounded-sm bg-white/6 px-3 py-1"
+      class="wmx-chip wmx-stat text-center"
+      style="--i:${index}"
     >
-      <of-icon
-        name=${icon}
-        size="16"
-        class=${this.isWin ? "text-cyber-yellow/75" : "text-white/55"}
-      ></of-icon>
-      <span class="sr-only">${label}</span>
-      <span>${value}</span>
+      <span class="wmx-stat-label">
+        <of-icon
+          name=${icon}
+          size="12"
+          class=${this.isWin ? "text-amber-300" : "text-sky-300"}
+        ></of-icon>
+        ${label}
+      </span>
+      <span class="wmx-stat-value">${value}</span>
     </li>`;
+  }
+
+  // The win reward: the CAPS a signed-in online win pays, counting up; or
+  // what would earn it. Hidden once the server says this game earned nothing
+  // (too short, one account, custom rules...).
+  private renderReward(): TemplateResult | typeof nothing {
+    const note = this.reward;
+    if (note === "none") return nothing;
+    const xp = this.xpView;
+    if (xp.kind === "result" && !xp.data.eligible) return nothing;
+    if (note === "earned") {
+      return html`<div
+        data-win-reward="earned"
+        class="wmx-chip wmx-reward"
+        role="status"
+        aria-label=${translateText("win_modal.reward_aria", { caps: this.winCaps() })}
+      >
+        <cap-icon
+          class="wmx-reward-icon"
+          size="40"
+          aria-hidden="true"
+        ></cap-icon>
+        <span class="text-left" aria-hidden="true">
+          <span class="wmx-reward-label">
+            ${translateText("win_modal.reward_label")}
+          </span>
+          <span class="wmx-reward-value"
+            >+<win-count-up .to=${this.winCaps()} .delay=${950}></win-count-up
+            ><span class="wmx-reward-unit"
+              >${translateText("frontliner_store.currency_caps")}</span
+            ></span
+          >
+        </span>
+      </div>`;
+    }
+    const key = {
+      sign_in: "win_modal.reward_sign_in",
+      online: "win_modal.reward_online",
+      next_win: "win_modal.reward_next_win",
+    }[note];
+    return html`<div data-win-reward=${note} class="wmx-chip wmx-hint">
+      <cap-icon size="22" aria-hidden="true"></cap-icon>
+      <span>${translateText(key, { caps: this.winCaps() })}</span>
+    </div>`;
   }
 
   // Sharing a milestone, once the reveal has shown it.
@@ -648,40 +728,11 @@ export class WinModal extends LitElement implements Controller {
         ></loadout-row>`;
       }
       default:
-        return this.renderPatternButton();
+        // The old "buy a territory skin" box is gone: the win reward is the
+        // end screen's pitch now.
+        return nothing;
     }
   }
-
-  renderPatternButton() {
-    return html`
-      <div data-win-promo="patterns" class="rounded-lg bg-white/6 p-3">
-        <h3 class="mb-2 text-base font-bold text-white">
-          ${translateText("win_modal.support_frontliner")}
-        </h3>
-        ${
-          isDesktopShell()
-            ? null
-            : html`<p class="mb-3 text-sm text-white/70">
-                ${translateText("win_modal.territory_pattern")}
-              </p>`
-        }
-        <div
-          class="mx-auto w-full overflow-x-auto overflow-y-visible rounded-sm"
-        >
-          <div
-            class="flex min-w-max items-start justify-center gap-4 px-1 py-1"
-          >
-            ${this.patternContent}
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  // The patterns the post-game offer picked, by name and palette, so a fresh
-  // catalog (a price_changed refusal reloads it) redraws the same offer at
-  // the prices it now has.
-  private offerKeys: string[] = [];
 
   private onCosmeticsChanged = (e: Event): void => {
     const cosmetics = (e as CustomEvent<Cosmetics>).detail;
@@ -696,82 +747,7 @@ export class WinModal extends LitElement implements Controller {
     if (this.endCardMode === "eliminatedBy" && this.endCardView !== null) {
       void this.loadLoadout(this.endCardView);
     }
-    // Before the first offer is picked, loadPatternContent takes the newest
-    // catalog itself.
-    if (this.offerKeys.length > 0) void this.redrawOffer(cosmetics);
   };
-
-  private async redrawOffer(cosmetics: Cosmetics): Promise<void> {
-    const me = await getUserMe();
-    const byKey = new Map(
-      purchasablePatterns(cosmetics, me).map((r) => [offerKey(r), r]),
-    );
-    const selected = this.offerKeys.flatMap((key) => {
-      const resolved = byKey.get(key);
-      return resolved === undefined ? [] : [resolved];
-    });
-    this.renderOffer(selected);
-  }
-
-  async loadPatternContent() {
-    const me = await getUserMe();
-    const fetched = await fetchCosmetics();
-    // A reload can land while this fetch is out (a cohort change, or a
-    // price_changed refusal): this one's answer is then older and isn't
-    // cached, and the reload's event came before any offer existed to
-    // redraw. Take the catalog now in use.
-    const cosmetics = getCachedCosmetics() ?? fetched;
-
-    const purchasable = purchasablePatterns(cosmetics, me);
-
-    if (purchasable.length === 0) {
-      this.offerKeys = [];
-      this.patternContent = html``;
-      return;
-    }
-
-    // Shuffle the array and take patterns. Will always be 3 wide to allow scrolling
-    const shuffled = [...purchasable].sort(() => Math.random() - 0.5);
-    const selected = shuffled.slice(0, Math.min(3, shuffled.length));
-    this.offerKeys = selected.map(offerKey);
-    this.renderOffer(selected);
-  }
-
-  private renderOffer(selected: ResolvedCosmetic[]): void {
-    if (selected.length === 0) {
-      this.patternContent = html``;
-      return;
-    }
-    this.patternContent = html`
-      <div class="flex gap-4 flex-nowrap justify-start items-start">
-        ${selected.map((resolved) => {
-          // Only patterns were selected above.
-          const pattern = resolved.cosmetic as Pattern | null;
-          // The price the server charges now, as the Store shows it: once a
-          // sale has ended, its list price, whatever the catalog in hand
-          // (cached up to a minute) says. Shown and sent as the same number.
-          const hard = pattern ? currentPrice(pattern, "hard") : undefined;
-          const soft = pattern ? currentPrice(pattern, "soft") : undefined;
-          return html`
-            <div data-win-cosmetic-promo class="flex w-40 flex-col gap-2">
-              <cosmetic-card
-                .resolved=${resolved}
-                .interactive=${false}
-              ></cosmetic-card>
-              <purchase-button
-                .priceHard=${hard ?? null}
-                .priceSoft=${soft ?? null}
-                .rarity=${pattern?.rarity ?? "common"}
-                .itemName=${cosmeticSelectionLabel(resolved)}
-                .onPurchaseHard=${() => purchaseCosmetic(resolved, "hard", { kind: "post_game" }, hard)}
-                .onPurchaseSoft=${() => purchaseCosmetic(resolved, "soft", { kind: "post_game" }, soft)}
-              ></purchase-button>
-            </div>
-          `;
-        })}
-      </div>
-    `;
-  }
 
   // The game, as the end-screen card choice reads it.
   private cardGame(): EndCardGame {
@@ -815,7 +791,7 @@ export class WinModal extends LitElement implements Controller {
         void fetchCosmetics()
           .then((fetched) => {
             if (fetched === null || this.lastEndCard !== card) return;
-            // As loadPatternContent: a reload (a cohort change) can land
+            // A reload (a cohort change) can land
             // while this fetch is out, and this older answer isn't cached.
             // Take the catalog now in use, or a late plain catalog would
             // replace the cohort one onCosmeticsChanged installed.
@@ -1003,16 +979,56 @@ export class WinModal extends LitElement implements Controller {
       this.game.config().gameConfig().rankedType,
     );
     this.stats = stats ? this.statsNow() : null;
+    // A cancelled match (no stats) says nothing about rewards.
+    this.reward = "none";
+    const showCall = ++this.showCall;
+    installWinModalFx();
     this.isVisible = true;
     this.requestUpdate();
-    try {
-      await this.loadPatternContent();
-    } catch (error) {
-      console.warn("Failed to load win modal cosmetics", error);
-      return;
+    if (stats) {
+      try {
+        const note = await this.rewardNote();
+        // A later show (died, then the game ended) decides.
+        if (showCall === this.showCall) this.reward = note;
+      } catch (error) {
+        console.warn("WinModal: no win reward line", error);
+      }
     }
-    this.requestUpdate();
   }
+
+  // What the end screen says about the win reward (see RewardNote). The edge
+  // pays it (gameCredit.ts) to each winning account of an eligible online
+  // game; the client only knows the obvious cases, and the server's XP answer
+  // hides the chip should the game turn out ineligible (renderReward).
+  private async rewardNote(): Promise<RewardNote> {
+    const game = this.game;
+    if (game.config().isReplay() || !game.myPlayer() || game.resumedFromSave())
+      return "none";
+    const type = game.config().gameConfig().gameType;
+    if (type === GameType.Singleplayer) return "online";
+    // Private lobbies never pay it (the edge refuses: friends could farm it).
+    if (type === GameType.Private) return "none";
+    if (!this.isWin) return "next_win";
+    // Too short to earn anything: the server would pay nothing.
+    const seconds = this.stats?.seconds ?? 0;
+    if (seconds < WIN_CAPS_MIN_DURATION_S) return "none";
+    let me: UserMeResponse | false = false;
+    try {
+      me = await getUserMe();
+    } catch {
+      me = false;
+    }
+    if (me !== false) return "earned";
+    // A failed read is not "signed out": say nothing rather than guess.
+    return knownSignedOut() ? "sign_in" : "none";
+  }
+
+  /** What a win of this game pays: 100 CAPS ranked, else 500 (winCaps). */
+  private winCaps(): number {
+    return winCaps(this.game?.config().gameConfig().rankedType !== undefined);
+  }
+
+  private showCall = 0;
 
   // The time I played and the place I finished at are mine, and stop at my
   // death. The land in a team game is my team's, which plays on without me.
@@ -1388,7 +1404,11 @@ export class WinModal extends LitElement implements Controller {
       myPlayer.hasSpawned()
     ) {
       this.hasShownDeathModal = true;
-      this.setTitle(translateText("win_modal.died"), true);
+      this.setTitle(
+        translateText("win_modal.died"),
+        true,
+        translateText("win_modal.game_over"),
+      );
       // A player who won and kept playing dies to a plain screen, not a gold one.
       this.isWin = false;
       this.statsAtDeath = endScreenStats(this.game);
@@ -1428,7 +1448,11 @@ export class WinModal extends LitElement implements Controller {
           winnerCard(teamWinner, this.cardGame(), this.hasCard),
         );
         if (wu.winner[1] === this.game.myPlayer()?.team()) {
-          this.setTitle(translateText("win_modal.your_team"), true);
+          this.setTitle(
+            translateText("win_modal.your_team"),
+            true,
+            translateText("win_modal.your_team"),
+          );
           this.isWin = true;
           void gamePortal.happytime();
         } else {
@@ -1437,6 +1461,7 @@ export class WinModal extends LitElement implements Controller {
               team: getTranslatedPlayerTeamLabel(wu.winner[1]),
             }),
             false,
+            translateText("win_modal.game_over"),
           );
           this.isWin = false;
         }
@@ -1448,6 +1473,7 @@ export class WinModal extends LitElement implements Controller {
         this.setTitle(
           translateText("win_modal.nation_won", { nation: wu.winner[1] }),
           false,
+          translateText("win_modal.game_over"),
         );
         this.isWin = false;
         this.setEndCard(() => ({ kind: "none" }));
@@ -1467,7 +1493,11 @@ export class WinModal extends LitElement implements Controller {
           winnerClient !== null &&
           winnerClient === this.game.myPlayer()?.clientID()
         ) {
-          this.setTitle(translateText("win_modal.you_won"), true);
+          this.setTitle(
+            translateText("win_modal.you_won"),
+            true,
+            translateText("win_modal.victory_line"),
+          );
           this.isWin = true;
           void gamePortal.happytime();
         } else {
@@ -1476,6 +1506,7 @@ export class WinModal extends LitElement implements Controller {
               player: winner.displayName(),
             }),
             false,
+            translateText("win_modal.game_over"),
           );
           this.isWin = false;
         }

@@ -15,6 +15,7 @@ import {
 } from "@openfront/engine-lib/game/DoomsdayClock";
 import {
   LitElement,
+  PropertyValues,
   SVGTemplateResult,
   TemplateResult,
   html,
@@ -217,6 +218,14 @@ export interface GameConfigSettingsData {
     };
     toggles: ToggleOptionConfig[];
     inputCards: TemplateResult[];
+    // Optional labelled groups of more toggles and input cards, shown after
+    // the grid above (the tournament match editor groups its settings).
+    // Their toggles emit option-toggle-changed like the ones above.
+    groups?: {
+      titleKey: string;
+      toggles: ToggleOptionConfig[];
+      inputCards: TemplateResult[];
+    }[];
   };
   hostCheats?: {
     titleKey: string;
@@ -237,11 +246,19 @@ export class GameConfigSettings extends LitElement {
   // Read-only settings (a publicly listed lobby). The Advanced toggle stays
   // usable so the settings can still be viewed.
   @property({ type: Boolean }) locked = false;
+  // Show the Advanced settings open to begin with (they still collapse).
+  @property({ type: Boolean, attribute: false }) advancedOpen = false;
   @state() private mapSearchQuery = "";
   @state() private advancedExpanded = false;
 
   createRenderRoot() {
     return this;
+  }
+
+  protected willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has("advancedOpen") && this.advancedOpen) {
+      this.advancedExpanded = true;
+    }
   }
 
   private emit<T>(name: string, detail: T) {
@@ -663,6 +680,22 @@ export class GameConfigSettings extends LitElement {
                   )}
                   ${settings.options.inputCards}
                 </div>
+                ${(settings.options.groups ?? []).map(
+                  (group) =>
+                    html`<section class="space-y-3" data-settings-group>
+                      <div
+                        class="text-xs font-bold text-white/40 uppercase tracking-widest pl-2"
+                      >
+                        ${translateText(group.titleKey)}
+                      </div>
+                      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                        ${group.toggles.map((toggle) =>
+                          this.renderOptionToggle(toggle),
+                        )}
+                        ${group.inputCards}
+                      </div>
+                    </section>`,
+                )}
                 ${
                   settings.hostCheats?.visible
                     ? renderSection(

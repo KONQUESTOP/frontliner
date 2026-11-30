@@ -1,6 +1,10 @@
 import { assetUrl } from "@openfront/shared/AssetUrls";
 import type { AdminGrantRequest } from "@openfront/shared/FrontlinerApiSchemas";
 import {
+  type CatalogExtra,
+  extraUnlocked,
+} from "@openfront/shared/FrontlinerCosmetics";
+import {
   crateBonusSkin,
   passPlutonium,
   RANKED_COMMON_SKINS,
@@ -32,6 +36,7 @@ import {
   firstTicketLevel,
   formatChance,
   nextTicketLevel,
+  passExtrasAt,
   passOffer,
   seasonSkinIds,
   xpRules,
@@ -101,6 +106,10 @@ const CAPS_ICON = () => assetUrl("images/BottleCapIcon.svg");
 const PLUTONIUM_ICON = () => assetUrl("images/PlutoniumIcon.svg");
 const t = (key: string, params?: Record<string, string | number>) =>
   translateText(`battle_pass_lab.${key}`, params);
+/** A flag's, crown's or bomb effect's name (the Inventory's names). */
+const extraName = (e: CatalogExtra) =>
+  translateText(`frontliner_cosmetics.${e.id}`);
+const extraKind = (e: CatalogExtra) => t(`extra_kind_${e.kind}`);
 const LEVELS = Array.from({ length: MAX_LEVEL }, (_, i) => i + 1);
 /** Set once the explainer has been seen (or dismissed) on this browser. */
 const EXPLAINER_SEEN_KEY = "frontliner.battlePass.explainerSeen";
@@ -635,7 +644,32 @@ export class BattlePassLab extends LitElement {
   private rewardTitle(track: Track, level: number): string {
     const label = this.rewardLabel(passReward(track, level));
     const n = passPlutonium(track, level);
-    return n > 0 ? `${label} · ${t("n_plutonium", { n })}` : label;
+    const parts = [label];
+    if (n > 0) parts.push(t("n_plutonium", { n }));
+    for (const e of passExtrasAt(track, level))
+      parts.push(
+        t("extra_tile_title", { name: extraName(e), kind: extraKind(e) }),
+      );
+    return parts.join(" · ");
+  }
+
+  /** Whether the pass progress unlocks a flag, crown or effect. */
+  private extraOwned(e: CatalogExtra): boolean {
+    return extraUnlocked(e, {
+      passLevel: testState.level,
+      passPremium: testState.hasPremium,
+      rankedLevel: 0,
+    });
+  }
+
+  private extraArt(e: CatalogExtra, cls: string) {
+    return html`<img
+      class="${cls} xr-${e.rarity}"
+      src=${assetUrl(e.url)}
+      alt=""
+      loading="lazy"
+      decoding="async"
+    />`;
   }
 
   private rewardTile(track: Track, level: number) {
@@ -650,20 +684,48 @@ export class BattlePassLab extends LitElement {
         : level <= testState.level
           ? "reached"
           : "locked";
+    // A flag, crown or bomb effect on a CAPS level is the tile's face (the
+    // CAPS move to a corner chip); on a ticket or skin level it is a corner
+    // badge, so the claimable reward stays the face.
+    const extras = passExtrasAt(track, level);
+    const feature = r.type === "caps" ? extras[0] : undefined;
+    const badges = feature ? extras.slice(1) : extras;
     const isRare =
       (r.type === "skin" && skinById(r.skinId)?.rarity !== "common") ||
-      (r.type === "ticket" && r.crate === "rare");
+      (r.type === "ticket" && r.crate === "rare") ||
+      (feature !== undefined && feature.rarity !== "common");
     const pu = passPlutonium(track, level) > 0;
     return html`<button
       class="tile ${track} ${status} ${isRare ? "is-rare" : ""} ${
         r.type === "skin" ? "is-skin" : ""
-      } ${pu ? "has-pu" : ""}"
+      } ${pu ? "has-pu" : ""} ${
+        feature ? `has-extra extra-${feature.rarity}` : ""
+      }"
       ?disabled=${!ready}
       title=${this.rewardTitle(track, level)}
       @click=${(e: Event) => this.claimOne(track, level, e)}
     >
-      <span class="tile-icon">${this.rewardIcon(r)}</span>
-      <span class="tile-label">${this.rewardLabel(r)}</span>
+      <span class="tile-icon"
+        >${feature ? this.extraArt(feature, "ri-extra") : this.rewardIcon(r)}</span
+      >
+      <span class="tile-label"
+        >${feature ? extraName(feature) : this.rewardLabel(r)}</span
+      >
+      ${
+        feature && r.type === "caps"
+          ? html`<span class="tile-caps"
+              ><img src=${CAPS_ICON()} alt="" /><span>+${r.amount}</span
+              ><span class="sr-only"> CAPS</span></span
+            >`
+          : nothing
+      }
+      ${
+        badges.length
+          ? html`<span class="tile-extras"
+              >${badges.map((e) => this.extraArt(e, "tx"))}</span
+            >`
+          : nothing
+      }
       ${this.plutoniumBadge(track, level, "tile-pu")}
       ${claimed ? html`<span class="tile-check">✓</span>` : nothing}
       ${
@@ -871,6 +933,14 @@ export class BattlePassLab extends LitElement {
                         >
                         <span class="next-name">${this.rewardLabel(r)}</span>
                         ${this.plutoniumBadge(track, next.level, "next-pu")}
+                        ${passExtrasAt(track, next.level).map(
+                          (e) =>
+                            html`<span class="next-extra xr-${e.rarity}"
+                              >${this.extraArt(e, "nx")}<span
+                                >+ ${extraName(e)}</span
+                              ></span
+                            >`,
+                        )}
                         ${
                           locked
                             ? html`<span class="next-lock"
@@ -1134,7 +1204,17 @@ export class BattlePassLab extends LitElement {
                   : nothing;
               })}
             </div>`
-          : html`<p class="muted small">${t("free_no_cosmetics")}</p>`
+          : html`<p class="muted small">
+              ${t(o.extras.length ? "free_no_skins_extras" : "free_no_cosmetics")}
+            </p>`
+      }
+      ${
+        o.extras.length
+          ? html`<div class="sub-title">${t("extras_title")}</div>
+              <div class="extras" role="list">
+                ${o.extras.map((e) => this.renderExtraCard(e))}
+              </div>`
+          : nothing
       }
       <div class="milestones" role="list">
         ${o.milestones.map((m) => {
@@ -1176,6 +1256,28 @@ export class BattlePassLab extends LitElement {
           : nothing
       }
     </section>`;
+  }
+
+  /** A flag, crown or bomb effect a pass level unlocks, in the Collection. */
+  private renderExtraCard(e: CatalogExtra) {
+    const owned = this.extraOwned(e);
+    const level = e.source.type === "pass" ? e.source.level : 0;
+    return html`<div
+      role="listitem"
+      class="xcard ${e.rarity} xr-${e.rarity} ${owned ? "owned" : "locked"}"
+      title=${owned ? t("owned_badge") : t("extra_unlocks_at", { level })}
+    >
+      ${this.extraArt(e, "xcard-art")}
+      <span class="xcard-text">
+        <span class="ms-level">${t("level", { level })}</span>
+        <span class="xcard-name">${extraName(e)}</span>
+        <span class="xcard-tags"
+          ><span class="rarity-tag ${e.rarity}">${t(`rarity_${e.rarity}`)}</span
+          ><span class="xcard-kind">${extraKind(e)}</span></span
+        >
+      </span>
+      ${owned ? html`<span class="ms-check">✓</span>` : nothing}
+    </div>`;
   }
 
   private renderCrateOffer(kind: CrateKind) {
@@ -2735,6 +2837,164 @@ export class BattlePassLab extends LitElement {
       height: 26px;
     }
 
+    /* Flags, crowns and bomb effects a pass level unlocks: their art in a
+       ring of their rarity's colour. */
+    .xr-common {
+      --xc: var(--r-common);
+    }
+    .xr-rare {
+      --xc: var(--r-rare);
+    }
+    .xr-epic {
+      --xc: var(--r-epic);
+    }
+    .xr-legendary {
+      --xc: var(--r-legendary);
+    }
+    .ri-extra {
+      display: block;
+      width: 40px;
+      height: 40px;
+      border-radius: 9px;
+      box-shadow:
+        0 0 0 2px var(--xc),
+        0 0 12px -2px var(--xc);
+    }
+    .tile.has-extra.extra-rare {
+      border-color: color-mix(in srgb, var(--r-rare) 55%, transparent);
+    }
+    .tile.has-extra.extra-epic {
+      border-color: color-mix(in srgb, var(--r-epic) 70%, transparent);
+      box-shadow: 0 0 14px -4px var(--r-epic);
+    }
+    .tile.has-extra.extra-legendary {
+      border-color: color-mix(in srgb, var(--r-legendary) 70%, transparent);
+      box-shadow: 0 0 14px -4px var(--r-legendary);
+    }
+    .tile.has-extra .tile-label {
+      color: #fff;
+      font-weight: 800;
+    }
+    .tile-caps {
+      position: absolute;
+      top: 4px;
+      left: 5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      font-size: 10px;
+      font-weight: 800;
+      color: #fde68a;
+    }
+    .tile-caps img {
+      width: 12px;
+      height: 12px;
+    }
+    .tile-extras {
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      display: flex;
+      gap: 2px;
+    }
+    .tile-extras .tx {
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      box-shadow: 0 0 0 1.5px var(--xc);
+    }
+    .next-extra {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+      font-size: 12px;
+      font-weight: 800;
+      color: color-mix(in srgb, var(--xc) 45%, #fff);
+    }
+    .next-extra .nx {
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      box-shadow: 0 0 0 1.5px var(--xc);
+    }
+    .extras {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+      gap: 8px;
+    }
+    .xcard {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: rgb(0 0 0 / 0.22);
+    }
+    .xcard.rare {
+      border-color: color-mix(in srgb, var(--r-rare) 40%, transparent);
+    }
+    .xcard.epic {
+      border-color: color-mix(in srgb, var(--r-epic) 60%, transparent);
+      box-shadow: 0 0 12px -2px
+        color-mix(in srgb, var(--r-epic) 55%, transparent);
+    }
+    .xcard.legendary {
+      border: 1px solid var(--r-legendary);
+      background: linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--r-legendary) 16%, transparent),
+        rgb(0 0 0 / 0.25)
+      );
+      box-shadow: 0 0 14px
+        color-mix(in srgb, var(--r-legendary) 55%, transparent);
+      animation: legendary-glow 1.8s ease-in-out infinite;
+    }
+    .xcard-art {
+      flex-shrink: 0;
+      width: 44px;
+      height: 44px;
+      border-radius: 9px;
+      box-shadow:
+        0 0 0 2px var(--xc),
+        0 0 12px -3px var(--xc);
+    }
+    .xcard.locked.common .xcard-art,
+    .xcard.locked.rare .xcard-art {
+      filter: saturate(0.55) brightness(0.62);
+    }
+    .xcard.locked.epic .xcard-art,
+    .xcard.locked.legendary .xcard-art {
+      filter: brightness(0.9);
+    }
+    .xcard-text {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+      min-width: 0;
+    }
+    .xcard-name {
+      font-size: 13px;
+      font-weight: 800;
+    }
+    .xcard-tags {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 6px;
+    }
+    .xcard-kind {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .xcard.locked .xcard-name {
+      color: rgb(255 255 255 / 0.7);
+    }
+
     /* Reward icons */
     .ri-caps {
       width: 30px;
@@ -3712,6 +3972,17 @@ export class BattlePassLab extends LitElement {
       .milestones {
         grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
       }
+      .extras {
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      }
+      .xcard {
+        gap: 8px;
+        padding: 8px;
+      }
+      .xcard-art {
+        width: 36px;
+        height: 36px;
+      }
       .schedule-list {
         grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 6px;
@@ -3743,6 +4014,7 @@ export class BattlePassLab extends LitElement {
     :host([fx-low]) .tile.ready,
     :host([fx-low]) .crate-art,
     :host([fx-low]) .skin.legendary,
+    :host([fx-low]) .xcard.legendary,
     :host([fx-low]) .preview-art.legendary,
     :host([fx-low]) .ri-skin.legendary {
       animation: none !important;
@@ -3752,6 +4024,7 @@ export class BattlePassLab extends LitElement {
     :host([bg-paused]) .tile.ready,
     :host([bg-paused]) .crate-art,
     :host([bg-paused]) .skin.legendary,
+    :host([bg-paused]) .xcard.legendary,
     :host([bg-paused]) .preview-art.legendary,
     :host([bg-paused]) .ri-skin.legendary,
     :host([bg-paused]) .skin-swatch-glow,

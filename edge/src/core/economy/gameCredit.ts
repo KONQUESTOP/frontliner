@@ -10,6 +10,10 @@
 //             last (games INSERT / verify_state UPDATE);
 //   no ledger the per-user ledger row (reason 'game', ref gameId) is absent;
 //             it is inserted last, per user.
+//
+// A winner's ledger row also carries the win reward (WIN_CAPS for every
+// eligible public or matchmade win, no daily limit), paid into the wallet under the
+// same two guards, so a replayed ingest never pays twice.
 
 import type { Winner } from "@openfront/engine-api/Schemas";
 import {
@@ -18,6 +22,7 @@ import {
   gameRankedXp,
   utcDay,
 } from "@openfront/shared/FrontlinerRewards";
+import { winCaps } from "@openfront/shared/FrontlinerWinReward";
 import { botIdsAmong } from "../bots";
 import type { GameBucket } from "../contracts";
 import { all, currentSeason, type GamePlayerRow, type GameRow } from "../db";
@@ -297,7 +302,7 @@ export interface CreditStatements {
 /**
  * The credit statements. Parameters: ?1 rows JSON, ?2 gameId, ?3 now,
  * ?4 season id, ?5 UTC day, ?6 daily cap, ?7 private (0/1), ?8 duration s,
- * ?9 bucket, ?10 daily ranked-XP cap.
+ * ?9 bucket, ?10 daily ranked-XP cap, ?11 win CAPS.
  */
 export async function creditStatements(
   db: D1Database,
@@ -318,6 +323,7 @@ export async function creditStatements(
     f.durationS,
     f.bucket,
     RANKED_DAILY_XP_CAP,
+    winCaps(f.matchmade || f.rankedType !== null),
   ];
   const GATE =
     gate === "new"
@@ -332,6 +338,11 @@ export async function creditStatements(
                  WHERE l.user_id = r.u AND l.reason = '${LedgerReason.Game}' AND l.ref = ?2)`;
   const RANKED_AWARD = `min(excluded.xp, max(0, ?10 - CASE WHEN ranked_progress.rx_day = ?5 THEN ranked_progress.rx_today ELSE 0 END))`;
   const AWARD = `min(r.x, max(0, ?6 - CASE WHEN bp_progress.xp_day = ?5 THEN bp_progress.xp_today ELSE 0 END))`;
+  // The win reward: ?11 CAPS (WIN_CAPS, or WIN_CAPS_RANKED for a ranked
+  // game) for each winner of a public or matchmade game,
+  // never a private lobby (?7: two accounts could farm it there). No daily
+  // limit. The wallet update and the ledger row use the same expression.
+  const WIN_PAY = `CASE WHEN r.won = 1 AND ?7 = 0 THEN ?11 ELSE 0 END`;
   const sql = [
     `INSERT INTO bp_progress (user_id, season_id)
      SELECT r.u, ?4 FROM ${R} r WHERE ${OK}
@@ -376,9 +387,17 @@ export async function creditStatements(
         AND ${OK}
      ON CONFLICT (tag, user_id, mode) DO UPDATE SET
        wins = wins + excluded.wins, games = games + 1`,
-    // Last: the per-user ledger row that closes the guards above.
+    // The win reward into the wallet (created if missing).
+    `INSERT INTO wallets (user_id)
+     SELECT r.u FROM ${R} r WHERE r.won = 1 AND ${OK}
+     ON CONFLICT DO NOTHING`,
+    `UPDATE wallets SET caps = caps + (${WIN_PAY})
+     FROM ${R} r
+     WHERE wallets.user_id = r.u AND r.won = 1 AND ${OK}`,
+    // Last: the per-user ledger row that closes the guards above; d_caps is
+    // the win reward paid just above.
     `INSERT INTO ledger (user_id, d_caps, d_common, d_rare, reason, ref, at)
-     SELECT r.u, 0, 0, 0, '${LedgerReason.Game}', ?2, ?3 FROM ${R} r WHERE ${OK}
+     SELECT r.u, ${WIN_PAY}, 0, 0, '${LedgerReason.Game}', ?2, ?3 FROM ${R} r WHERE ${OK}
      ON CONFLICT DO NOTHING`,
   ];
   return {

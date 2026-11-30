@@ -7,8 +7,14 @@ import {
 } from "@openfront/engine-api/game/GameTypes";
 import { GameXpResponseSchema } from "@openfront/shared/ApiSchemas";
 import { BP_DAILY_XP_CAP } from "@openfront/shared/FrontlinerRewards";
+import {
+  WIN_CAPS,
+  WIN_CAPS_RANKED,
+  WIN_CAPS_MIN_DURATION_S,
+} from "@openfront/shared/FrontlinerWinReward";
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { MIN_CREDIT_DURATION_S } from "../src/core/economy/gameCredit";
 import { ingestGameRecord } from "../src/core/ingest";
 import {
   bpXp,
@@ -17,6 +23,7 @@ import {
   ledgerSum,
   makeClan,
   stats,
+  wallet,
 } from "./gameFixtures";
 import { authHeaders, createUser, tokenFor } from "./helpers";
 
@@ -466,5 +473,120 @@ describe("pending verification", () => {
       { matchmade: true, turnsKept: true },
     );
     expect(r2.res).toMatchObject({ verifyState: "none", reason: "too_short" });
+  });
+});
+
+describe("win reward", () => {
+  async function caps(userId: string) {
+    return (await wallet(userId))?.caps ?? 0;
+  }
+
+  it("pays WIN_CAPS to the winner and nothing to the loser", async () => {
+    expect(WIN_CAPS).toBe(500);
+    expect(WIN_CAPS_MIN_DURATION_S).toBe(MIN_CREDIT_DURATION_S);
+    const [a, b] = await users(2);
+    const before = [await caps(a.id), await caps(b.id)];
+    const { res } = await ingest({
+      players: [{ user: a }, { user: b }],
+      winner: 0,
+    });
+    expect(res).toMatchObject({ applied: true });
+    expect(await caps(a.id)).toBe(before[0] + WIN_CAPS);
+    expect(await caps(b.id)).toBe(before[1]);
+    expect((await ledgerSum(a.id))!.caps).toBe(WIN_CAPS);
+    expect((await ledgerSum(b.id))!.caps).toBe(0);
+  });
+
+  it("pays every winner of a team game", async () => {
+    const [a, b, c, d] = await users(4);
+    await ingest({
+      mode: GameMode.Team,
+      playerTeams: 2,
+      players: [
+        { user: a, team: "Red" },
+        { user: b, team: "Red" },
+        { user: c, team: "Blue" },
+        { user: d, team: "Blue" },
+      ],
+      winner: { team: "Red" },
+    });
+    expect(await caps(a.id)).toBe(WIN_CAPS);
+    expect(await caps(b.id)).toBe(WIN_CAPS);
+    expect(await caps(c.id)).toBe(0);
+    expect(await caps(d.id)).toBe(0);
+  });
+
+  it("singleplayer and other ineligible games pay nothing", async () => {
+    const [a, b] = await users(2);
+    const sp = await ingest({
+      gameType: GameType.Singleplayer,
+      players: [{ user: a }],
+      winner: 0,
+    });
+    expect(sp.res).toMatchObject({ applied: false });
+    const short = await ingest({
+      players: [{ user: a }, { user: b }],
+      winner: 0,
+      durationS: 179,
+    });
+    expect(short.res).toMatchObject({ applied: false, reason: "too_short" });
+    expect(await caps(a.id)).toBe(0);
+    expect((await ledgerSum(a.id))!.caps).toBe(0);
+  });
+
+  it("a private lobby win pays no CAPS (XP still counts)", async () => {
+    const [a, b] = await users(2);
+    const { res } = await ingest({
+      gameType: GameType.Private,
+      players: [{ user: a }, { user: b }],
+      winner: 0,
+    });
+    expect(res).toMatchObject({ applied: true });
+    expect(await caps(a.id)).toBe(0);
+    expect((await ledgerSum(a.id))!.caps).toBe(0);
+  });
+
+  it("a replayed ingest pays once", async () => {
+    const [a, b] = await users(2);
+    const built = buildGame({ players: [{ user: a }, { user: b }], winner: 0 });
+    await ingestGameRecord(env.DB, built.record, built.opts);
+    await ingestGameRecord(env.DB, built.record, built.opts);
+    await Promise.all(
+      Array.from({ length: 3 }, () =>
+        ingestGameRecord(env.DB, built.record, built.opts),
+      ),
+    );
+    expect(await caps(a.id)).toBe(WIN_CAPS);
+    expect((await ledgerSum(a.id))!).toMatchObject({ caps: WIN_CAPS, n: 1 });
+  });
+
+  it("a ranked win pays WIN_CAPS_RANKED (100), not 500", async () => {
+    expect(WIN_CAPS_RANKED).toBe(100);
+    const [a, b] = await users(2);
+    const { res } = await ingest(
+      {
+        rankedType: "1v1",
+        players: [{ user: a }, { user: b }],
+        winner: 0,
+        durationS: 400,
+      },
+      { matchmade: true },
+    );
+    expect(res).toMatchObject({ applied: true });
+    expect(await caps(a.id)).toBe(WIN_CAPS_RANKED);
+    expect(await caps(b.id)).toBe(0);
+    expect((await ledgerSum(a.id))!.caps).toBe(WIN_CAPS_RANKED);
+  });
+
+  it("pays every win, with no daily limit", async () => {
+    const [a, b] = await users(2);
+    const wins = 15;
+    for (let i = 0; i < wins; i++) {
+      await ingest({ players: [{ user: a }, { user: b }], winner: 0 });
+    }
+    expect(await caps(a.id)).toBe(wins * WIN_CAPS);
+    const l = (await ledgerSum(a.id))!;
+    expect(l.n).toBe(wins);
+    expect(l.caps).toBe(wins * WIN_CAPS);
   });
 });

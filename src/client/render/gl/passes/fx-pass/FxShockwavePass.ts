@@ -13,6 +13,15 @@ import {
 import { DynamicInstanceBuffer } from "../../DynamicBuffer";
 import type { RenderSettings } from "../../RenderSettings";
 import { createProgram } from "../../utils/GlUtils";
+import {
+  FLASH_DURATION_MS,
+  FLASH_RADIUS_FACTOR,
+  nukeShockwaveStyles,
+  STYLE_EMBERS,
+  STYLE_EMP,
+  STYLE_FLASH,
+  STYLE_SPARKLES,
+} from "./FxSettings";
 
 import shockwaveFragSrc from "../../shaders/fx/shockwave.frag.glsl?raw";
 import shockwaveVertSrc from "../../shaders/fx/shockwave.vert.glsl?raw";
@@ -32,12 +41,12 @@ interface ActiveShockwave {
   startMs: number;
   durationMs: number;
   maxRadius: number;
-  style: number; // 0 = classic ring (SAM + no-cosmetic nuke), 1 = EMP, 2 = sparkles, 3 = embers
+  style: number; // 0 = classic ring (SAM + no-cosmetic nuke), 1 = EMP, 2 = sparkles, 3 = embers, 4 = flash
   colors: readonly RGB[]; // 1..MAX_NUKE_EXPLOSION_COLORS palette, never empty
   speed: number; // crackle-animation multiplier (effect pace vs the default)
   transitionSpeed: number; // palette step rate (colors/s); 0 = static, <0 = reverse
   thickness: number; // ring band / avg sparkle size (world tiles); unused by classic
-  cell: number; // sparkles grid pitch; embers keep-fraction; 0 for other styles
+  cell: number; // sparkles / embers grid pitch; 0 for other styles
 }
 
 // ---------------------------------------------------------------------------
@@ -178,12 +187,14 @@ export class FxShockwavePass {
   // -------------------------------------------------------------------------
 
   // params = the firing player's resolved nuke-explosion cosmetic (undefined =
-  // no cosmetic → default purple, default radius/speed).
+  // no cosmetic → the classic ring, default radius/speed). secondRing: the
+  // hydrogen bomb's extra, later ring (cosmetic only).
   pushNukeShockwave(
     x: number,
     y: number,
     nukeRadius: number,
     params?: NukeExplosionRenderParams,
+    secondRing = false,
   ): void {
     const fx = this.settings.fx;
     const durationMs = calculateExplosionDurationMs(
@@ -191,6 +202,7 @@ export class FxShockwavePass {
       fx.nukeShockwaveDurationMs,
     );
     const speed = fx.nukeShockwaveDurationMs / durationMs;
+    const now = this.timeFn();
 
     let cell = 0;
     if (params?.type === "sparkles" || params?.type === "embers") {
@@ -199,38 +211,57 @@ export class FxShockwavePass {
         Math.max(Number.isFinite(rawDensity) ? rawDensity : 50, 2),
         5000,
       );
-      if (params.type === "sparkles") {
-        cell = Math.sqrt((2 * Math.PI) / 3 / density);
-      } else {
-        // Embers reuse `cell` as the keep-fraction: the shader lights up that
-        // share of grid cells, so a higher density gives a denser scatter.
-        cell = Math.min(Math.max(density / 500, 0.04), 0.6);
-      }
+      // Grid pitch (front-normalized) for about `density` particles over the
+      // disc: the shader keeps 2/3 of the cells for sparkles, 3/5 for embers.
+      const kept = params.type === "sparkles" ? 2 / 3 : 3 / 5;
+      cell = Math.sqrt((kept * Math.PI) / density);
     }
-    this.active.push({
-      x,
-      y,
-      startMs: this.timeFn(),
-      durationMs,
-      // Cosmetic maxRadius is absolute (world tiles); the default look scales
-      // with the bomb's blast radius.
-      maxRadius: params?.maxRadius ?? nukeRadius * fx.nukeShockwaveRadiusFactor,
-      // Cosmetic type → its style; no cosmetic → classic ring (the original
-      // nuke look).
-      style: params
-        ? params.type === "sparkles"
-          ? 2
-          : params.type === "embers"
-            ? 3
-            : 1
-        : 0,
-      colors: params?.colors ?? [DEFAULT_NUKE_EXPLOSION_COLOR],
-      speed,
-      transitionSpeed: params?.transitionSpeed ?? 0,
-      // World tiles; the classic ring reads its width from uRingWidth instead.
-      thickness: params ? (params.thickness ?? 4.0) : 0,
-      cell,
-    });
+    const colors = params?.colors ?? [DEFAULT_NUKE_EXPLOSION_COLOR];
+    const transitionSpeed = params?.transitionSpeed ?? 0;
+    // World tiles; the classic ring reads its width from uRingWidth instead.
+    const thickness = params ? (params.thickness ?? 4.0) : 0;
+    // Cosmetic maxRadius is absolute (world tiles); the default look scales
+    // with the bomb's blast radius.
+    const maxRadius =
+      params?.maxRadius ?? nukeRadius * fx.nukeShockwaveRadiusFactor;
+
+    for (const { style, delayMs } of nukeShockwaveStyles(
+      params,
+      fx.nukeCosmeticExtras,
+      secondRing,
+    )) {
+      if (style === STYLE_FLASH) {
+        this.active.push({
+          x,
+          y,
+          startMs: now,
+          durationMs: FLASH_DURATION_MS,
+          maxRadius: nukeRadius * FLASH_RADIUS_FACTOR,
+          style,
+          colors,
+          speed: 1,
+          transitionSpeed: 0,
+          thickness: 0,
+          cell: 0,
+        });
+        continue;
+      }
+      // The companion ring under particles is thinner than a ring effect.
+      const companion = style === STYLE_EMP && params?.type !== "shockwave";
+      this.active.push({
+        x,
+        y,
+        startMs: now + delayMs,
+        durationMs,
+        maxRadius: delayMs > 0 ? maxRadius * 0.8 : maxRadius,
+        style,
+        colors,
+        speed,
+        transitionSpeed,
+        thickness: companion ? Math.max(thickness * 0.6, 1.5) : thickness,
+        cell: style === STYLE_SPARKLES || style === STYLE_EMBERS ? cell : 0,
+      });
+    }
   }
 
   pushSAMShockwave(x: number, y: number): void {
@@ -273,13 +304,19 @@ export class FxShockwavePass {
     this.instanceBuf.ensureCapacity(count);
 
     const data = this.instanceBuf.float32;
+    let n = 0;
     for (let i = 0; i < count; i++) {
       const sw = this.active[i];
       const t = (now - sw.startMs) / sw.durationMs;
-      const off = i * SHOCKWAVE_FLOATS;
+      if (t < 0) continue; // a delayed ring that has not started yet
+      const off = n++ * SHOCKWAVE_FLOATS;
       data[off + 0] = sw.x;
       data[off + 1] = sw.y;
-      data[off + 2] = t * sw.maxRadius;
+      // The flash bursts out fast and settles (ease-out); rings grow linearly.
+      data[off + 2] =
+        sw.style === STYLE_FLASH
+          ? (0.3 + 0.7 * (1 - (1 - t) * (1 - t))) * sw.maxRadius
+          : t * sw.maxRadius;
       data[off + 3] = 1 - t;
       data[off + 4] = sw.style;
       // Pad unused slots with the last palette color (see layout note above).
@@ -297,7 +334,7 @@ export class FxShockwavePass {
       data[off + 21] = sw.cell;
     }
 
-    this.shockwaveCount = count;
+    this.shockwaveCount = n;
   }
 
   // -------------------------------------------------------------------------
