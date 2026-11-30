@@ -32,6 +32,7 @@ import { onlyImages } from "./OnlyImages";
 
 import { renderNumber, renderTroops } from "@openfront/engine-lib/Format";
 import { onGamePortal, PORTAL_HIDDEN_PHRASES } from "../../PortalFlag";
+import { portalChatDisabled } from "../../PortalSettings";
 import { PlaySoundEffectEvent } from "../../sound/Sounds";
 import { UIState } from "../../UIState";
 import {
@@ -717,6 +718,8 @@ export class EventsDisplay extends LitElement implements Controller {
   onDisplayChatEvent(event: DisplayChatMessageUpdate) {
     // Inside CrazyGames, a Discord invite sent by a player elsewhere.
     if (onGamePortal() && PORTAL_HIDDEN_PHRASES.has(event.key)) return;
+    // CrazyGames' "disable chat" setting: no chat is shown.
+    if (portalChatDisabled()) return;
     const myPlayer = this.game.myPlayer();
     if (
       event.playerID === null ||

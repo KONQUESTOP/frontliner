@@ -2,6 +2,7 @@ import { GameEnv } from "@openfront/shared/configuration/Env";
 import { ClientEnv } from "../ClientEnv";
 import { isLowEffects } from "../EffectsQuality";
 import { isFrontlinerApi } from "../FrontlinerFlag";
+import { portalAudioMuted } from "../PortalSettings";
 import { UserSettings } from "../UserSettings";
 
 // Small on purpose: the nav bars import this, so the homepage chunk only gets
@@ -42,6 +43,7 @@ function gestureAudioContext(): AudioContext | null {
   try {
     const settings = new UserSettings();
     if (
+      portalAudioMuted() ||
       settings.audioVolume("master") <= 0 ||
       settings.audioVolume("effects") <= 0
     )

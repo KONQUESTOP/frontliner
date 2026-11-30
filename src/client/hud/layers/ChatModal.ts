@@ -9,6 +9,10 @@ import quickChatData from "resources/QuickChat.json";
 import { CloseViewEvent, ShowChatMenuEvent } from "../../InputHandler";
 import { onGamePortal, PORTAL_HIDDEN_PHRASES } from "../../PortalFlag";
 import "../../components/OfIcon";
+import {
+  PORTAL_CHAT_DISABLED_EVENT,
+  portalChatDisabled,
+} from "../../PortalSettings";
 import { TransformHandler } from "../../TransformHandler";
 import { SendQuickChatEvent } from "../../Transport";
 import { hasOwnTranslation, translateText } from "../../Utils";
@@ -400,6 +404,10 @@ export class ChatModal extends LitElement {
 
   initEventBus(eventBus: EventBus) {
     this.eventBus = eventBus;
+    // CrazyGames' "disable chat" turned on while the panel is open.
+    window.addEventListener(PORTAL_CHAT_DISABLED_EVENT, () => {
+      if (this.isOpen) this.close();
+    });
     eventBus.on(CloseViewEvent, () => {
       if (this.isOpen) {
         this.close();
@@ -465,6 +473,8 @@ export class ChatModal extends LitElement {
   }
 
   public open(sender?: PlayerView, recipient?: PlayerView) {
+    // CrazyGames' "disable chat" setting: the chat panel does not open.
+    if (portalChatDisabled()) return;
     if (sender && recipient) {
       this.recipient = recipient;
       this.sender = sender;

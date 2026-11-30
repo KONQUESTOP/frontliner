@@ -17,6 +17,7 @@ import { getApiBase } from "./Api";
 import { userAuth } from "./Auth";
 import { broadcastFreshUserMe } from "./Cosmetics";
 import { gamePortal } from "./GamePortal";
+import { setAdPlaying } from "./PortalSettings";
 import { translateText } from "./Utils";
 
 /** Shared by every button: the server's cooldown and daily limits, mirrored. */
@@ -26,16 +27,6 @@ const utcDay = (ms: number) => Math.floor(ms / 86_400_000);
 
 const t = (key: string, params?: Record<string, string | number>) =>
   translateText(`ad_reward.${key}`, params);
-
-/** Game sound off while an ad plays (CrazyGames requires it). */
-async function muteGame(muted: boolean): Promise<void> {
-  try {
-    const { Howler } = await import("howler");
-    Howler.mute(muted);
-  } catch {
-    // No audio engine loaded: nothing to mute.
-  }
-}
 
 @customElement("ad-reward-button")
 export class AdRewardButton extends LitElement {
@@ -157,9 +148,9 @@ export class AdRewardButton extends LitElement {
     this.busy = true;
     try {
       const watched = await gamePortal.requestRewardedAd({
-        onStart: () => void muteGame(true),
+        onStart: () => setAdPlaying(true),
       });
-      void muteGame(false);
+      setAdPlaying(false);
       if (!watched) {
         this.message = { text: t("no_ad"), good: false };
         return;
@@ -210,7 +201,7 @@ export class AdRewardButton extends LitElement {
         good: false,
       };
     } catch {
-      void muteGame(false);
+      setAdPlaying(false);
       this.message = { text: t("failed"), good: false };
     } finally {
       this.busy = false;

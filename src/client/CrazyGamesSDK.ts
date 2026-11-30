@@ -41,10 +41,30 @@ declare global {
           inviteLink: (params: { [key: string]: string | number }) => string;
           getInviteParam: (paramName: string) => string | null;
           isInstantMultiplayer?: boolean;
+          /** Room data (multiplayer requirements). */
+          updateRoom?: (data: {
+            roomId?: string;
+            isJoinable?: boolean;
+            inviteParams?: Record<string, string>;
+          }) => void;
+          leftRoom?: () => void;
+          inviteParams?: Record<string, string> | null;
+          addJoinRoomListener?: (
+            listener: (inviteParams: Record<string, string>) => void,
+          ) => void;
+          settings?: CrazyGamesSettings;
+          addSettingsChangeListener?: (
+            listener: (settings: CrazyGamesSettings) => void,
+          ) => void;
         };
       };
     };
   }
+}
+
+export interface CrazyGamesSettings {
+  disableChat: boolean;
+  muteAudio: boolean;
 }
 
 class CrazyGamesSDK {
@@ -374,6 +394,60 @@ class CrazyGamesSDK {
     } catch (error) {
       console.error(`Failed to get invite gameId:`, error);
       return null;
+    }
+  }
+
+  /**
+   * Tells CrazyGames which room the player is in and whether friends can
+   * join it (Room data). The invite params carry our game id, the same key
+   * inviteLink() and getInviteGameId() use.
+   */
+  async updateRoom(roomId: string, isJoinable: boolean): Promise<void> {
+    if (!(await this.ready())) return;
+    try {
+      window.CrazyGames!.SDK.game.updateRoom?.({
+        roomId,
+        isJoinable,
+        inviteParams: { gameId: roomId },
+      });
+    } catch (error) {
+      console.warn("CrazyGames updateRoom failed:", error);
+    }
+  }
+
+  async leftRoom(): Promise<void> {
+    if (!(await this.ready())) return;
+    try {
+      window.CrazyGames!.SDK.game.leftRoom?.();
+    } catch (error) {
+      console.warn("CrazyGames leftRoom failed:", error);
+    }
+  }
+
+  /** A friend's invite accepted while the game is already open. */
+  async addJoinRoomListener(listener: (gameId: string) => void): Promise<void> {
+    if (!(await this.ready())) return;
+    try {
+      window.CrazyGames!.SDK.game.addJoinRoomListener?.((params) => {
+        const gameId = params?.gameId;
+        if (typeof gameId === "string" && gameId !== "") listener(gameId);
+      });
+    } catch (error) {
+      console.warn("CrazyGames addJoinRoomListener failed:", error);
+    }
+  }
+
+  /** The portal's chat / audio settings now and on every change. */
+  async addSettingsListener(
+    listener: (settings: CrazyGamesSettings) => void,
+  ): Promise<void> {
+    if (!(await this.ready())) return;
+    try {
+      const game = window.CrazyGames!.SDK.game;
+      if (game.settings) listener(game.settings);
+      game.addSettingsChangeListener?.(listener);
+    } catch (error) {
+      console.warn("CrazyGames settings listener failed:", error);
     }
   }
 

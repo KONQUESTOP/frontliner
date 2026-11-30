@@ -6,6 +6,7 @@ import {
   isSteamShell,
 } from "../DesktopShell";
 import { currentGameVersion } from "../GameVersion";
+import { translateText } from "../Utils";
 
 @customElement("page-footer")
 export class Footer extends LitElement {
@@ -60,6 +61,28 @@ export class Footer extends LitElement {
                 </div>`
               : nothing
           }
+          <!-- Inside CrazyGames only (they require a mention of the Terms and
+               Privacy Policy); the open-web footer keeps no links. -->
+          <div
+            data-legal-portal
+            class="game-portal-only text-[11px] text-center px-4 text-white/60"
+          >
+            <a
+              class="underline hover:text-white/90"
+              href="/terms-of-service.html"
+              target="_blank"
+              rel="noopener"
+              >${translateText("main.terms_of_service")}</a
+            >
+            ·
+            <a
+              class="underline hover:text-white/90"
+              href="/privacy-policy.html"
+              target="_blank"
+              rel="noopener"
+              >${translateText("main.privacy_policy")}</a
+            >
+          </div>
         </div>
 
         <!-- Single instance: translateText() resolves the active language via

@@ -1,3 +1,4 @@
+import { portalAudioMuted } from "../PortalSettings";
 import { UserSettings } from "../UserSettings";
 import { crateDevHooksEnabled } from "./OpenLab";
 import type { SkinRarity } from "./Skins";
@@ -518,6 +519,8 @@ export class CrateAudio {
 
   /** Player volume for these cues, 0 when muted. */
   private volume(): number {
+    // Its own AudioContext, so Howler's mute does not reach it.
+    if (portalAudioMuted()) return 0;
     const taper = (v: number) => {
       const c = Math.max(0, Math.min(1, v));
       return c * c;

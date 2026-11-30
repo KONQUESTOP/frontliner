@@ -58,6 +58,7 @@ import {
   SendUpdateGameConfigIntentEvent,
 } from "./LobbyEvents";
 import { LocalServer } from "./LocalServer";
+import { portalChatDisabled } from "./PortalSettings";
 import { describeSocketClose } from "./SocketClose";
 import { TURNSTILE_CANCELLED_CODE, TurnstileError } from "./TurnstileToken";
 import { exitGame, translateText } from "./Utils";
@@ -982,6 +983,8 @@ export class Transport {
   }
 
   private onSendQuickChatIntent(event: SendQuickChatEvent) {
+    // CrazyGames' "disable chat" setting: nothing is sent.
+    if (portalChatDisabled()) return;
     this.sendIntent({
       type: "quick_chat",
       recipient: event.recipient.id(),

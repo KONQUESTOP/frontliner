@@ -64,6 +64,7 @@ import {
   subscriptionTier,
   translateCosmetic,
 } from "./Cosmetics";
+import { crazyGamesSDK } from "./CrazyGamesSDK";
 import {
   consumeCreatorCodePath,
   resumePendingCreatorCode,
@@ -92,11 +93,13 @@ import { gamePortal } from "./GamePortal";
 import { GameStartingModal } from "./GameStartingModal";
 import { syncHashedEmail } from "./HashedEmail";
 import type { HelpModal } from "./HelpModal";
-import "./HomepagePromos";
 import type { HomepagePromos } from "./HomepagePromos";
 import type { HostLobbyModal as HostPrivateLobbyModal } from "./HostLobbyModal";
+import "./HomepagePromos";
 import { showInGameAlert, showInGameConfirm } from "./InGameModal";
 import type { JoinLobbyModal } from "./JoinLobbyModal";
+import { syncPortalRoom } from "./PortalRoom";
+import { installPortalSettings } from "./PortalSettings";
 // The LangSelector class is used as a type; retain this for registration.
 // oxlint-disable-next-line import/no-duplicates -- Required custom-element registration.
 import "./LangSelector";
@@ -419,6 +422,11 @@ class Client {
   private presenceDetail: Omit<PresencePayload, "state"> = {};
   private presenceSpectating = false;
   private presenceInGame = false;
+  /** The room reported to CrazyGames (Room data), set on join. */
+  private portalRoom: {
+    gameID: string;
+    source: JoinLobbyEvent["source"];
+  } | null = null;
   /**
    * Whether the home page is currently torn down for a game.
    *
@@ -1209,6 +1217,18 @@ class Client {
       document.addEventListener("DOMContentLoaded", () => this.handleUrl());
     } else {
       void this.handleUrl();
+    }
+
+    // CrazyGames: a friend's invite accepted while the game is open joins
+    // without a reload; the portal's chat / mute settings are followed.
+    if (gamePortal.name() === "crazygames") {
+      void crazyGamesSDK.addJoinRoomListener((gameId) => {
+        void this.openInvite(gameId);
+      });
+      installPortalSettings();
+      // Back on the menu after a reload (every exit from a started game
+      // reloads): clear the room CrazyGames still shows for this player.
+      if (this.lobbyHandle === null) syncPortalRoom(null);
     }
 
     void shouldStartPortalTutorial().then((start) => {
@@ -2046,6 +2066,7 @@ class Client {
     const joinInfo = lobby.publicLobbyInfo;
     this.presenceInGame = false;
     this.presenceSpectating = lobby.spectator === true;
+    this.portalRoom = { gameID: lobby.gameID, source: lobby.source };
     // Dropped here, not on leaving: a game we are joining must never inherit
     // the previous one's group, and singleplayer must carry none at all.
     this.presenceGroup.clear();
@@ -2391,6 +2412,7 @@ class Client {
   // "spectating" outranks. Emitting is idempotent -- the shell diffs -- so
   // callers never have to know whether anything actually changed.
   private emitPresence() {
+    this.syncPortalRoom();
     desktopPresence.set(
       withGroupToken(
         {
@@ -2409,11 +2431,43 @@ class Client {
   // Back to the menu, forgetting the lobby we were describing so a later one
   // cannot inherit its map or roster.
   private resetPresenceToMenu() {
+    this.portalRoom = null;
+    syncPortalRoom(null);
     this.presenceDetail = {};
     this.presenceSpectating = false;
     this.presenceInGame = false;
     this.presenceGroup.clear();
     desktopPresence.set({ state: "menu" });
+  }
+
+  /**
+   * CrazyGames Room data: the lobby the player is in, joinable by friends
+   * while it is a private, hosted or public lobby that has not started and
+   * has a free seat. Ranked and singleplayer games are never joinable.
+   */
+  private syncPortalRoom() {
+    const room = this.portalRoom;
+    if (room === null) return;
+    const d = this.presenceDetail;
+    const joinableSource =
+      room.source === "private" ||
+      room.source === "host" ||
+      room.source === "public";
+    const full =
+      d.maxPlayers !== undefined &&
+      d.playerCount !== undefined &&
+      d.playerCount >= d.maxPlayers;
+    syncPortalRoom({
+      gameID: room.gameID,
+      joinable:
+        joinableSource &&
+        // Same rule as desktop presence: no id for public FFA (friends there
+        // would team), singleplayer, replays or a lobby not described yet.
+        d.lobbyId !== undefined &&
+        !this.presenceInGame &&
+        !this.presenceSpectating &&
+        !full,
+    });
   }
 
   // An invite lands the player exactly where a /game/<id> link would. The
