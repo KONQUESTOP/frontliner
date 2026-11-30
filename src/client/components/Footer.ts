@@ -6,7 +6,6 @@ import {
   isSteamShell,
 } from "../DesktopShell";
 import { currentGameVersion } from "../GameVersion";
-import { translateText } from "../Utils";
 
 @customElement("page-footer")
 export class Footer extends LitElement {
@@ -72,16 +71,16 @@ export class Footer extends LitElement {
               href="/terms-of-service.html"
               target="_blank"
               rel="noopener"
-              >${translateText("main.terms_of_service")}</a
-            >
+              data-i18n="main.terms_of_service"
+            ></a>
             ·
             <a
               class="underline hover:text-white/90"
               href="/privacy-policy.html"
               target="_blank"
               rel="noopener"
-              >${translateText("main.privacy_policy")}</a
-            >
+              data-i18n="main.privacy_policy"
+            ></a>
           </div>
         </div>
 
