@@ -192,7 +192,13 @@ export class TournamentMatches extends LitElement {
   }
 
   private async openEditor(match: TournamentMatch | null) {
-    await import("./MatchEditor");
+    try {
+      await import("./MatchEditor");
+    } catch {
+      // A page older than the live site: StaleChunkReload reloads it.
+      this.message = { text: t("editor_failed"), bad: true };
+      return;
+    }
     const ed = document.createElement("tournament-match-editor");
     ed.tournament = this.tournament;
     ed.tournamentName = this.tournamentName;

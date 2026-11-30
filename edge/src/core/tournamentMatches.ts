@@ -553,7 +553,13 @@ export async function createMatch(
     .run();
   // Host-started, or due soon: the lobby opens now.
   if (input.scheduledAt === null || input.scheduledAt <= now + OPEN_LEAD_MS) {
-    await openMatch(env, id, now);
+    try {
+      await openMatch(env, id, now);
+    } catch (error) {
+      // The match is saved either way: it stays scheduled and the host opens
+      // it with Open (or the cron does, when it is due) once rooms are back.
+      console.warn(`tournament match ${id}: lobby not opened: ${error}`);
+    }
   }
   return adminMatch(env, id, now);
 }

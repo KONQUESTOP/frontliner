@@ -4,10 +4,11 @@
 import { CloseCode, CloseReason } from "@openfront/shared/CloseCodes";
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { gameRoomStub } from "../src/core/contracts";
+import { gameRoomStub, lobbyDirectoryStub } from "../src/core/contracts";
 import { newPublicId } from "../src/core/db";
 import { winnerOf } from "../src/core/tournamentMatches";
 import type { GameRoom } from "../src/game/GameRoom";
+import type { LobbyDirectory } from "../src/lobby/LobbyDirectory";
 import { BASE, GameSocket, sleep, waitUntil } from "./gameClient";
 import {
   authHeaders,
@@ -304,6 +305,40 @@ describe("open tournament match", () => {
     expect(["kq_one", "kq_two"]).toContain(done.winner.name);
     expect(done.gameID).toBeNull();
     rooms.splice(rooms.indexOf(m.gameID), 1);
+  });
+
+  it("saves the match even when its lobby cannot open, and Open works once rooms are back", async () => {
+    const dir = lobbyDirectoryStub(env);
+    const day = Math.floor(Date.now() / 86_400_000);
+    const setSeconds = (n: number) =>
+      runInDurableObject(dir, async (_d: LobbyDirectory, state) => {
+        state.storage.sql.exec(
+          `INSERT OR IGNORE INTO budget (day) VALUES (?)`,
+          day,
+        );
+        state.storage.sql.exec(
+          `UPDATE budget SET room_seconds = ? WHERE day = ?`,
+          n,
+          day,
+        );
+      });
+    await setSeconds(1e12);
+    try {
+      const m = await hostMatch();
+      expect(m.body.status).toBe("scheduled");
+      expect(m.gameID).toBeNull();
+      await setSeconds(0);
+      const opened = await api(
+        await who("admin"),
+        "POST",
+        `/admin/matches/${m.id}/open`,
+      );
+      expect(opened.status).toBe(200);
+      expect(opened.body.status).toBe("lobby");
+      rooms.push(opened.body.gameID);
+    } finally {
+      await setSeconds(0);
+    }
   });
 
   it("refuses Start on an empty lobby, and a lobby nobody started goes back to scheduled", async () => {

@@ -3706,6 +3706,7 @@
     "created": "\"{label}\" is ready.",
     "edit": "Edit",
     "edit_title": "Edit tournament match",
+    "editor_failed": "The site was just updated. Reloading the page…",
     "entry": "Who can join",
     "entry_open": "Open: anyone with the tournament page can join",
     "entry_registered": "Registered teams only (others can spectate)",

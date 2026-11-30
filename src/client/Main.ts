@@ -19,6 +19,7 @@ import {
 } from "@openfront/shared/WireSchemas";
 import { ClientEnv } from "src/client/ClientEnv";
 import { renderNavVersion } from "src/client/GameVersion";
+import { installStaleChunkReload } from "src/client/StaleChunkReload";
 import { responseHasLinkedIdentity } from "./AccountIdentity";
 import { adGatekeeper } from "./AdGatekeeper";
 import { loadAdmiral, onAdmiralMeasured } from "./Admiral";
@@ -339,6 +340,8 @@ export interface JoinLobbyEvent {
  * IPC round trip is fire-and-forget: a rejection must never surface as an
  * unhandled rejection in the client.
  */
+installStaleChunkReload();
+
 function setInGameSignal(inGame: boolean): void {
   document.body.classList.toggle("in-game", inGame);
   setServerListInGame(inGame);
