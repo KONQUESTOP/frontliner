@@ -20,7 +20,6 @@ import {
   evaluateVerification,
   GAMES_REQUIRED,
   recordSignalsStatements,
-  GAMES_PER_DAY_COUNTED,
   isHostingNetwork,
   networkRiskStatement,
   recheckLinks,
@@ -1180,21 +1179,17 @@ describe("games that count", () => {
     expect((await evaluate(u))?.status).toBe("verified");
   });
 
-  it(`at most ${GAMES_PER_DAY_COUNTED} games a UTC day count, so it takes two days or more`, async () => {
+  it(`one public game is enough; the count is capped at ${GAMES_REQUIRED}`, async () => {
     const u = await candidate({ games: 0 });
-    const day = Date.UTC(2026, 10, 1, 12);
-    await addGames(u, 30, 1, { day });
     expect((await evaluate(u))?.status).toBe("none");
-    expect((await row(u.id))?.games).toBe(GAMES_PER_DAY_COUNTED);
-    await addGames(u, GAMES_REQUIRED - GAMES_PER_DAY_COUNTED, 1, {
-      day: day + DAY,
-    });
+    await addGames(u, 30, 1, { day: Date.UTC(2026, 10, 1, 12) });
     expect((await evaluate(u))?.status).toBe("verified");
+    expect((await row(u.id))?.games).toBe(GAMES_REQUIRED);
   });
 
   it("after a game, a large lobby costs a handful of queries", async () => {
     const users: TestUser[] = [];
-    for (let i = 0; i < 30; i++) users.push(await candidate({ games: 3 }));
+    for (let i = 0; i < 30; i++) users.push(await candidate({ games: 0 }));
     const ready = await candidate({ games: GAMES_REQUIRED });
     const ids = [...users, ready].map((u) => u.id);
     const spy = vi.spyOn(env.DB, "prepare");
@@ -1208,7 +1203,7 @@ describe("games that count", () => {
     }
     expect(await status(ready.id)).toBe("verified");
     for (const u of users) {
-      expect(await row(u.id)).toMatchObject({ status: "none", games: 3 });
+      expect(await row(u.id)).toMatchObject({ status: "none", games: 0 });
     }
   });
 });

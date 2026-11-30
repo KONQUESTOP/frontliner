@@ -111,11 +111,11 @@ describe("buildUserMe", () => {
         discordAgeOk: false,
         emailVerified: null,
         games: 0,
-        gamesRequired: 4,
+        gamesRequired: 1,
         notLinked: true,
         goodStanding: true,
       },
-      requirements: { discordAgeDays: 30, games: 4 },
+      requirements: { discordAgeDays: 30, games: 1 },
     });
   });
 

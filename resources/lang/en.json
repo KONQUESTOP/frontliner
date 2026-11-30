@@ -4498,6 +4498,7 @@
     "hint_age": "{days} more days",
     "hint_link_discord": "Link your Discord account",
     "hint_play_games": "Play {count} more public games",
+    "hint_play_one_game": "Play 1 public game",
     "hint_relogin_discord": "Sign in with Discord again to check",
     "hint_review": "Under review by an admin",
     "hint_revoked": "Verification was removed by an admin. Contact support if you think this is a mistake.",

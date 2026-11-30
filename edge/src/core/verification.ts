@@ -44,8 +44,8 @@ import { BOARDS_DIRTY_KEY } from "./economy/boards";
 const DAY = 86_400_000;
 
 export const DISCORD_MIN_AGE_DAYS = 30;
-export const GAMES_REQUIRED = 4;
-/** At most this many games a UTC day count toward GAMES_REQUIRED (so 2+ days). */
+export const GAMES_REQUIRED = 1;
+/** At most this many games a UTC day count toward GAMES_REQUIRED. */
 export const GAMES_PER_DAY_COUNTED = 2;
 /**
  * More than this many live Verified accounts on one ip group in the window =

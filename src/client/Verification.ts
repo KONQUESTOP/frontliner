@@ -130,9 +130,11 @@ export function verificationChecklist(
     hint:
       games >= required
         ? undefined
-        : translateText("verification.hint_play_games", {
-            count: required - games,
-          }),
+        : required - games === 1
+          ? translateText("verification.hint_play_one_game")
+          : translateText("verification.hint_play_games", {
+              count: required - games,
+            }),
   });
 
   items.push({
