@@ -55,7 +55,13 @@ export async function verifyCrazyGamesToken(
       requiredClaims: ["exp", "iat"],
     });
     const claims = ClaimsSchema.safeParse(payload);
-    if (!claims.success || claims.data.gameId !== gameId) return null;
+    if (!claims.success) return null;
+    if (claims.data.gameId !== gameId) {
+      // Not secret: the id CrazyGames puts in tokens for the game that
+      // framed us (shows a misconfigured CRAZYGAMES_GAME_ID in the logs).
+      console.warn(`crazygames token for another game: ${claims.data.gameId}`);
+      return null;
+    }
     return claims.data;
   } catch {
     return null;
