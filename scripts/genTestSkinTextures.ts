@@ -1004,47 +1004,73 @@ const sovereignAurum: Design = {
 // EXCLUSIVE: the beta tester skin, never dropped or sold.
 
 /**
- * Beta Tester: Discord-blurple chevrons marching up the front, with small
- * gold four-point sparks between them.
+ * Beta Tester: dense neon contour lines over deep violet, shifting from
+ * electric blue through purple to hot pink across the land, with a soft glow.
+ * The ground is opaque so the look holds whatever the player colour.
  */
 const betaTester: Design = {
-  P: 128,
+  P: 1024,
   draw: (t) => {
-    const P = 128;
-    t.fill(rgba("#141836", 0.4));
-    // Chevrons: |x| + y bands, two per period, the lower half of each lighter.
-    t.paint((x, y) => {
-      const u = Math.abs(wrapD(x - 32, 64));
-      const v = mod(y + u, 64);
-      const edge = Math.min(v, 64 - v, Math.abs(v - 22));
-      const body = v < 22 ? rgba("#5865f2", 0.62) : rgba("#2b2f7a", 0.42);
-      const rim = cover(edge - 1.2);
-      if (rim > 0) {
-        const c = mixc([body[0], body[1], body[2]], hex("#c9cdff"), rim);
-        return [...c, lerp(body[3], 0.92, rim)];
-      }
-      return body;
+    const P = 1024;
+    const rand = rng(0xbe7a);
+    // Integer frequencies (periodic in P) in every direction, so the hills
+    // do not line up along one diagonal.
+    const wave = (lo: number, hi: number) => {
+      const r = lo + rand() * (hi - lo);
+      const a = rand() * Math.PI * 2;
+      let fx = Math.round(r * Math.cos(a));
+      const fy = Math.round(r * Math.sin(a));
+      if (fx === 0 && fy === 0) fx = lo;
+      return { fx, fy, sx: 1, ph: rand() * Math.PI * 2 };
+    };
+    // Height: broad hills plus finer wiggles, all periodic in P.
+    const hills = Array.from({ length: 9 }, () => ({
+      ...wave(1.5, 4.5),
+      w: 0.5 + rand() * 0.6,
+    }));
+    const wiggle = Array.from({ length: 8 }, () => ({
+      ...wave(6, 13),
+      w: 0.06 + rand() * 0.08,
+    }));
+    // Hue: a slow separate field picks blue / purple / pink regions.
+    const hue = Array.from({ length: 3 }, () => ({ ...wave(1, 2), w: 1 }));
+    const sum = (ws: typeof hills, x: number, y: number) => {
+      let v = 0;
+      for (const w of ws)
+        v +=
+          w.w *
+          Math.sin((2 * Math.PI * (w.fx * w.sx * x + w.fy * y)) / P + w.ph);
+      return v;
+    };
+    const field = (x: number, y: number) =>
+      sum(hills, x, y) + sum(wiggle, x, y);
+    const STEP = 0.32;
+    const blue = hex("#4f6dff");
+    const violet = hex("#a24dff");
+    const pink = hex("#ff3fa4");
+    const lineColor = (x: number, y: number): RGB => {
+      const h = clamp((sum(hue, x, y) / 1.8 + 1) / 2);
+      return h < 0.5
+        ? mixc(blue, violet, h * 2)
+        : mixc(violet, pink, (h - 0.5) * 2);
+    };
+    const lines = new Tile(P).paint((x, y) => {
+      const v = field(x, y);
+      const gx = field(x + 0.5, y) - field(x - 0.5, y) || 1e-6;
+      const gy = field(x, y + 0.5) - field(x, y - 0.5) || 1e-6;
+      const g = Math.hypot(gx, gy);
+      const k = Math.round(v / STEP);
+      const d = Math.abs(v - k * STEP) / g;
+      const major = mod(k, 4) === 0;
+      const c = cover(d - (major ? 1.0 : 0.45));
+      if (c <= 0) return null;
+      return [...lineColor(x, y), (major ? 1 : 0.8) * c];
     }, 2);
-    // Gold sparks on a sparse grid, offset from the chevron tips.
-    const sparks = [
-      [0, 42],
-      [64, 106],
-      [96, 10],
-      [32, 74],
-    ];
-    const glow = new Tile(P).paint((x, y) => {
-      let best = 0;
-      for (const [cx, cy] of sparks) {
-        const dx = Math.abs(wrapD(x - cx, P));
-        const dy = Math.abs(wrapD(y - cy, P));
-        // A four-point star: thin along both axes, fading with distance.
-        const star = Math.min(dx * 3.2 + dy, dy * 3.2 + dx) - 7;
-        best = Math.max(best, cover(star));
-      }
-      return best > 0 ? rgba("#ffd66b", best) : null;
-    }, 3);
-    t.over(glow.blur(2), 0.6);
-    t.over(glow);
+    // Opaque ground: the game mixes the player colour in by (1 - alpha), so
+    // at 1 the skin looks the same for every player, as the previews show.
+    t.fill(rgba("#14062e", 1));
+    t.over(lines.blur(2.5), 0.45);
+    t.over(lines);
   },
 };
 
