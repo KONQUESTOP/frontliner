@@ -69,17 +69,22 @@ export function lobbyCountdownMs(
     : 5_000;
 }
 /**
- * The free plan's 100k DO requests a day; new public lobbies stop at 80%
- * (§12.4). Incoming WebSocket messages bill 20:1.
+ * Owner's spending limit (2026-12-01): about $5 a month on top of the
+ * Workers Paid plan. New public lobbies stop at BUDGET_STOP_FRACTION of
+ * these daily figures, so a month at the cap every day stays near $5:
+ * - requests: 300k/day x 0.97 x 30 = ~8.7M a month, 1M included, the rest
+ *   at $0.15 per million = ~$1.2 (incoming WebSocket messages bill 20:1);
+ * - duration: DAILY_ROOM_SECONDS_BUDGET below, ~$3.6.
  */
-export const DAILY_REQUEST_BUDGET = 100_000;
+export const DAILY_REQUEST_BUDGET = 300_000;
 export const BUDGET_STOP_FRACTION = 0.97;
 /**
- * The free plan's 13,000 GB-s of DO duration a day, in room-seconds at the
- * billed 128 MB. A started game never hibernates (1 s interval, live
- * sockets), so its wall-clock time is what runs out first.
+ * Game-room seconds a day at the billed 128 MB (a started game never
+ * hibernates, so its wall-clock time is what costs). 185k x 0.97 x 0.128 GB
+ * x 30 = ~690k GB-s a month; 400k included, the rest at $12.50 per million
+ * GB-s = ~$3.6. With the request cap: ~$5 a month over the plan at most.
  */
-export const DAILY_ROOM_SECONDS_BUDGET = 100_000;
+export const DAILY_ROOM_SECONDS_BUDGET = 185_000;
 /** Live rooms one account may have created (a lobby plus a running game). */
 export const MAX_ROOMS_PER_CREATOR = 2;
 /**
