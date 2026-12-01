@@ -58,7 +58,7 @@ export const ROSTER: ReadonlyArray<
     clanTag: null,
     flag: "country:br",
   },
-  // Spares for --bots > 5.
+  // Spares for --bots > 5 (the live run plays all ten).
   { key: "lowtide", username: "lowtide", clanTag: null, flag: "country:nl" },
   {
     key: "pixelgeneral",
@@ -67,6 +67,13 @@ export const ROSTER: ReadonlyArray<
     flag: "country:us",
   },
   { key: "fjordkid", username: "fjordkid", clanTag: null, flag: "country:se" },
+  {
+    key: "dunecaller",
+    username: "DuneCaller",
+    clanTag: null,
+    flag: "country:es",
+  },
+  { key: "ashgrove", username: "ashgrove", clanTag: null, flag: "country:au" },
 ];
 
 function identityPath(key: string): string {

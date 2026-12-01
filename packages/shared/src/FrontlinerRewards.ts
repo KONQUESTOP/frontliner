@@ -46,6 +46,9 @@ export const PASS_LEGENDARY_LEVEL = 100;
 export const BP_XP_PER_LEVEL = 1000;
 /** Battle-pass XP one account can earn per UTC day. */
 export const BP_DAILY_XP_CAP = 1500;
+/** Battle-pass XP for finishing a game, and for winning one. */
+export const BP_XP_PER_GAME = 100;
+export const BP_XP_PER_WIN = 300;
 
 export type PassReward =
   | { type: "caps"; amount: number }
@@ -167,17 +170,17 @@ export function xpIntoLevel(
 }
 
 /**
- * Battle-pass XP for one ingested game, before the daily cap: 100 for
- * playing, +150 for a win, +10 per full minute up to +100. Private lobbies
- * earn half (rounded down).
+ * Battle-pass XP for one ingested game, before the daily cap: a flat
+ * BP_XP_PER_GAME for playing, BP_XP_PER_WIN for winning (instead of, not on
+ * top of), whatever the length (owner's rule, 2026-11-30). Private lobbies
+ * earn half (rounded down). `durationS` is kept for the callers.
  */
 export function gameBattlePassXp(args: {
   won: boolean;
   durationS: number;
   privateLobby: boolean;
 }): number {
-  const minutes = Math.floor(Math.max(0, args.durationS) / 60);
-  const base = 100 + (args.won ? 150 : 0) + Math.min(10 * minutes, 100);
+  const base = args.won ? BP_XP_PER_WIN : BP_XP_PER_GAME;
   return args.privateLobby ? Math.floor(base / 2) : base;
 }
 

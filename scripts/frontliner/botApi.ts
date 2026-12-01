@@ -12,8 +12,8 @@ export const ORIGIN = (
   process.env.FRONTLINER_ORIGIN ?? "https://frontliner.konquest.workers.dev"
 ).replace(/\/+$/, "");
 
-/** The five bots the runner plays by default (bots/identities.ts ROSTER). */
-export const BOT_KEYS = ROSTER.slice(0, 5).map((r) => r.key);
+/** Every roster bot (bots/identities.ts ROSTER) gets an account and tokens. */
+export const BOT_KEYS = ROSTER.map((r) => r.key);
 
 export function adminKey(): string {
   const env = process.env.FRONTLINER_ADMIN_KEY?.trim();

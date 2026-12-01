@@ -190,16 +190,9 @@ export function xpRules() {
     durationS: 0,
     privateLobby: false,
   });
-  // Long enough that the time bonus is at its cap.
-  const long = gameBattlePassXp({
-    won: false,
-    durationS: 24 * 3600,
-    privateLobby: false,
-  });
   return {
     perGame: base,
-    winBonus: won - base,
-    timeBonusMax: long - base,
+    perWin: won,
     perLevel: BP_XP_PER_LEVEL,
     dailyCap: BP_DAILY_XP_CAP,
   };

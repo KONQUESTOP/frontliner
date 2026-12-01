@@ -19,6 +19,8 @@ import type {
 import { PENDING_VERIFICATION_REASON } from "@openfront/shared/FrontlinerApiSchemas";
 import {
   BP_MAX_LEVEL,
+  BP_XP_PER_GAME,
+  BP_XP_PER_WIN,
   levelForXp,
   xpIntoLevel,
 } from "@openfront/shared/FrontlinerRewards";
@@ -368,9 +370,9 @@ export async function myGameXp(
   };
   const before = position(xp.b);
   const after = position(xp.b + xp.a);
-  const minutes = Math.floor(xp.d / 60);
-  const time = Math.min(10 * minutes, 100);
-  const win = xp.won === 1 ? 150 : 0;
+  // Flat XP: BP_XP_PER_GAME to play, BP_XP_PER_WIN in all for a win.
+  const time = 0;
+  const win = xp.won === 1 ? BP_XP_PER_WIN - BP_XP_PER_GAME : 0;
   const levelsReached = [];
   for (let l = before.level + 1; l <= after.level; l++) {
     levelsReached.push({ prestige: 0, level: l });
@@ -380,13 +382,13 @@ export async function myGameXp(
     eligible: true,
     breakdown: {
       leftEarly: false,
-      played: 100,
+      played: BP_XP_PER_GAME,
       time,
       placement: 0,
       win,
       firstGame: 0,
       feats: 0,
-      subtotal: 100 + time + win,
+      subtotal: BP_XP_PER_GAME + time + win,
       gamePermille: xp.p === 1 ? 500 : 1000,
       subscriberPermille: 1000,
       total: xp.a,

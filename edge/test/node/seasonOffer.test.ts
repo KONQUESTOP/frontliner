@@ -121,8 +121,7 @@ describe("seasonOffer", () => {
     expect(nextTicketLevel("free", "common", 90)).toBe(0);
     expect(xpRules()).toMatchObject({
       perGame: 100,
-      winBonus: 150,
-      timeBonusMax: 100,
+      perWin: 300,
     });
   });
 

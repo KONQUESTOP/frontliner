@@ -132,16 +132,16 @@ describe("reward tables match the client", () => {
     ).toBe(100);
     expect(
       gameBattlePassXp({ won: true, durationS: 59, privateLobby: false }),
-    ).toBe(250);
+    ).toBe(300);
     expect(
       gameBattlePassXp({ won: true, durationS: 3600, privateLobby: false }),
-    ).toBe(350);
+    ).toBe(300);
     expect(
       gameBattlePassXp({ won: true, durationS: 3600, privateLobby: true }),
-    ).toBe(175);
-    expect(
-      gameBattlePassXp({ won: false, durationS: 330, privateLobby: false }),
     ).toBe(150);
+    expect(
+      gameBattlePassXp({ won: false, durationS: 3600, privateLobby: false }),
+    ).toBe(100);
     expect(gameRankedXp({ won: true, durationS: 299 })).toBe(300);
     expect(gameRankedXp({ won: false, durationS: 300 })).toBe(150);
   });

@@ -341,7 +341,7 @@
     "help_title": "How the Battle Pass works",
     "help_sub": "Play, level up, claim rewards. Here's the short version.",
     "help_xp_title": "Play games, earn XP",
-    "help_xp_body": "Every game you finish gives {game} XP. A win adds {win}, and longer games add up to {time} more. Every {level} XP is a new level, up to {cap} XP a day. Private lobbies give half.",
+    "help_xp_body_flat": "Every game you finish gives {game} XP, and every win gives {win} XP. Every {level} XP is a new level, up to {cap} XP a day. Private lobbies give half.",
     "help_passes_title": "Two reward rows",
     "help_passes_body": "Every level has a reward on the Free Pass, open to everyone, and one on the Frontliner Pass. The Frontliner Pass pays more CAPS, twice the tickets, and the legendary {name} skin at level {level}.",
     "help_passes_plutonium": "Some levels on both rows also pay Plutonium for the Store.",

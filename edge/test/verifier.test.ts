@@ -117,7 +117,7 @@ describe("POST /verifier/result", () => {
     expect(body.struck).toEqual([b.id]);
     expect((await stats(a.id, "1v1"))!.wins).toBe(1);
     expect((await stats(b.id, "1v1"))!.losses).toBe(1);
-    expect((await bpXp(a.id))!.xp).toBe(350);
+    expect((await bpXp(a.id))!.xp).toBe(300); // a win
     expect(await user(b.id)).toEqual({ role: "user", strikes: 1 });
     expect((await user(a.id))!.strikes).toBe(0);
     const row = await env.DB.prepare(

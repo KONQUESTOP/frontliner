@@ -6,7 +6,11 @@ import {
   HumansVsNations,
 } from "@openfront/engine-api/game/GameTypes";
 import { GameXpResponseSchema } from "@openfront/shared/ApiSchemas";
-import { BP_DAILY_XP_CAP } from "@openfront/shared/FrontlinerRewards";
+import {
+  BP_DAILY_XP_CAP,
+  BP_XP_PER_GAME,
+  BP_XP_PER_WIN,
+} from "@openfront/shared/FrontlinerRewards";
 import {
   WIN_CAPS,
   WIN_CAPS_RANKED,
@@ -64,7 +68,7 @@ describe("ingest idempotency", () => {
     expect(results.filter((r) => r.status === "stored")).toHaveLength(1);
     expect((await stats(b.id, "ffa"))!.wins).toBe(1);
     expect((await stats(a.id, "ffa"))!.losses).toBe(1);
-    expect((await bpXp(b.id))!.xp).toBe(100 + 150 + 100);
+    expect((await bpXp(b.id))!.xp).toBe(BP_XP_PER_WIN);
   });
 });
 
@@ -189,7 +193,7 @@ describe("winners and ratings", () => {
     for (const u of us) {
       const s = (await stats(u.id, "ffa"))!;
       expect([s.wins, s.losses, s.elo]).toEqual([0, 1, 1000]);
-      expect((await bpXp(u.id))!.xp).toBe(200); // 100 played + 100 time, no win
+      expect((await bpXp(u.id))!.xp).toBe(BP_XP_PER_GAME); // played, no win
     }
     const won = await env.DB.prepare(
       `SELECT sum(won) AS w FROM game_players WHERE game_id = ?`,
@@ -212,14 +216,14 @@ describe("winners and ratings", () => {
     });
     expect(res).toMatchObject({ bucket: "hvn", applied: true });
     expect(await stats(a.id, "ffa")).toBeNull();
-    expect((await bpXp(a.id))!.xp).toBe(350);
+    expect((await bpXp(a.id))!.xp).toBe(BP_XP_PER_WIN);
 
     await ingest({
       gameType: GameType.Private,
       players: [{ user: c }, { user: d }],
       winner: 0,
     });
-    expect((await bpXp(c.id))!.xp).toBe(175); // floor(350 / 2)
+    expect((await bpXp(c.id))!.xp).toBe(BP_XP_PER_WIN / 2);
     expect(await stats(c.id, "ffa")).toBeNull();
   });
 });
@@ -317,13 +321,13 @@ describe("battle-pass XP", () => {
   it("the daily cap holds across games", async () => {
     const [a, b] = await users(2);
     for (let i = 0; i < 6; i++) {
-      // 350 XP per win
+      // 300 XP per win: the 1,500 cap stops the sixth
       await ingest({ players: [{ user: a }, { user: b }], winner: 0 });
     }
     const x = (await bpXp(a.id))!;
     expect(x.xp).toBe(BP_DAILY_XP_CAP);
     expect(x.xp_today).toBe(BP_DAILY_XP_CAP);
-    expect((await bpXp(b.id))!.xp).toBe(6 * 200);
+    expect((await bpXp(b.id))!.xp).toBe(6 * BP_XP_PER_GAME);
     // The cap resets on a new UTC day.
     const tomorrow = Date.now() + 86_400_000;
     const g = buildGame(
@@ -332,8 +336,8 @@ describe("battle-pass XP", () => {
     );
     await ingestGameRecord(env.DB, g.record, g.opts);
     const y = (await bpXp(a.id))!;
-    expect(y.xp).toBe(BP_DAILY_XP_CAP + 350);
-    expect(y.xp_today).toBe(350);
+    expect(y.xp).toBe(BP_DAILY_XP_CAP + BP_XP_PER_WIN);
+    expect(y.xp_today).toBe(BP_XP_PER_WIN);
   });
 
   it("/users/@me/xp/:gameId reports the breakdown, capped total and levels", async () => {
@@ -358,8 +362,8 @@ describe("battle-pass XP", () => {
       eligible: true,
       breakdown: {
         played: 100,
-        win: 150,
-        time: 50,
+        win: 200,
+        time: 0,
         total: 300,
         gamePermille: 1000,
       },

@@ -1430,10 +1430,9 @@ export class BattlePassLab extends LitElement {
             <div>
               <h4>${t("help_xp_title")}</h4>
               <p>
-                ${t("help_xp_body", {
+                ${t("help_xp_body_flat", {
                   game: xp.perGame,
-                  win: xp.winBonus,
-                  time: xp.timeBonusMax,
+                  win: xp.perWin,
                   level: xp.perLevel.toLocaleString(),
                   cap: xp.dailyCap.toLocaleString(),
                 })}
