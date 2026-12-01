@@ -65,7 +65,7 @@ export function lobbyCountdownMs(env: Pick<Env, "GAME_ENV">): number {
  * (§12.4). Incoming WebSocket messages bill 20:1.
  */
 export const DAILY_REQUEST_BUDGET = 100_000;
-export const BUDGET_STOP_FRACTION = 0.8;
+export const BUDGET_STOP_FRACTION = 0.97;
 /**
  * The free plan's 13,000 GB-s of DO duration a day, in room-seconds at the
  * billed 128 MB. A started game never hibernates (1 s interval, live
