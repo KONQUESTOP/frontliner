@@ -201,8 +201,8 @@ export const BRACKET: Bracket = {
       done: false,
       // Not on the organiser's website yet: entrants from the organiser's
       // Discord announcement of 28 November. GER sits out round 1 (penalty).
-      // Bears is left out: it went directly to the Grand Final (owner).
-      entrants: ["ROYS", "YOR", "ATR", "LBU", "CYN", "NIMP", "GER"],
+      // NKVD is left out: it went directly to the Grand Final (owner).
+      entrants: ["ROYS", "YOR", "Bears", "ATR", "LBU", "CYN", "NIMP", "GER"],
       // The website shows Exl and PL as Contender Qualifier winners and Duck
       // as an Elite Bracket non-winner, but the announcement leaves them out.
       disputed: ["Exl", "PL", "Duck"],
@@ -240,10 +240,10 @@ export const BRACKET: Bracket = {
     },
   },
   slots: {
-    // The owner (the organiser) confirmed Bears as the only team qualified
-    // directly for the Grand Final. His word overrides the website, which
-    // showed NKVD here.
-    EMEA1: { region: "emea", team: "Bears", from: "emea_elite" },
+    // The owner (the organiser) confirmed NKVD, the Elite Bracket winner, as
+    // the team qualified directly for the Grand Final; Bears plays the
+    // Contender Final.
+    EMEA1: { region: "emea", team: "NKVD", from: "emea_elite" },
     EMEA2: { region: "emea", team: null, from: "emea_cf" },
     EMEA3: { region: "emea", team: null, from: "emea_cf" },
     NA1: { region: "na", team: "MH", from: "na_regional" },
@@ -255,8 +255,6 @@ export const BRACKET: Bracket = {
   grandFinal: ["EMEA1", "EMEA2", "APAC1", "IR"],
   grandFinalStage: "stage_grand_final",
   champion: null,
-  // Still in; the organiser has not confirmed NKVD's next stage yet.
-  nextTbc: ["NKVD"],
 };
 
 // --- Results ----------------------------------------------------------------
