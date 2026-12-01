@@ -726,13 +726,16 @@
       rel="noopener"
       data-i18n-title="main.beta_feedback_title"
       data-i18n-aria-label="main.beta_feedback_title"
-      class="hidden! no-game-portal in-[.in-game]:hidden in-[.page-open]:hidden fixed bottom-3 left-3 z-[250] flex items-center gap-2 rounded-full border border-white/15 bg-black/70 backdrop-blur-sm px-3 py-1.5 text-xs font-semibold text-white shadow-lg hover:bg-[#5865F2] transition-colors"
+      class="beta-badge hidden! no-game-portal in-[.in-game]:hidden in-[.page-open]:hidden fixed bottom-4 left-4 z-[250] flex items-center gap-3 rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 no-underline"
     >
       <span
-        class="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold tracking-wider text-black"
+        class="relative text-sm sm:text-base font-black tracking-[0.18em] drop-shadow-[0_1px_0_rgba(255,255,255,0.5)]"
         data-i18n="main.beta_phase"
       ></span>
-      <span data-i18n="main.beta_feedback"></span>
+      <span
+        class="relative rounded-full bg-black/80 px-3 py-1 text-xs sm:text-sm font-bold text-amber-200"
+        data-i18n="main.beta_feedback"
+      ></span>
     </a>
 
     <script type="module" src="/src/client/Main.ts"></script>

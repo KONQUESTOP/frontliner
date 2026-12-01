@@ -101,13 +101,49 @@
   inset: 4px;
 }
 .navhud-brand img {
-  filter: drop-shadow(0 0 8px rgb(var(--hud) / 0.45));
+  filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.6))
+    drop-shadow(0 0 6px rgb(var(--hud) / 0.22));
 }
 .navhud-version {
   font-family:
     ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   letter-spacing: 0.14em;
   font-size: 11px;
+}
+/* Frontliner: the gold, shining BETA PHASE label under the logo. */
+.navhud-version.navhud-beta {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  background: linear-gradient(
+    100deg,
+    #b8860b 0%,
+    #ffd76a 30%,
+    #fff6cf 45%,
+    #ffd76a 60%,
+    #c8961e 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 6px rgb(255 200 60 / 0.55));
+  animation: navhud-beta-shine 3.2s ease-in-out infinite;
+}
+@keyframes navhud-beta-shine {
+  0% {
+    background-position: 100% 0;
+  }
+  60%,
+  100% {
+    background-position: 0% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .navhud-version.navhud-beta {
+    animation: none;
+  }
 }
 .navhud-src:focus-visible {
   outline: 1px solid rgb(var(--hud));
@@ -350,7 +386,8 @@
   box-shadow: 0 0 8px rgb(var(--hud) / 0.6);
 }
 .navhud-mbar .navhud-mlogo {
-  filter: drop-shadow(0 0 6px rgb(var(--hud) / 0.5));
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.6))
+    drop-shadow(0 0 5px rgb(var(--hud) / 0.22));
 }
 /* The hamburger and the account trigger as small chamfered keys. */
 .navhud-mbar :is(#hamburger-btn, [data-account-trigger]) {

@@ -1,17 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1364 259">
-  <!-- Placeholder Frontliner wordmark; swap for the final logo. -->
-  <text
-    x="682"
-    y="200"
-    text-anchor="middle"
-    textLength="1320"
-    lengthAdjust="spacingAndGlyphs"
-    font-family="Arial Black, Arial, Helvetica, sans-serif"
-    font-weight="900"
-    font-size="230"
-    fill="#0068a4"
-    stroke="#7fd0ff"
-    stroke-width="6"
-    paint-order="stroke"
-  >FRONTLINER</text>
+  <!-- Frontliner wordmark: a cool metallic blue, no light outline (it showed
+       as a white fringe when zoomed in), a thin dark edge for crispness. -->
+  <defs>
+    <linearGradient id="fl-fill" gradientUnits="userSpaceOnUse" x1="0" y1="40" x2="0" y2="205">
+      <stop offset="0" stop-color="#bfeaff"/>
+      <stop offset="0.42" stop-color="#3fa9f5"/>
+      <stop offset="0.58" stop-color="#1477c9"/>
+      <stop offset="1" stop-color="#0a4f8f"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(700 0) skewX(-8) scale(0.78 1) translate(-682 0)">
+    <text
+      x="682"
+      y="200"
+      text-anchor="middle"
+      font-family="Arial Black, Arial, Helvetica, sans-serif"
+      font-weight="900"
+      font-size="230"
+      fill="url(#fl-fill)"
+      stroke="#04223d"
+      stroke-width="3"
+      stroke-linejoin="round"
+      paint-order="stroke"
+    >FRONTLINER</text>
+  </g>
 </svg>

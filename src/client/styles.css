@@ -253,6 +253,77 @@ body.page-open {
   display: block !important;
 }
 
+/* Frontliner: the bottom-left BETA PHASE badge (index.html #beta-badge):
+   gold, glowing, with a light sweep so it gets noticed. */
+.beta-badge {
+  background: linear-gradient(
+    135deg,
+    #7a5200,
+    #f5b82e 35%,
+    #ffe9a3 50%,
+    #f5b82e 65%,
+    #8a5d00
+  );
+  background-size: 200% 200%;
+  border: 1.5px solid #ffe08a;
+  color: #2a1a00;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.35),
+    0 0 18px rgb(255 196 50 / 0.55),
+    0 6px 20px rgb(0 0 0 / 0.45);
+  overflow: hidden;
+  animation: beta-badge-glow 2.6s ease-in-out infinite;
+  transition: transform 150ms ease;
+}
+.beta-badge:hover {
+  transform: translateY(-2px) scale(1.04);
+}
+.beta-badge::after {
+  content: "";
+  position: absolute;
+  inset: -20% auto -20% 0;
+  width: 40%;
+  background: linear-gradient(
+    100deg,
+    rgb(255 255 255 / 0),
+    rgb(255 255 255 / 0.75),
+    rgb(255 255 255 / 0)
+  );
+  transform: translateX(-150%) skewX(-18deg);
+  animation: beta-badge-sweep 3.4s ease-in-out 1s infinite;
+  pointer-events: none;
+}
+@keyframes beta-badge-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px rgb(0 0 0 / 0.35),
+      0 0 14px rgb(255 196 50 / 0.45),
+      0 6px 20px rgb(0 0 0 / 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgb(0 0 0 / 0.35),
+      0 0 30px rgb(255 206 70 / 0.85),
+      0 6px 20px rgb(0 0 0 / 0.45);
+  }
+}
+@keyframes beta-badge-sweep {
+  0% {
+    transform: translateX(-150%) skewX(-18deg);
+  }
+  45%,
+  100% {
+    transform: translateX(350%) skewX(-18deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .beta-badge,
+  .beta-badge::after {
+    animation: none;
+  }
+}
+
 .start-game-button {
   width: 100%;
   max-width: 300px;

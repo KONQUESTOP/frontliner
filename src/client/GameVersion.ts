@@ -90,10 +90,17 @@ const NAV_VERSION_SELECTOR = "#game-version, .game-version-display";
  */
 export function renderNavVersion(root: ParentNode = document): number {
   const elements = root.querySelectorAll(NAV_VERSION_SELECTOR);
-  const label = taggedGameVersion(version);
+  // Frontliner: an untagged build (the "x.xx.xx" placeholder) shows the gold
+  // BETA PHASE label instead; data-i18n lets LangSelector translate it.
+  const beta = !VERSION_RE.test(version.trim());
+  const label = beta ? "BETA PHASE" : taggedGameVersion(version);
   elements.forEach((el) => {
     (el as HTMLElement).style.fontFamily = "Inter, sans-serif";
     el.textContent = label;
+    if (beta) {
+      el.setAttribute("data-i18n", "main.beta_phase");
+      el.classList.add("navhud-beta");
+    }
   });
   return elements.length;
 }
