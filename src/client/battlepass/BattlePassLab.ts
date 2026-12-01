@@ -659,6 +659,7 @@ export class BattlePassLab extends LitElement {
       passLevel: testState.level,
       passPremium: testState.hasPremium,
       rankedLevel: 0,
+      ownedSkins: [...testState.owned.keys()],
     });
   }
 
@@ -1518,6 +1519,7 @@ export class BattlePassLab extends LitElement {
 
   /** Where a skin comes from, as the preview says it. */
   private skinSource(skin: TestSkin): string {
+    if (skin.exclusive) return t("source_beta_exclusive");
     if (skin.rarity === "legendary") return t("source_legendary");
     if (skin.rarity === "epic") return t("source_epic");
     const parts: string[] = [];

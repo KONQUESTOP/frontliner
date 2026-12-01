@@ -161,6 +161,7 @@ interface Focus {
 export function skinSources(id: string): string[] {
   const s = catalogSkin(id);
   if (!s) return [];
+  if (s.exclusive) return [t("src_beta_exclusive")];
   const store = isStoreSkin(id) ? [t("src_store")] : [];
   if (s.rarity === "legendary")
     return [
@@ -202,6 +203,8 @@ export function extraSourceLine(e: CatalogExtra): string {
       return t("src_ranked_level", { level: s.level });
     case "soon":
       return t("src_soon");
+    case "exclusive":
+      return t("src_beta_exclusive");
   }
 }
 
@@ -320,6 +323,7 @@ export class InventoryModal extends BaseModal {
         passLevel: testState.level,
         passPremium: testState.hasPremium,
         rankedLevel: 0,
+        ownedSkins: [...testState.owned.keys()],
       });
     }
     return this.flares().includes(extraFlare(e));

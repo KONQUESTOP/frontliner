@@ -11,6 +11,7 @@ import {
   findEffectForSlot,
 } from "@openfront/shared/CosmeticSchemas";
 import {
+  BETA_SKIN_ID,
   catalogSkin,
   CRATE_KINDS,
   cratePoolSkins,
@@ -19,8 +20,11 @@ import {
   LEGENDARY_SKIN_ID,
   RANKED_EPIC_SKIN_ID,
   type SkinRarity,
+  skinFlare,
+  storeEligibleSkins,
 } from "@openfront/shared/FrontlinerCatalog";
 import {
+  BETA_CROWN_ID,
   EXTRA_KINDS,
   extraCosmeticEntries,
   extraFlare,
@@ -49,6 +53,7 @@ import {
   rollCrateOutcome,
   RANKED_COMMON_SKINS,
 } from "@openfront/shared/FrontlinerRewards";
+import { isStoreSkin } from "@openfront/shared/FrontlinerStore";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -201,14 +206,34 @@ describe("skin textures", () => {
 });
 
 describe("catalog size", () => {
-  it("is exactly 10 common, 10 rare, 1 epic and 1 legendary", () => {
+  it("is exactly 10 common, 10 rare, 1 epic and 1 legendary, plus the exclusive beta skin", () => {
     const count = (r: SkinRarity) =>
-      FRONTLINER_SKINS.filter((s) => s.active && s.rarity === r).length;
+      FRONTLINER_SKINS.filter((s) => s.active && !s.exclusive && s.rarity === r)
+        .length;
     expect(count("common")).toBe(10);
     expect(count("rare")).toBe(10);
     expect(count("epic")).toBe(1);
     expect(count("legendary")).toBe(1);
-    expect(new Set(FRONTLINER_SKINS.map((s) => s.id)).size).toBe(22);
+    expect(
+      FRONTLINER_SKINS.filter((s) => s.exclusive).map((s) => s.id),
+    ).toEqual([BETA_SKIN_ID]);
+    expect(new Set(FRONTLINER_SKINS.map((s) => s.id)).size).toBe(23);
+  });
+
+  it("never drops, sells or awards the exclusive beta skin", () => {
+    const beta = catalogSkin(BETA_SKIN_ID)!;
+    expect(beta.exclusive).toBe(true);
+    expect(beta.cratePool).toBeNull();
+    expect(beta.rankedOnly).toBe(false);
+    for (const kind of CRATE_KINDS)
+      expect(cratePoolSkins(kind).map((s) => s.id)).not.toContain(BETA_SKIN_ID);
+    for (const r of ["common", "rare", "epic", "legendary"] as const)
+      expect(storeEligibleSkins(r).map((s) => s.id)).not.toContain(
+        BETA_SKIN_ID,
+      );
+    expect(isStoreSkin(BETA_SKIN_ID)).toBe(false);
+    // The crates' 1% bonus rolls stay the fixed epic and legendary.
+    expect(RANKED_EPIC_SKIN_ID).toBe(EPIC_SKIN_ID);
   });
 
   it("maps the 9 ranked commons onto distinct catalog commons", () => {
@@ -222,9 +247,9 @@ describe("prototype flags, crowns and effects", () => {
   const none = { passLevel: 0, passPremium: false, rankedLevel: 0 };
   const max = { passLevel: 100, passPremium: true, rankedLevel: 100 };
 
-  it("has 6 flags, 4 crowns and 6 effects with art on disk", () => {
+  it("has 6 flags, 5 crowns and 6 effects with art on disk", () => {
     expect(extrasOfKind("flag")).toHaveLength(6);
-    expect(extrasOfKind("crown")).toHaveLength(4);
+    expect(extrasOfKind("crown")).toHaveLength(5);
     expect(extrasOfKind("effect")).toHaveLength(6);
     for (const kind of EXTRA_KINDS) {
       // At least one free common per kind, so equipping can be tried.
@@ -244,7 +269,7 @@ describe("prototype flags, crowns and effects", () => {
   it("follows the skin tier rules", () => {
     for (const e of FRONTLINER_EXTRAS) {
       const s = e.source;
-      if (s.type === "soon") continue;
+      if (s.type === "soon" || s.type === "exclusive") continue;
       // Epic: ranked level 100 or the Frontliner Pass, never the Free Pass.
       if (e.rarity === "epic" && s.type === "pass")
         expect(s.premium, e.id).toBe(true);
@@ -259,9 +284,11 @@ describe("prototype flags, crowns and effects", () => {
     const free = FRONTLINER_EXTRAS.filter((e) => e.source.type === "free");
     expect(ownedExtraFlares(none)).toEqual(free.map(extraFlare));
     for (const e of free) expect(isFreeExtra(e.kind, e.id)).toBe(true);
-    // Everything obtainable at max progress; "soon" items never.
+    // Everything obtainable at max progress; "soon" and exclusive items never.
     expect(ownedExtraFlares(max)).toEqual(
-      FRONTLINER_EXTRAS.filter((e) => e.source.type !== "soon").map(extraFlare),
+      FRONTLINER_EXTRAS.filter(
+        (e) => e.source.type !== "soon" && e.source.type !== "exclusive",
+      ).map(extraFlare),
     );
     const sovereign = FRONTLINER_EXTRAS.find((e) => e.id === "flag_sovereign")!;
     // The legendary needs the premium pass at level 100.
@@ -269,6 +296,25 @@ describe("prototype flags, crowns and effects", () => {
       false,
     );
     expect(extraUnlocked(sovereign, { ...max, passLevel: 99 })).toBe(false);
+  });
+
+  it("gives the Beta crown only with the exclusive beta skin", () => {
+    const crown = FRONTLINER_EXTRAS.find((e) => e.id === BETA_CROWN_ID)!;
+    expect(crown.kind).toBe("crown");
+    expect(crown.source).toEqual({ type: "exclusive", skin: BETA_SKIN_ID });
+    expect(isFreeExtra("crown", BETA_CROWN_ID)).toBe(false);
+    const flare = extraFlare(crown);
+    expect(ownedExtraFlares(max)).not.toContain(flare);
+    expect(
+      ownedExtraFlares({
+        ...max,
+        ownedSkins: [EPIC_SKIN_ID, LEGENDARY_SKIN_ID],
+      }),
+    ).not.toContain(flare);
+    expect(ownedExtraFlares({ ...none, ownedSkins: [BETA_SKIN_ID] })).toContain(
+      flare,
+    );
+    expect(skinFlare(BETA_SKIN_ID)).toBe("skin:beta_tester");
   });
 
   it("puts bomb effects on both passes, the legendary at Frontliner 100", () => {

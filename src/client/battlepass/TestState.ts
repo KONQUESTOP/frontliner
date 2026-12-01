@@ -467,6 +467,7 @@ registerSandboxOwnership({
         passLevel: testState.level,
         passPremium: testState.hasPremium,
         rankedLevel: 0,
+        ownedSkins: [...testState.owned.keys()],
       })
     );
   },

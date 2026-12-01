@@ -717,14 +717,16 @@
     </script>
 
     <!-- Beta feedback badge: menus only. Hidden in game and inside game
-         portals (CrazyGames forbids outbound links). -->
+         portals (CrazyGames forbids outbound links). A click opens the beta
+         tester rewards popup (BetaBadge.ts); the link is the fallback. -->
     <a
+      id="beta-badge"
       href="https://discord.gg/uYB5fPg58"
       target="_blank"
       rel="noopener"
       data-i18n-title="main.beta_feedback_title"
       data-i18n-aria-label="main.beta_feedback_title"
-      class="no-game-portal in-[.in-game]:hidden in-[.page-open]:hidden fixed bottom-3 left-3 z-[250] flex items-center gap-2 rounded-full border border-white/15 bg-black/70 backdrop-blur-sm px-3 py-1.5 text-xs font-semibold text-white shadow-lg hover:bg-[#5865F2] transition-colors"
+      class="hidden! no-game-portal in-[.in-game]:hidden in-[.page-open]:hidden fixed bottom-3 left-3 z-[250] flex items-center gap-2 rounded-full border border-white/15 bg-black/70 backdrop-blur-sm px-3 py-1.5 text-xs font-semibold text-white shadow-lg hover:bg-[#5865F2] transition-colors"
     >
       <span
         class="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold tracking-wider text-black"

@@ -191,6 +191,10 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
           passLevel: bpLevel,
           passPremium: bpPremium,
           rankedLevel: rankedTrack.level,
+          // Exclusive items come with an owned skin (the Beta crown).
+          ownedSkins: (skins.results as Array<{ skin_id: string }>).map(
+            (s) => s.skin_id,
+          ),
         }),
       ],
       achievements: { singleplayerMap: [], player: [] },

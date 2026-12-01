@@ -214,5 +214,5 @@ export function offerPrice(
 /** True when `skinId` is a skin the store could ever sell. */
 export function isStoreSkin(skinId: string): boolean {
   const s = catalogSkin(skinId);
-  return s !== undefined && s.active && !s.rankedOnly;
+  return s !== undefined && s.active && !s.rankedOnly && !s.exclusive;
 }

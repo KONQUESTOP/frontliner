@@ -33,6 +33,8 @@ export interface TestSkin {
    * in a crate pool, so the crate odds stay exactly as shown.
    */
   rankedOnly?: boolean;
+  /** Unobtainable in game (the beta tester skin): in no crate or pass. */
+  exclusive?: boolean;
 }
 
 /** Accent per skin id, taken from each pattern's palette. */
@@ -66,6 +68,8 @@ const ACCENTS: Readonly<Record<string, string>> = {
   sovereign_aurum: "#b35cff", // Sovereign Aurum (RARITY_PALETTE.epic)
   // Legendary
   inferno_vanguard: "#ff7a1a", // Molten Core (RARITY_PALETTE.legendary)
+  // Exclusive
+  beta_tester: "#5865f2", // Beta Tester
 };
 
 /** Every catalog skin, in catalog order. */
@@ -75,6 +79,7 @@ export const TEST_SKINS: readonly TestSkin[] = FRONTLINER_SKINS.map((s) => ({
   rarity: s.rarity,
   accent: ACCENTS[s.id] ?? "#ffffff",
   ...(s.rankedOnly ? { rankedOnly: true } : {}),
+  ...(s.exclusive ? { exclusive: true } : {}),
 }));
 
 export function skinById(id: string): TestSkin | undefined {
@@ -85,12 +90,15 @@ export function skinById(id: string): TestSkin | undefined {
 export const LEGENDARY_SKIN_ID = CATALOG_LEGENDARY_SKIN_ID;
 
 /**
- * A crate's drop pool: the skins of that rarity, minus ranked-only ones.
+ * A crate's drop pool: the skins of that rarity, minus ranked-only and
+ * exclusive ones.
  * skinPool("epic") / skinPool("legendary") are the common / rare crate's 1%
  * bonus skin; no crate's own pool is epic or legendary.
  */
 export function skinPool(rarity: SkinRarity): readonly TestSkin[] {
-  return TEST_SKINS.filter((s) => s.rarity === rarity && !s.rankedOnly);
+  return TEST_SKINS.filter(
+    (s) => s.rarity === rarity && !s.rankedOnly && !s.exclusive,
+  );
 }
 
 /** Every skin of a rarity, ranked-only ones included (the Collection). */

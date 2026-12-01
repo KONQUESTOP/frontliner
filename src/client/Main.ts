@@ -192,16 +192,17 @@ import { tabAttention } from "./TabAttention";
 // The UsernameInput class is used as a type; retain this for registration.
 // oxlint-disable-next-line import/no-duplicates -- Required custom-element registration.
 import "./UsernameInput";
+import { installBetaBadge } from "./BetaBadge";
 import {
   promotionsPromptDue,
   promotionsPromptStringsReady,
 } from "./Promotions";
 import { UsernameInput } from "./UsernameInput";
-import { UserSettings } from "./UserSettings";
 import "./components/BannedModal";
 import "./components/DesktopStatusBar";
 import "./components/MarketingConsentToast";
 import "./components/PurchaseNudgeModal";
+import { UserSettings } from "./UserSettings";
 import {
   installCtrlWheelZoomBlocker,
   installDoubleTapZoomBlocker,
@@ -897,6 +898,8 @@ class Client {
     // The guest "Sign in and get 3,000 CAPS" prompt and the welcome-bonus
     // toast; listening before the first userMeResponse below.
     startWelcomePrompt();
+    // The BETA PHASE badge opens the beta tester rewards popup.
+    installBetaBadge();
 
     const onUserMe = async (userMeResponse: UserMeResponse | false) => {
       if (gamePortal.isOnGamePortal()) {

@@ -42,6 +42,11 @@ export interface CatalogSkin {
   url: string;
   /** False retires a skin: owners keep it, nothing new grants it. */
   active: boolean;
+  /**
+   * Unobtainable in game: in no crate, pass, store or track. Only the owner
+   * grants it (POST /papi/admin/grant, scripts/frontliner/grantBeta.ts).
+   */
+  exclusive: boolean;
 }
 
 /**
@@ -57,15 +62,24 @@ export const LEGENDARY_SKIN_ID = "inferno_vanguard";
 export const EPIC_SKIN_ID = "sovereign_aurum";
 /** The ranked level 100 reward: the epic. */
 export const RANKED_EPIC_SKIN_ID = EPIC_SKIN_ID;
+/**
+ * The beta tester skin: exclusive, granted by the owner to players who gave
+ * feedback during the beta. Owning it also unlocks the Beta crown
+ * (FrontlinerCosmetics.ts, BETA_CROWN_ID).
+ */
+export const BETA_SKIN_ID = "beta_tester";
 
 function skin(
   id: string,
   rarity: SkinRarity,
-  opts: { rankedOnly?: boolean } = {},
+  opts: { rankedOnly?: boolean; exclusive?: boolean } = {},
 ): CatalogSkin {
   const rankedOnly = opts.rankedOnly ?? false;
+  const exclusive = opts.exclusive ?? false;
   const cratePool: CratePool | null =
-    !rankedOnly && (rarity === "common" || rarity === "rare") ? rarity : null;
+    !rankedOnly && !exclusive && (rarity === "common" || rarity === "rare")
+      ? rarity
+      : null;
   // Epic and legendary skins are never in a crate's own pool: each drops only
   // through its crate's 1% bonus roll (FrontlinerRewards.crateBonusSkin).
   if (cratePool !== null && rarity !== "common" && rarity !== "rare")
@@ -78,6 +92,7 @@ function skin(
     cratePool,
     url: `/images/skins/test/${id}.png`,
     active: true,
+    exclusive,
   };
 }
 
@@ -115,6 +130,8 @@ export const FRONTLINER_SKINS: readonly CatalogSkin[] = [
   skin("dragon_scales", "rare"),
   skin("argyle_diamond", "rare"),
   skin("topo_contour", "rare"),
+  // Exclusive (appended): granted by the owner only, never dropped or sold.
+  skin(BETA_SKIN_ID, "epic", { exclusive: true }),
 ];
 
 const BY_ID: ReadonlyMap<string, CatalogSkin> = new Map(
@@ -133,16 +150,19 @@ export function isCatalogSkin(id: string | null | undefined): boolean {
 
 /** A crate's drop pool, in catalog order: its own rarity, no ranked-only skins. */
 export function cratePoolSkins(kind: CrateKind): readonly CatalogSkin[] {
-  return FRONTLINER_SKINS.filter((s) => s.active && s.cratePool === kind);
+  return FRONTLINER_SKINS.filter(
+    (s) => s.active && !s.exclusive && s.cratePool === kind,
+  );
 }
 
 /**
  * Skins the daily store rotation can offer (FrontlinerStore.ts): every active
- * skin except the ranked-only commons, which stay ranked rewards.
+ * skin except the ranked-only commons, which stay ranked rewards, and the
+ * exclusive skins, which are never sold.
  */
 export function storeEligibleSkins(rarity: SkinRarity): readonly CatalogSkin[] {
   return FRONTLINER_SKINS.filter(
-    (s) => s.active && !s.rankedOnly && s.rarity === rarity,
+    (s) => s.active && !s.rankedOnly && !s.exclusive && s.rarity === rarity,
   );
 }
 

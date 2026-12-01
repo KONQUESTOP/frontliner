@@ -11,6 +11,9 @@
 //   pass     Frontliner Pass level N this season (premium: the paid track)
 //   ranked   shared ranked track level N
 //   soon     not obtainable yet (shown locked as "Coming soon")
+//   exclusive  unobtainable in game: owned while the account owns a given
+//            exclusive skin, which only the owner grants (the Beta crown
+//            comes with the beta tester skin)
 //
 // Tier rules: legendary items come only from Frontliner Pass (premium) level
 // 100, like the legendary skin. Epic items come from ranked level 100 or from
@@ -28,7 +31,7 @@
 // hydrogen and MIRV warheads) for everyone, as FrontlinerEffects.ts describes.
 
 import type { Cosmetics } from "./CosmeticSchemas";
-import type { SkinRarity } from "./FrontlinerCatalog";
+import { BETA_SKIN_ID, type SkinRarity } from "./FrontlinerCatalog";
 import { effectCatalogEntries } from "./FrontlinerEffects";
 
 export type ExtraKind = "flag" | "crown" | "effect";
@@ -38,7 +41,9 @@ export type ExtraSource =
   | { type: "free" }
   | { type: "pass"; level: number; premium: boolean }
   | { type: "ranked"; level: number }
-  | { type: "soon" };
+  | { type: "soon" }
+  /** Unobtainable in game: owned while the account owns skin `skin`. */
+  | { type: "exclusive"; skin: string };
 
 export interface CatalogExtra {
   id: string;
@@ -56,6 +61,10 @@ const pass = (level: number, premium = false): ExtraSource => ({
   premium,
 });
 const ranked = (level: number): ExtraSource => ({ type: "ranked", level });
+const withSkin = (skin: string): ExtraSource => ({ type: "exclusive", skin });
+
+/** The beta tester crown: comes with the exclusive beta skin. */
+export const BETA_CROWN_ID = "crown_beta";
 
 function extra(
   kind: ExtraKind,
@@ -66,6 +75,7 @@ function extra(
   if (
     rarity === "epic" &&
     source.type !== "soon" &&
+    source.type !== "exclusive" &&
     !(source.type === "ranked" && source.level === 100) &&
     !(source.type === "pass" && source.premium)
   )
@@ -75,6 +85,7 @@ function extra(
   if (
     rarity === "legendary" &&
     source.type !== "soon" &&
+    source.type !== "exclusive" &&
     !(source.type === "pass" && source.premium && source.level === 100)
   )
     throw new Error(`${id}: legendary items come only from pass level 100`);
@@ -99,6 +110,7 @@ export const FRONTLINER_EXTRAS: readonly CatalogExtra[] = [
   extra("crown", "crown_silver", "rare", pass(50)),
   extra("crown", "crown_ember", "epic", ranked(100)),
   extra("crown", "crown_aurum", "legendary", pass(100, true)),
+  extra("crown", BETA_CROWN_ID, "epic", withSkin(BETA_SKIN_ID)),
   extra("effect", "effect_spark", "common", free),
   extra("effect", "effect_shockwave", "common", pass(17)),
   extra("effect", "effect_comet", "rare", pass(33)),
@@ -134,6 +146,8 @@ export interface ExtraProgress {
   passPremium: boolean;
   /** Shared ranked track level. */
   rankedLevel: number;
+  /** Skin ids the account owns; unlocks the "exclusive" items. */
+  ownedSkins?: readonly string[];
 }
 
 /** Whether progress unlocks an item (free items always). */
@@ -148,6 +162,8 @@ export function extraUnlocked(e: CatalogExtra, p: ExtraProgress): boolean {
       return p.rankedLevel >= s.level;
     case "soon":
       return false;
+    case "exclusive":
+      return p.ownedSkins?.includes(s.skin) ?? false;
   }
 }
 
