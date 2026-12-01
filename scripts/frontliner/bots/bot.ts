@@ -273,8 +273,16 @@ async function main(): Promise<void> {
         () => stopping,
       );
       const result = await session.run();
+      // A game that ran and was then cut off (a deploy restarting the room,
+      // a network drop) counts as played: ask for the next plan rather than
+      // looking for the same lobby type again, or the supervisor's rounds
+      // (FFA, ranked) never come round.
+      const played = result.ticks > 0;
       // A lobby that refused us or never started: keep looking.
-      if (result.outcome !== "rejected" && result.outcome !== "never_started")
+      if (
+        played ||
+        (result.outcome !== "rejected" && result.outcome !== "never_started")
+      )
         pendingPublic = false;
       release(lobby.gameID);
       log("info", "session ended", { ...result });
@@ -285,7 +293,10 @@ async function main(): Promise<void> {
       } else {
         failures = 0;
       }
-      if (result.outcome === "rejected" || result.outcome === "never_started") {
+      if (
+        !played &&
+        (result.outcome === "rejected" || result.outcome === "never_started")
+      ) {
         await sleepUnlessStopping(
           rand(5_000, 20_000) * Math.min(8, 2 ** failures),
         );

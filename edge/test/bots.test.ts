@@ -220,6 +220,52 @@ describe("credit and anti-alt exemptions apply to bots only", () => {
     expect(hs?.n).toBe(1);
   });
 
+  it("a bots-only game counts without a vote agreement (lone winner vote)", async () => {
+    const bots = await Promise.all([1, 2].map(() => newBot()));
+    const res = await ingest({
+      players: bots.map((b) => ({ user: b as never, ipGroup: "owner-24" })),
+      winner: 0,
+      statsAgreed: false,
+    });
+    expect(res.res).toMatchObject({ status: "stored", applied: true });
+    expect((await stats(bots[0].id, "ffa"))!.wins).toBe(1);
+    // The stored flag still says what the votes said.
+    const g = await env.DB.prepare(
+      `SELECT stats_agreed, applied FROM games WHERE game_id = ?`,
+    )
+      .bind(res.record.info.gameID)
+      .first<{ stats_agreed: number; applied: number }>();
+    expect(g).toEqual({ stats_agreed: 0, applied: 1 });
+  });
+
+  it("a bots-only ranked 1v1 counts too (the ranked leaderboard)", async () => {
+    const bots = await Promise.all([1, 2].map(() => newBot()));
+    const res = await ingest(
+      {
+        rankedType: "1v1",
+        players: bots.map((b) => ({ user: b as never, ipGroup: "owner-24" })),
+        winner: 0,
+        statsAgreed: false,
+      },
+      { matchmade: true, turnsKept: true },
+    );
+    expect(res.res).toMatchObject({ status: "stored", applied: true });
+  });
+
+  it("a game with a human in it still needs the vote agreement", async () => {
+    const bot = await newBot();
+    const human = await createUser();
+    const res = await ingest({
+      players: [
+        { user: bot as never, ipGroup: "a-24" },
+        { user: human, ipGroup: "b-24" },
+      ],
+      winner: 1,
+      statsAgreed: false,
+    });
+    expect(res.res).toMatchObject({ applied: false, reason: "not_agreed" });
+  });
+
   it("a human with bots on the same network is credited like any game", async () => {
     const bot = await newBot();
     const human = await createUser();

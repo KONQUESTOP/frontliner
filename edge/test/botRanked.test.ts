@@ -167,13 +167,17 @@ describe("ranked credit for bot games", () => {
     expect(await stats(human.id, "1v1")).toBeNull();
   });
 
-  it("a bot-only ranked game whose votes did not agree still waits", async () => {
+  // A bot-only game rarely has agreed votes (the loser leaves before voting
+  // and the edge cannot replay a lone vote), so it counts without the
+  // agreement (ingest.ts), ranked included.
+  it("a bot-only ranked game counts even though its votes did not agree", async () => {
     const [b1, b2] = await Promise.all([newBot(), newBot()]);
     const { res } = await ingest(
       { ...ranked1v1(b1, b2, 0), statsAgreed: false },
       { matchmade: true, turnsKept: true },
     );
-    expect(res).toMatchObject({ applied: false, verifyState: "pending" });
+    expect(res).toMatchObject({ applied: true, verifyState: "none" });
+    expect((await stats(b1.id, "1v1"))!.wins).toBe(1);
   });
 
   it("a bot game with a player who has no live account here still waits", async () => {

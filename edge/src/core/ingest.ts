@@ -156,17 +156,26 @@ export const ingestGameRecord: IngestGameRecord = async (db, record, opts) => {
   const bots = new Set(liveRows.filter((r) => r.is_bot === 1).map((r) => r.id));
 
   const facts = factsFromRecord(record, opts, live, bots);
-  const ineligible = ineligibleReason(facts);
-  // A matchmade ranked game waits for the offline verifier even when every
-  // vote agreed (audit #4): two colluding accounts can agree on anything.
-  // Not a game of bots only: they are the admin's own accounts, so nobody is
-  // colluding, and their agreed votes stand. A game with any person in it,
-  // or whose votes did not agree, is held as usual.
   // Every player in the record must be a live bot account: a player with no
   // account here (unauthenticated, or banned/deleted since) is not a bot.
   const botsOnly =
     facts.players.length > 0 &&
     facts.players.every((p) => p.userId !== null && bots.has(p.userId));
+  // A game of bots only needs no vote agreement either. Its result is
+  // rarely agreed: the losing bot leaves before it votes, so only the winner
+  // votes, and the edge has no winner replay to confirm a lone vote
+  // (GameRoom replayWinner, GameServer.settleWinner). The bots are the
+  // admin's own accounts, so nobody is colluding and the server's settled
+  // winner stands. A game with any person in it keeps the agreement rule.
+  // The stored stats_agreed keeps what the votes said.
+  const votesAgreed = facts.statsAgreed;
+  if (botsOnly) facts.statsAgreed = true;
+  const ineligible = ineligibleReason(facts);
+  // A matchmade ranked game waits for the offline verifier even when every
+  // vote agreed (audit #4): two colluding accounts can agree on anything.
+  // Not a game of bots only: they are the admin's own accounts, so nobody is
+  // colluding, and their result stands (see above). A game with any person
+  // in it is held as usual.
   const holdRanked =
     ineligible === null &&
     facts.matchmade &&
@@ -208,7 +217,7 @@ export const ingestGameRecord: IngestGameRecord = async (db, record, opts) => {
         facts.durationS,
         facts.humanCount,
         facts.winnerJson,
-        facts.statsAgreed ? 1 : 0,
+        votesAgreed ? 1 : 0,
         facts.gitCommit,
         pending ? "pending" : "none",
         eligible ? 1 : 0,
