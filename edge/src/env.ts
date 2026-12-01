@@ -47,6 +47,12 @@ export interface Env {
   DOMAIN: string;
   /** e.g. https://frontliner.acct.workers.dev; JWT issuer = PUBLIC_ORIGIN + "/papi". */
   PUBLIC_ORIGIN: string;
+  /**
+   * Other origins this same Worker answers on, comma-separated (the old
+   * workers.dev host). They pass the cookie-route origin check and may be OAuth
+   * redirect targets; a top-level page visit there is sent to PUBLIC_ORIGIN.
+   */
+  EXTRA_ORIGINS?: string;
   GIT_COMMIT: string;
   TURNSTILE_SITE_KEY: string;
   DISCORD_CLIENT_ID: string;
@@ -106,9 +112,47 @@ export function jwtAudience(env: Pick<Env, "DOMAIN">): string {
 
 /** Origins allowed on cookie routes and as OAuth redirect targets. */
 export function allowedOrigins(
-  env: Pick<Env, "PUBLIC_ORIGIN" | "GAME_ENV">,
+  env: Pick<Env, "PUBLIC_ORIGIN" | "GAME_ENV" | "EXTRA_ORIGINS">,
 ): string[] {
-  const origins = [new URL(env.PUBLIC_ORIGIN).origin];
+  const origins = [new URL(env.PUBLIC_ORIGIN).origin, ...extraOrigins(env)];
   if (isDev(env) && !origins.includes(DEV_ORIGIN)) origins.push(DEV_ORIGIN);
   return origins;
+}
+
+/** EXTRA_ORIGINS as origins ("https://host"), malformed entries dropped. */
+export function extraOrigins(env: Pick<Env, "EXTRA_ORIGINS">): string[] {
+  const out: string[] = [];
+  for (const raw of (env.EXTRA_ORIGINS ?? "").split(",")) {
+    const v = raw.trim();
+    if (v === "") continue;
+    try {
+      out.push(new URL(v).origin);
+    } catch {
+      // ignored
+    }
+  }
+  return out;
+}
+
+/**
+ * Where a page visit on another host of this Worker should go: PUBLIC_ORIGIN
+ * with the same path and query, for a top-level browser navigation (GET,
+ * Sec-Fetch-Dest: document) to an EXTRA_ORIGINS or www. host. Frames (the
+ * CrazyGames iframe sends Sec-Fetch-Dest: iframe), API calls and sockets stay
+ * where they are. Null: serve the request as usual.
+ */
+export function canonicalRedirect(
+  req: Request,
+  env: Pick<Env, "PUBLIC_ORIGIN" | "EXTRA_ORIGINS">,
+): string | null {
+  if (req.method !== "GET") return null;
+  if (req.headers.get("sec-fetch-dest") !== "document") return null;
+  const url = new URL(req.url);
+  const primary = new URL(env.PUBLIC_ORIGIN);
+  if (url.host === primary.host) return null;
+  const known =
+    extraOrigins(env).includes(url.origin) ||
+    url.host === `www.${primary.host}`;
+  if (!known) return null;
+  return primary.origin + url.pathname + url.search;
 }

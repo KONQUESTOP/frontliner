@@ -4,7 +4,7 @@
 
 import { ApiErrorCode } from "@openfront/shared/FrontlinerApiSchemas";
 import { runCron } from "./cron";
-import type { Env } from "./env";
+import { canonicalRedirect, type Env } from "./env";
 import { clientIp, error, ipLimitKey, json, Router } from "./http";
 import { register as admin } from "./routes/admin";
 import { register as auth } from "./routes/auth";
@@ -79,6 +79,8 @@ export default {
     if (!(await withinEdgeLimit(req, env))) {
       return error(429, ApiErrorCode.RateLimited);
     }
+    const canonical = canonicalRedirect(req, env);
+    if (canonical !== null) return Response.redirect(canonical, 301);
     const url = new URL(req.url);
     if (url.pathname === "/api/health") {
       return json({ ok: true });
@@ -86,6 +88,8 @@ export default {
     const res = await router.handle(req, env, ctx);
     if (res !== null) return res;
     if (isWorkerPath(url.pathname)) return error(404, "not_found");
+    // Page paths reach the Worker only for the canonical-host redirect
+    // (run_worker_first "/" and "/index.html"); serve them as assets.
     // Only reached for paths outside run_worker_first (e.g. wrangler dev
     // without an assets match): hand over to the static assets.
     return env.ASSETS.fetch(req);

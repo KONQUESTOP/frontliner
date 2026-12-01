@@ -270,7 +270,11 @@ const CRAZYGAMES_SDK = "https://sdk.crazygames.com";
 const CRAZYGAMES = "https://*.crazygames.com";
 const CRAZYGAMES_FRAMERS =
   "https://crazygames.com https://*.crazygames.com capacitor://*.crazygames.com";
-const wsOrigin = publicOrigin.replace(/^http/, "ws");
+const wsOrigin = [publicOrigin, ...(vars.EXTRA_ORIGINS ?? "").split(",")]
+  .map((o) => o.trim())
+  .filter((o) => o !== "")
+  .map((o) => o.replace(/\/+$/, "").replace(/^http/, "ws"))
+  .join(" ");
 const csp = [
   "default-src 'self'",
   // Bundles come from this origin; the inline bootstrap scripts are pinned by

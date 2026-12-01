@@ -13,6 +13,12 @@ main = "src/index.ts"
 compatibility_date = "2026-10-01"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
+# The custom domain (Cloudflare Registrar, same account). workers_dev stays on:
+# the CrazyGames frame and old links keep using frontliner.konquest.workers.dev.
+routes = [
+  { pattern = "playfrontliner.com", custom_domain = true },
+  { pattern = "www.playfrontliner.com", custom_domain = true },
+]
 # ACCEPTED RISK (security audit 1 #12): production runs on this workers.dev
 # host, where no WAF rate-limit rule can sit in front of the Worker. Static
 # assets never invoke it, but every run_worker_first request below counts
@@ -36,7 +42,10 @@ workers_dev = true
 directory = "../static-edge"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/papi/*", "/api/*", "/w0", "/w0/*", "/lobbies"]
+# "/" and "/index.html" run the Worker only so a visit on the old
+# workers.dev host can be redirected to the custom domain (src/env.ts
+# canonicalRedirect); they are then served from the assets as before.
+run_worker_first = ["/papi/*", "/api/*", "/w0", "/w0/*", "/lobbies", "/", "/index.html"]
 
 # Per-IP request limit checked first in src/index.ts fetch() for every path
 # that runs the Worker (audit #12). Key: the IPv4 address or the IPv6 /56.
@@ -97,9 +106,12 @@ crons = ["*/5 * * * *"]
 
 [vars]
 GAME_ENV = "prod"
-# The bare host, e.g. frontliner.<acct>.workers.dev (the JWT audience).
-DOMAIN = "frontliner.konquest.workers.dev"
-PUBLIC_ORIGIN = "https://frontliner.konquest.workers.dev"
+# The bare host (the JWT audience) and the canonical origin.
+DOMAIN = "playfrontliner.com"
+PUBLIC_ORIGIN = "https://playfrontliner.com"
+# Other hosts of this Worker (comma-separated): allowed origins, and a page
+# visit there is redirected to PUBLIC_ORIGIN (except inside frames).
+EXTRA_ORIGINS = "https://frontliner.konquest.workers.dev,https://www.playfrontliner.com"
 GIT_COMMIT = "DEV"
 TURNSTILE_SITE_KEY = "0x4AAAAAAGYC7tM_9C_MFArm"
 DISCORD_CLIENT_ID = "1576365061205663962"
