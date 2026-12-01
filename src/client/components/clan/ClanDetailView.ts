@@ -903,7 +903,7 @@ export class ClanDetailView extends LitElement {
                   href=${url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="mt-4 flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold text-white uppercase tracking-wider bg-[#5865F2] hover:bg-[#4752c4] active:bg-[#3c45a5] rounded-xl transition-all shadow-lg shadow-[#5865F2]/20"
+                  class="no-game-portal mt-4 flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold text-white uppercase tracking-wider bg-[#5865F2] hover:bg-[#4752c4] active:bg-[#3c45a5] rounded-xl transition-all shadow-lg shadow-[#5865F2]/20"
                 >
                   ${translateText("clan_modal.open_discord")}
                   <svg

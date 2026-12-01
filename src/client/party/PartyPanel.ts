@@ -748,7 +748,7 @@ export class PartyPanel extends LitElement {
       }
       <div class="flex items-center gap-1.5">
         <button
-          class="party-icon-btn flex-1 justify-center"
+          class="no-game-portal party-icon-btn flex-1 justify-center"
           title=${translateText("party.copy_link")}
           @click=${() => void this.copyLink()}
         >
