@@ -521,7 +521,15 @@ class Client {
       (err) => console.error("Menu audio failed to load:", err),
     );
 
-    void gamePortal.maybeInit();
+    // Portals time loading from loadingStart to loadingStop: report the menu
+    // as loaded once it can be used, so their load time measures the page and
+    // not the wait for a match (whose start sends gameplayStart).
+    void gamePortal.maybeInit().then(async () => {
+      gamePortal.loadingStart();
+      await customElements.whenDefined("game-mode-selector");
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      gamePortal.loadingStop();
+    });
 
     // Every exit from a game (win screen, in-game quit, popstate) navigates to
     // "/" and re-runs this, so announcing the menu here also covers "returned
