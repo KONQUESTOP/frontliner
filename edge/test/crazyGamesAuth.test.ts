@@ -18,7 +18,7 @@ import type { IdentityRow, UserRow } from "../src/core/db";
 import { router } from "../src/index";
 import { ORIGIN, call, freshIp } from "./oauthStubs";
 
-const GAME = "test-cg-game"; // CRAZYGAMES_GAME_ID in edge/vitest.config.ts
+const GAME = "test-cg-game"; // one of CRAZYGAMES_GAME_ID in edge/vitest.config.ts
 
 let cgKey: CryptoKey;
 let otherKey: CryptoKey;
@@ -94,6 +94,13 @@ describe("CrazyGames sign-in", () => {
       .bind(ident!.user_id)
       .first();
     expect(wallet).not.toBeNull();
+  });
+
+  it("accepts every configured id of our game (numeric token id and portal UUID)", async () => {
+    const res = await login(
+      await cgToken({ userId: `cg-${crypto.randomUUID()}`, gameId: "424242" }),
+    );
+    expect(res.status).toBe(200);
   });
 
   it("refuses a token for another CrazyGames game", async () => {

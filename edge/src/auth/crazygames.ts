@@ -7,7 +7,9 @@
 // so the client re-exchanges a fresh SDK token when ours expires
 // (src/client/Auth.ts doPortalLogin).
 //
-// The token must name OUR game (gameId == CRAZYGAMES_GAME_ID), or a token
+// The token must name OUR game (its gameId is one of the comma-separated ids
+// in CRAZYGAMES_GAME_ID: tokens carry CrazyGames' numeric game id, the
+// Developer Portal shows a UUID), or a token
 // minted for any other CrazyGames game would sign in here. Until the game id
 // is configured every exchange answers 401 and players there are guests.
 
@@ -46,8 +48,12 @@ export type CrazyGamesClaims = z.infer<typeof ClaimsSchema>;
 /** The verified claims of a CrazyGames user token, or null. */
 export async function verifyCrazyGamesToken(
   token: string,
-  gameId: string,
+  gameIds: string,
 ): Promise<CrazyGamesClaims | null> {
+  const ours = gameIds
+    .split(",")
+    .map((id) => id.trim())
+    .filter((id) => id !== "");
   try {
     const { payload } = await jwtVerify(token, oauthHttp.crazyGamesKeys(), {
       algorithms: ["RS256"],
@@ -56,7 +62,7 @@ export async function verifyCrazyGamesToken(
     });
     const claims = ClaimsSchema.safeParse(payload);
     if (!claims.success) return null;
-    if (claims.data.gameId !== gameId) {
+    if (!ours.includes(claims.data.gameId)) {
       // Not secret: the id CrazyGames puts in tokens for the game that
       // framed us (shows a misconfigured CRAZYGAMES_GAME_ID in the logs).
       console.warn(`crazygames token for another game: ${claims.data.gameId}`);
@@ -87,7 +93,7 @@ export async function crazyGamesLogin(c: RequestContext): Promise<Response> {
   checkOrigin(c);
   await limitAuth(c.env, authLimiter, c.req);
   const gameId = c.env.CRAZYGAMES_GAME_ID ?? "";
-  if (gameId === "") return error(401, ApiErrorCode.Unauthorized);
+  if (gameId.trim() === "") return error(401, ApiErrorCode.Unauthorized);
   const { token } = await readJson(c.req, BodySchema);
   const claims = await verifyCrazyGamesToken(token, gameId);
   if (claims === null) return error(401, ApiErrorCode.Unauthorized);

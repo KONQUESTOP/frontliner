@@ -104,8 +104,9 @@ GIT_COMMIT = "DEV"
 TURNSTILE_SITE_KEY = "0x4AAAAAAGYC7tM_9C_MFArm"
 DISCORD_CLIENT_ID = "1576365061205663962"
 GOOGLE_CLIENT_ID = ""
-# The game id from the CrazyGames Developer Portal (empty: CrazyGames players play as guests).
-CRAZYGAMES_GAME_ID = "29416082-73f5-499d-add1-f56e28725ccb"
+# Our CrazyGames game ids, comma-separated: the numeric id their user tokens
+# carry and the Developer Portal's UUID (empty: CrazyGames players play as guests).
+CRAZYGAMES_GAME_ID = "191316,29416082-73f5-499d-add1-f56e28725ccb"
 # Public Ed25519 JWK (JSON). scripts/frontliner/genJwtKey.ts prints it.
 JWT_PUBLIC_JWK = '{"kty":"OKP","crv":"Ed25519","x":"8BVOES3aHhTRrsk-nZ9ivWIQ8sNMc8Ye-hvfjL3R6Jc","kid":"fl-2026-11-29-36073a","alg":"EdDSA","use":"sig"}'
 JWT_PREVIOUS_PUBLIC_JWK = ""
