@@ -4798,7 +4798,7 @@
     "badge": "Welcome bonus",
     "title": "Sign in and get {caps} CAPS free",
     "title_amount": "{caps} CAPS",
-    "subtitle": "A one-time gift for new players, added the moment you sign in.",
+    "subtitle": "A one-time gift for new players: CAPS plus two crates, added the moment you sign in.",
     "benefit_progress": "Your progress, stats and CAPS are saved to your account",
     "benefit_skins": "Level up the Battle Pass and collect skins",
     "benefit_ranked": "Play ranked 1v1 and 2v2, and join a clan",
@@ -4810,8 +4810,10 @@
     "chip": "Sign in · +{caps} CAPS",
     "chip_badge": "+{caps}",
     "chip_label": "Sign in and get {caps} CAPS free",
-    "toast": "+{caps} CAPS welcome bonus",
-    "toast_sub": "Thanks for signing in. Have fun!"
+    "toast": "+{caps} CAPS, 1 Common and 1 Rare crate",
+    "toast_sub": "Thanks for signing in. Have fun!",
+    "crate_common": "+1 Common crate",
+    "crate_rare": "+1 Rare crate"
   },
   "home": {
     "back": "Back",

@@ -1,4 +1,5 @@
-// The one-time welcome bonus: WELCOME_BONUS_CAPS for every real account,
+// The one-time welcome bonus: WELCOME_BONUS_CAPS plus one Common and one Rare
+// crate ticket (WELCOME_BONUS_*_TICKETS) for every real account,
 // credited by the server the first time it signs in (account creation) or,
 // for an account made before the bonus existed, at its next sign-in or
 // token refresh.
@@ -36,7 +37,11 @@
 // verifyAtRefresh), so an alt signing in for the first time is already
 // linked when this runs.
 
-import { WELCOME_BONUS_CAPS } from "@openfront/shared/FrontlinerWelcome";
+import {
+  WELCOME_BONUS_CAPS,
+  WELCOME_BONUS_COMMON_TICKETS,
+  WELCOME_BONUS_RARE_TICKETS,
+} from "@openfront/shared/FrontlinerWelcome";
 import type { Env } from "../../env";
 import { saltedHash } from "../../http";
 import {
@@ -214,16 +219,27 @@ export async function grantWelcomeBonus(
         .bind(userId),
       db
         .prepare(
-          `UPDATE wallets SET caps = caps + ?3
+          `UPDATE wallets SET caps = caps + ?3, common_tickets = common_tickets + ?6,
+                  rare_tickets = rare_tickets + ?7
             WHERE user_id = ?1 AND ${LIVE} AND ${NOT_YET} AND NOT ${CLAIMED}
               AND ${NO_LINKED_BONUS}`,
         )
-        .bind(userId, since, WELCOME_BONUS_CAPS, now, claims),
+        .bind(
+          userId,
+          since,
+          WELCOME_BONUS_CAPS,
+          now,
+          claims,
+          WELCOME_BONUS_COMMON_TICKETS,
+          WELCOME_BONUS_RARE_TICKETS,
+        ),
       db
         .prepare(
-          `INSERT INTO ledger (user_id, d_caps, reason, ref, at, note)
+          `INSERT INTO ledger (user_id, d_caps, d_common, d_rare, reason, ref, at, note)
            SELECT ?1,
                   CASE WHEN NOT ${CLAIMED} AND ${NO_LINKED_BONUS} THEN ?3 ELSE 0 END,
+                  CASE WHEN NOT ${CLAIMED} AND ${NO_LINKED_BONUS} THEN ?6 ELSE 0 END,
+                  CASE WHEN NOT ${CLAIMED} AND ${NO_LINKED_BONUS} THEN ?7 ELSE 0 END,
                   '${R}', '${WELCOME_BONUS_REF}', ?4,
                   CASE WHEN ${CLAIMED} THEN 'skipped:claimed'
                        WHEN ${NO_LINKED_BONUS} THEN 'granted'
@@ -231,7 +247,15 @@ export async function grantWelcomeBonus(
             WHERE ${LIVE}
            ON CONFLICT DO NOTHING`,
         )
-        .bind(userId, since, WELCOME_BONUS_CAPS, now, claims),
+        .bind(
+          userId,
+          since,
+          WELCOME_BONUS_CAPS,
+          now,
+          claims,
+          WELCOME_BONUS_COMMON_TICKETS,
+          WELCOME_BONUS_RARE_TICKETS,
+        ),
       db
         .prepare(
           `SELECT d_caps, note, at FROM ledger

@@ -286,11 +286,12 @@ describe("GET /auth/callback/:provider", () => {
     )
       .bind(user!.id)
       .first();
-    // The one-time welcome bonus (economy/welcome.ts); never tickets.
+    // The one-time welcome bonus (economy/welcome.ts): CAPS plus one Common
+    // and one Rare crate ticket.
     expect(wallet).toMatchObject({
       caps: 3000,
-      common_tickets: 0,
-      rare_tickets: 0,
+      common_tickets: 1,
+      rare_tickets: 1,
     });
     const bp = await env.DB.prepare(
       `SELECT count(*) AS n FROM bp_progress WHERE user_id = ?`,

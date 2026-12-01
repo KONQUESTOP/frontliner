@@ -264,6 +264,35 @@ describe("welcome bonus", () => {
     }
   });
 
+  it("also pays one Common and one Rare crate ticket, once; a linked alt gets none", async () => {
+    const tickets = (uid: string) =>
+      db()
+        .prepare(
+          `SELECT common_tickets AS c, rare_tickets AS r FROM wallets WHERE user_id = ?`,
+        )
+        .bind(uid)
+        .first<{ c: number; r: number }>();
+    const logged = (uid: string) =>
+      db()
+        .prepare(
+          `SELECT d_common AS c, d_rare AS r FROM ledger WHERE user_id = ? AND reason = 'welcome_bonus'`,
+        )
+        .bind(uid)
+        .first<{ c: number; r: number }>();
+    const { cookies } = await deviceCookie();
+    const sf = snowflake();
+    const ip = uniqueIp();
+    const main = await discordSignIn(sf, { ip, cookies });
+    expect(await tickets(main.uid)).toEqual({ c: 1, r: 1 });
+    expect(await logged(main.uid)).toEqual({ c: 1, r: 1 });
+    resetWelcomeCache();
+    await discordSignIn(sf, { ip, cookies });
+    expect(await tickets(main.uid)).toEqual({ c: 1, r: 1 });
+    const alt = await discordSignIn(snowflake(), { ip: uniqueIp(), cookies });
+    expect(await tickets(alt.uid)).toEqual({ c: 0, r: 0 });
+    expect(await logged(alt.uid)).toEqual({ c: 0, r: 0 });
+  });
+
   it("skips an alt signed in from the same browser (device cookie), for good", async () => {
     const { cookies } = await deviceCookie();
     const main = await discordSignIn(snowflake(), { ip: uniqueIp(), cookies });

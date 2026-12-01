@@ -21,7 +21,10 @@ import {
   PRE_JOIN_TIMEOUT_MS,
   UNJOINED_MS,
 } from "../src/game/GameRoom";
-import type { LobbyDirectory } from "../src/lobby/LobbyDirectory";
+import {
+  DAILY_ROOM_SECONDS_BUDGET,
+  type LobbyDirectory,
+} from "../src/lobby/LobbyDirectory";
 import { BASE, GameSocket, sleep, waitUntil } from "./gameClient";
 import { authHeaders, createUser, tokenFor, type TestUser } from "./helpers";
 
@@ -664,10 +667,15 @@ describe("room limits (gameroom security fixes)", () => {
     const { gameID } = await createPrivateGame(tok);
     const dir = lobbyDirectoryStub(env);
     const virtualId = "aBUDGETxyz";
-    // A started game bills its wall-clock time; a day's worth of it stops
-    // new rooms although it sent almost no messages.
+    // A started game bills its wall-clock time (one room reports at most a
+    // day of it); a full day's budget of room-seconds stops new rooms
+    // although almost no messages were sent.
     await dir.roomMessages(gameID, 0, 86_400);
     await runInDurableObject(dir, async (_d: LobbyDirectory, state) => {
+      state.storage.sql.exec(
+        `UPDATE budget SET room_seconds = ?`,
+        DAILY_ROOM_SECONDS_BUDGET,
+      );
       state.storage.sql.exec(
         `INSERT INTO lobbies (game_id, type, config, created_at) VALUES (?, 'ffa', '{}', ?)`,
         virtualId,

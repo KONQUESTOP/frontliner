@@ -5,3 +5,6 @@
 
 /** CAPS paid once per account (never to bots or linked alts). */
 export const WELCOME_BONUS_CAPS = 3_000;
+/** Crate tickets paid with it (owner, 2026-12-01): one Common and one Rare. */
+export const WELCOME_BONUS_COMMON_TICKETS = 1;
+export const WELCOME_BONUS_RARE_TICKETS = 1;

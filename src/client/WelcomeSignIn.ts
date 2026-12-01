@@ -255,6 +255,36 @@ export class WelcomeSignInModal extends LitElement {
       >${full.slice(at + amount.length)}`;
   }
 
+  /** "+1 Common crate" / "+1 Rare crate": the tickets the bonus pays too. */
+  private crateChip(key: string, color: string) {
+    return html`<span
+      class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-extrabold"
+      style="border-color:${color}66;background:${color}1f;color:${color};box-shadow:0 0 14px ${color}33"
+    >
+      <svg viewBox="0 0 24 24" class="w-4 h-4" aria-hidden="true">
+        <rect
+          x="3"
+          y="9"
+          width="18"
+          height="11"
+          rx="2"
+          fill="currentColor"
+          opacity="0.85"
+        ></rect>
+        <rect
+          x="2"
+          y="5"
+          width="20"
+          height="5"
+          rx="1.5"
+          fill="currentColor"
+        ></rect>
+        <rect x="10.5" y="8" width="3" height="5" rx="1" fill="#0b0d12"></rect>
+      </svg>
+      ${t(key)}
+    </span>`;
+  }
+
   render() {
     if (!this.isOpen) return nothing;
     const caps = welcomeBonusText(WELCOME_BONUS_CAPS);
@@ -318,6 +348,13 @@ export class WelcomeSignInModal extends LitElement {
                   ${this.renderTitle(caps)}
                 </h2>
                 <p class="mt-2 text-sm text-white/55">${t("subtitle")}</p>
+                <div
+                  class="mt-3 flex flex-wrap justify-center gap-2"
+                  data-welcome-crates
+                >
+                  ${this.crateChip("crate_common", "#5aa9ff")}
+                  ${this.crateChip("crate_rare", "#b56bff")}
+                </div>
 
                 <ul
                   class="mt-5 w-full flex flex-col gap-2.5 text-left rounded-xl bg-white/[0.04] border border-white/[0.06] p-4"
