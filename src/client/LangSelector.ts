@@ -319,7 +319,9 @@ export class LangSelector extends LitElement {
       "clan-map-view",
     ];
 
-    document.title = this.translateText("main.page_title") ?? document.title;
+    // The tab title is the brand name in every language (other locales still
+    // carry the old "OpenFront (ALPHA)" string), so it is not translated.
+    document.title = "Frontliner";
 
     document.querySelectorAll("[data-i18n]").forEach((element) => {
       const key = element.getAttribute("data-i18n");

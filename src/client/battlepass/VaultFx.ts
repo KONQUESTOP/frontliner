@@ -1,94 +1,155 @@
 import { css, html, type TemplateResult, unsafeCSS } from "lit";
+import { vaultDoorArt } from "./VaultArt";
 
-// The Battle Pass's "vault" look: the slowly drifting hexagon grid behind the
-// panel and the two metal doors that slide apart when it opens. Pure CSS on
-// composited transforms and opacity (no canvas, no per-frame script), so it
-// costs next to nothing; the lab pauses the grid while the tab is hidden and
-// drops all motion under prefers-reduced-motion.
+// The Battle Pass's vault: the steel wall behind the panel with the great
+// round door, amber rim lights and drifting dust, and the opening where that
+// door unlocks and swings open onto the pass. The wall and the opening are
+// CSS on composited transforms and opacity; the dust is one small canvas
+// capped at 30 fps. The lab pauses all of it while the tab is hidden and
+// drops it under prefers-reduced-motion and low effects.
 
-/** Door timeline, in ms from the lab mounting. */
+/** The opening's timeline, in ms from the lab mounting. */
 export const VAULT_TIMING = {
-  /** The lock turns, then the doors start to part. */
-  partAt: 200,
-  /** The doors are fully open. */
-  openAt: 720,
-  /** The pass content has finished coming in; the doors leave the DOM. */
-  doneAt: 880,
+  /** The bolts are back and the leaf starts to swing (the door's cue). */
+  partAt: 640,
+  /** The leaf is open; the vault light floods out. */
+  openAt: 1120,
+  /** The wall has faded and the opening leaves the DOM. */
+  doneAt: 1340,
 } as const;
 
-/**
- * One tile of a pointy-top hexagon grid (circumradius `r`), as an SVG data
- * URL. The tile is sqrt(3)*r by 3r and repeats seamlessly; edges on the tile
- * border are drawn by both neighbours, half each.
- */
-function hexTile(r: number, stroke: string, width: number) {
-  const w = Math.sqrt(3) * r;
-  const h = 3 * r;
-  const hex = (cx: number, cy: number) => {
-    const pts = [-90, -30, 30, 90, 150, 210].map((deg) => {
-      const a = (deg * Math.PI) / 180;
-      return `${(cx + r * Math.cos(a)).toFixed(2)},${(cy + r * Math.sin(a)).toFixed(2)}`;
-    });
-    return `M${pts.join("L")}Z`;
-  };
-  const d = [
-    hex(0, 0),
-    hex(w, 0),
-    hex(w / 2, h / 2),
-    hex(0, h),
-    hex(w, h),
-  ].join("");
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w.toFixed(3)}" height="${h}" viewBox="0 0 ${w.toFixed(3)} ${h}"><path d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}"/></svg>`;
-  return {
-    url: `url("data:image/svg+xml,${encodeURIComponent(svg)}")`,
-    w,
-    h,
-  };
+/** Whether the opening already played in this browser session. */
+const INTRO_SEEN_KEY = "frontliner.battlePass.introSeen";
+
+export function vaultIntroSeen(): boolean {
+  try {
+    return sessionStorage.getItem(INTRO_SEEN_KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 
-const R = 26;
-const FAR = hexTile(R, "rgb(150,190,255)", 1);
-const NEAR = hexTile(R, "rgb(170,205,255)", 1.4);
-const NEAR_SCALE = 1.9;
-/** A much dimmer grid embossed on the doors. */
-const DOOR = hexTile(R, "rgba(160,200,255,0.07)", 1);
+export function markVaultIntroSeen(): void {
+  try {
+    sessionStorage.setItem(INTRO_SEEN_KEY, "1");
+  } catch {
+    // Blocked storage: it plays again next time, no harm.
+  }
+}
 
 /** The background, first child of the panel. */
 export function vaultBackground(): TemplateResult {
   return html`<div class="vault-bg" aria-hidden="true">
-    <div class="vb-glow a"></div>
-    <div class="vb-glow b"></div>
-    <div class="vb-hex far"></div>
-    <div class="vb-hex near"></div>
-    <div class="vb-shine"><div class="vb-hex near lit"></div></div>
+    <div class="vb-wall"></div>
+    <div class="vb-lights">
+      <i class="vl l1"></i><i class="vl l2"></i><i class="vl r1"></i
+      ><i class="vl r2"></i>
+    </div>
+    <div class="vb-door-glow"></div>
+    <div class="vb-door">${vaultDoorArt()}</div>
+    <canvas class="vb-dust"></canvas>
     <div class="vb-vignette"></div>
   </div>`;
 }
 
-/** The doors, over the whole panel; they never take a click. */
-export function vaultDoors(): TemplateResult {
-  return html`<div class="vault-doors" aria-hidden="true">
-    <div class="door l"><span class="door-bolts"></span></div>
-    <div class="door r"><span class="door-bolts"></span></div>
-    <div class="seam"></div>
-    <div class="lock">
-      <span class="lock-ring"></span><span class="lock-core"></span>
+/**
+ * The opening, over the whole panel: the door unlocks (bolts retract, rings
+ * turn, a light sweeps the steel), swings open on its hinge and the vault's
+ * light floods out over the pass. A click anywhere skips it.
+ */
+export function vaultIntro(skipLabel: string, onSkip: () => void) {
+  return html`<div class="vault-intro" @click=${onSkip} aria-hidden="true">
+    <div class="vi-wall"></div>
+    <div class="vi-stage">
+      <div class="vi-light"></div>
+      <div class="vi-frame">${vaultDoorArt("frame")}</div>
+      <div class="vi-leaf">${vaultDoorArt("leaf")}</div>
     </div>
-    <div class="flash"></div>
+    <div class="vi-flash"></div>
+    <div class="vi-skip">${skipLabel}</div>
   </div>`;
 }
 
-const far = unsafeCSS(FAR.url);
-const near = unsafeCSS(NEAR.url);
-const door = unsafeCSS(DOOR.url);
-const farW = unsafeCSS(`${FAR.w.toFixed(3)}px`);
-const farH = unsafeCSS(`${FAR.h}px`);
-const nearW = unsafeCSS(`${(NEAR.w * NEAR_SCALE).toFixed(3)}px`);
-const nearH = unsafeCSS(`${NEAR.h * NEAR_SCALE}px`);
+interface Mote {
+  x: number;
+  y: number;
+  r: number;
+  vx: number;
+  vy: number;
+  a: number;
+  tw: number;
+}
+
+/**
+ * Warm dust drifting up through the vault light, on `canvas` (sized to its
+ * box). At most 30 frames a second; it stands still while the tab is hidden
+ * (rAF stops) or when `paused()` says so. Returns the stop function.
+ */
+export function startVaultDust(
+  canvas: HTMLCanvasElement,
+  paused: () => boolean,
+): () => void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return () => undefined;
+  let w = 0;
+  let h = 0;
+  let motes: Mote[] = [];
+  const spawn = (anyY: boolean): Mote => ({
+    x: Math.random() * w,
+    y: anyY ? Math.random() * h : h + 8,
+    r: 0.6 + Math.random() * 1.8,
+    vx: (Math.random() - 0.5) * 6,
+    vy: -(5 + Math.random() * 14),
+    a: 0.15 + Math.random() * 0.5,
+    tw: Math.random() * Math.PI * 2,
+  });
+  const resize = () => {
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    w = canvas.clientWidth;
+    h = canvas.clientHeight;
+    canvas.width = Math.max(1, Math.round(w * dpr));
+    canvas.height = Math.max(1, Math.round(h * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const count = Math.round(Math.min(46, (w * h) / 26000));
+    motes = Array.from({ length: count }, () => spawn(true));
+  };
+  const ro = new ResizeObserver(resize);
+  ro.observe(canvas);
+  resize();
+  let raf = 0;
+  let last = 0;
+  const frame = (now: number) => {
+    raf = requestAnimationFrame(frame);
+    if (now - last < 1000 / 30 || paused()) return;
+    const dt = Math.min(0.1, (now - last) / 1000 || 0.033);
+    last = now;
+    ctx.clearRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "lighter";
+    for (const m of motes) {
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      m.tw += dt * 1.6;
+      if (m.y < -10 || m.x < -10 || m.x > w + 10)
+        Object.assign(m, spawn(false));
+      const a = m.a * (0.55 + 0.45 * Math.sin(m.tw));
+      ctx.fillStyle = `rgba(255,${170 + Math.round(m.r * 20)},90,${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+  raf = requestAnimationFrame(frame);
+  return () => {
+    cancelAnimationFrame(raf);
+    ro.disconnect();
+  };
+}
+
 const s = (ms: number) => unsafeCSS(`${ms / 1000}s`);
+const T = VAULT_TIMING;
 
 export const vaultStyles = css`
-  /* --- Background ---------------------------------------------------------- */
+  /* --- The vault wall behind the panel ----------------------------------- */
   .vault-bg {
     position: absolute;
     inset: 0;
@@ -97,94 +158,154 @@ export const vaultStyles = css`
     pointer-events: none;
     contain: strict;
   }
-  .vb-hex {
-    position: absolute;
-    /* Larger than the panel by more than a tile, so a one-tile drift never
-       shows an edge. */
-    inset: -240px;
-    will-change: transform;
-  }
-  .vb-hex.far {
-    background: ${far} 0 0 / ${farW} ${farH} repeat;
-    opacity: 0.05;
-    animation: vb-drift-far 70s linear infinite;
-  }
-  .vb-hex.near {
-    background: ${near} 0 0 / ${nearW} ${nearH} repeat;
-    opacity: 0.06;
-    animation: vb-drift-near 46s linear infinite;
-  }
-  /* The same near grid, brighter, seen only through a soft spotlight: the
-     cells drifting under it light up and fade as they pass. */
-  .vb-shine {
+  .vb-wall {
     position: absolute;
     inset: 0;
-    -webkit-mask-image: radial-gradient(
-      ellipse 46% 38% at 72% 18%,
-      #000,
-      transparent 70%
-    );
-    mask-image: radial-gradient(
-      ellipse 46% 38% at 72% 18%,
-      #000,
-      transparent 70%
-    );
+    background:
+      /* panel seams */
+      repeating-linear-gradient(
+        90deg,
+        transparent 0 219px,
+        rgb(0 0 0 / 0.55) 219px 221px,
+        rgb(255 255 255 / 0.03) 221px 222px
+      ),
+      repeating-linear-gradient(
+        180deg,
+        transparent 0 159px,
+        rgb(0 0 0 / 0.45) 159px 161px,
+        rgb(255 255 255 / 0.025) 161px 162px
+      ),
+      /* brushed steel */
+      repeating-linear-gradient(
+        90deg,
+        rgb(255 255 255 / 0.012) 0 1px,
+        transparent 1px 4px
+      ),
+      radial-gradient(
+        70% 55% at 50% 0%,
+        rgb(255 160 40 / 0.16),
+        transparent 70%
+      ),
+      linear-gradient(180deg, #151a22 0%, #0c1016 45%, #07090d 100%);
   }
-  .vb-hex.near.lit {
-    opacity: 0.16;
-  }
-  .vb-glow {
+  /* Amber light strips on the walls left and right. */
+  .vl {
     position: absolute;
-    width: 70%;
+    width: 4px;
+    border-radius: 2px;
+    background: linear-gradient(180deg, #ffd27a, #ff9f1c);
+    box-shadow:
+      0 0 10px 2px rgb(255 159 28 / 0.75),
+      0 0 40px 8px rgb(255 140 20 / 0.28);
+    opacity: 0.85;
+  }
+  .vl.l1 {
+    left: 10px;
+    top: 8%;
+    height: 22%;
+  }
+  .vl.l2 {
+    left: 10px;
+    top: 58%;
+    height: 14%;
+  }
+  .vl.r1 {
+    right: 10px;
+    top: 14%;
+    height: 18%;
+  }
+  .vl.r2 {
+    right: 10px;
+    top: 62%;
+    height: 22%;
+  }
+  .vb-door {
+    position: absolute;
+    left: var(--door-x, 45%);
+    top: 0;
+    width: var(--door-size, clamp(280px, 33vw, 460px));
     aspect-ratio: 1;
-    border-radius: 50%;
-    will-change: transform;
+    transform: translate(-50%, -30%);
+    opacity: 0.92;
   }
-  .vb-glow.a {
-    top: -35%;
-    right: -15%;
-    background: radial-gradient(
-      circle,
-      rgb(63 169 245 / 0.13),
-      transparent 62%
-    );
-    animation: vb-float-a 26s ease-in-out infinite alternate;
+  .vb-door svg,
+  .vi-frame svg,
+  .vi-leaf svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
   }
-  .vb-glow.b {
-    bottom: -45%;
-    left: -20%;
+  .vb-door-glow {
+    position: absolute;
+    left: var(--door-x, 45%);
+    top: 0;
+    width: calc(var(--door-size, clamp(280px, 33vw, 460px)) * 1.9);
+    aspect-ratio: 1.6;
+    transform: translate(-50%, -42%);
     background: radial-gradient(
-      circle,
-      rgb(250 204 21 / 0.06),
-      transparent 60%
+      closest-side,
+      rgb(255 150 30 / 0.22),
+      rgb(255 150 30 / 0.07) 55%,
+      transparent
     );
-    animation: vb-float-b 34s ease-in-out infinite alternate;
+  }
+  .vb-dust {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
   }
   .vb-vignette {
     position: absolute;
     inset: 0;
     background:
-      linear-gradient(180deg, rgb(11 20 36 / 0) 40%, rgb(11 20 36 / 0.55)),
-      radial-gradient(ellipse at 50% 0%, transparent 55%, rgb(2 6 15 / 0.45));
+      radial-gradient(120% 90% at 50% 20%, transparent 55%, rgb(0 0 0 / 0.55)),
+      linear-gradient(180deg, transparent 60%, rgb(4 6 9 / 0.5));
   }
-  @keyframes vb-drift-far {
-    to {
-      transform: translate3d(calc(-2 * ${farW}), calc(-1 * ${farH}), 0);
+  /* Idle: the crown breathes, the outer ring turns very slowly, a light
+     glints across the steel now and then. */
+  .vault-door-svg .vd-emblem,
+  .vault-door-svg .vd-hub-glow {
+    animation: vd-breathe 3.6s ease-in-out infinite;
+  }
+  .vb-door .vd-ring-b {
+    transform-origin: 200px 200px;
+    animation: vd-turn 90s linear infinite;
+  }
+  .vb-door .vd-sweep {
+    animation: vd-glint 7s ease-in-out 1.6s infinite;
+  }
+  .vault-door-svg .vd-rim {
+    animation: vd-rim 5s ease-in-out infinite;
+  }
+  @keyframes vd-breathe {
+    50% {
+      opacity: 0.55;
     }
   }
-  @keyframes vb-drift-near {
+  @keyframes vd-turn {
     to {
-      transform: translate3d(calc(-2 * ${nearW}), calc(-1 * ${nearH}), 0);
+      transform: rotate(360deg);
     }
   }
-  @keyframes vb-float-a {
-    to {
-      transform: translate3d(-18%, 14%, 0) scale(1.1);
+  @keyframes vd-glint {
+    0%,
+    100% {
+      transform: translateX(0);
+    }
+    22% {
+      transform: translateX(520px);
+    }
+    22.01%,
+    99.99% {
+      transform: translateX(520px);
+      opacity: 0;
     }
   }
-  @keyframes vb-float-b {
-    to {
-      transform: translate3d(22%, -10%, 0) scale(0.92);
+  @keyframes vd-rim {
+    50% {
+      opacity: 0.65;
     }
   }
   :host([bg-paused]) .vault-bg *,
@@ -192,226 +313,184 @@ export const vaultStyles = css`
     animation-play-state: paused !important;
   }
 
-  /* --- Doors --------------------------------------------------------------- */
-  .vault-doors {
+  /* --- The opening ---------------------------------------------------------- */
+  .vault-intro {
     position: absolute;
     inset: 0;
     z-index: 20;
-    pointer-events: none;
     overflow: hidden;
     border-radius: inherit;
+    cursor: pointer;
+    animation: vi-out ${s(T.doneAt - T.openAt + 80)} ease-in ${s(T.openAt - 80)}
+      forwards;
   }
-  /* Solid (the last background layer is opaque): nothing behind a door
-     ever shows through it. */
-  .door {
+  .vi-wall {
     position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 50.5%;
-    overflow: hidden;
+    inset: 0;
     background:
-      /* raised horizontal bands */
-      linear-gradient(
-        180deg,
-        transparent 0 18%,
-        rgb(255 255 255 / 0.05) 18% 18.4%,
-        rgb(0 0 0 / 0.28) 18.4% 19.2%,
-        transparent 19.2% 80.8%,
-        rgb(255 255 255 / 0.05) 80.8% 81.2%,
-        rgb(0 0 0 / 0.28) 81.2% 82%,
-        transparent 82%
-      ),
-      /* faint hex emboss */ ${door} 0 0 / ${farW} ${farH} repeat,
-      /* brushed metal */
       repeating-linear-gradient(
         90deg,
-        rgb(255 255 255 / 0.018) 0 1px,
-        transparent 1px 3px
+        transparent 0 219px,
+        rgb(0 0 0 / 0.55) 219px 221px,
+        rgb(255 255 255 / 0.03) 221px 222px
       ),
-      linear-gradient(180deg, #2b3649, #172031 46%, #1f293b 54%, #141b28);
-    box-shadow:
-      inset 0 0 0 1px rgb(255 255 255 / 0.05),
-      inset 0 0 80px rgb(0 0 0 / 0.55);
-    will-change: transform;
-  }
-  .door.l {
-    left: 0;
-    border-right: 1px solid rgb(120 190 255 / 0.5);
-    animation: door-l ${s(VAULT_TIMING.openAt - VAULT_TIMING.partAt)}
-      cubic-bezier(0.72, 0, 0.22, 1) ${s(VAULT_TIMING.partAt)} forwards;
-  }
-  .door.r {
-    right: 0;
-    border-left: 1px solid rgb(120 190 255 / 0.5);
-    animation: door-r ${s(VAULT_TIMING.openAt - VAULT_TIMING.partAt)}
-      cubic-bezier(0.72, 0, 0.22, 1) ${s(VAULT_TIMING.partAt)} forwards;
-  }
-  /* A light sweep across the metal while the lock turns. */
-  .door::after {
-    content: "";
-    position: absolute;
-    inset: -20% -60%;
-    background: linear-gradient(
-      100deg,
-      transparent 40%,
-      rgb(200 230 255 / 0.16) 48%,
-      rgb(255 255 255 / 0.28) 50%,
-      rgb(200 230 255 / 0.16) 52%,
-      transparent 60%
-    );
-    transform: translateX(-60%);
-    animation: door-sweep 0.5s cubic-bezier(0.4, 0, 0.2, 1) forwards;
-  }
-  .door.r::after {
-    animation-delay: 0.06s;
-  }
-  /* Bolts down the inner edge of each door. */
-  .door-bolts {
-    position: absolute;
-    top: 8%;
-    bottom: 8%;
-    width: 10px;
-    background: radial-gradient(
+      radial-gradient(
         circle at 50% 50%,
-        #8b98ad 0 2.2px,
-        #3a4458 2.6px 3.4px,
-        transparent 3.8px
-      )
-      0 0 / 10px 46px repeat-y;
-    opacity: 0.8;
+        rgb(255 150 30 / 0.2),
+        transparent 45%
+      ),
+      linear-gradient(180deg, #141920, #07090d);
   }
-  .door.l .door-bolts {
-    right: 14px;
-  }
-  .door.r .door-bolts {
-    left: 14px;
-  }
-  .seam {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 50%;
-    width: 2px;
-    margin-left: -1px;
-    background: linear-gradient(
-      180deg,
-      transparent,
-      #9fd6ff 30%,
-      #fff 50%,
-      #9fd6ff 70%,
-      transparent
-    );
-    box-shadow: 0 0 18px 4px rgb(63 169 245 / 0.6);
-    opacity: 0.35;
-    /* Bright while the lock turns, gone just after the doors part: it must
-       never sit over the content showing through the gap. */
-    animation: seam ${s(VAULT_TIMING.partAt + 140)} ease-out forwards;
-  }
-  .lock {
+  .vi-stage {
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 128px;
-    height: 128px;
-    margin: -64px 0 0 -64px;
-    animation: lock-out 0.2s cubic-bezier(0.4, 0, 0.2, 1)
-      ${s(VAULT_TIMING.partAt - 30)} forwards;
+    width: min(560px, 74vw, 68vh);
+    aspect-ratio: 1;
+    transform: translate(-50%, -50%);
+    perspective: 1400px;
   }
-  .lock-ring {
+  .vi-frame,
+  .vi-leaf,
+  .vi-light {
     position: absolute;
     inset: 0;
-    border-radius: 50%;
-    background:
-      radial-gradient(
-        circle,
-        transparent 54%,
-        #0e1522 55% 58%,
-        transparent 59%
-      ),
-      repeating-conic-gradient(
-        from 0deg,
-        #c9d6ea 0 3deg,
-        transparent 3deg 15deg
-      ),
-      radial-gradient(circle, #2e3a50 0 66%, #1a2232 67% 100%);
-    -webkit-mask: radial-gradient(circle, transparent 40%, #000 41%);
-    mask: radial-gradient(circle, transparent 40%, #000 41%);
-    box-shadow:
-      0 0 0 2px rgb(120 190 255 / 0.35),
-      0 0 30px rgb(63 169 245 / 0.35);
-    animation: lock-turn ${s(VAULT_TIMING.partAt + 40)}
-      cubic-bezier(0.5, 0, 0.3, 1) forwards;
   }
-  .lock-core {
-    position: absolute;
-    inset: 34%;
+  .vi-frame {
+    animation: vi-push ${s(T.doneAt - T.partAt)} cubic-bezier(0.5, 0, 0.7, 0.4)
+      ${s(T.partAt)} forwards;
+  }
+  /* The leaf hinges on its left edge. */
+  .vi-leaf {
+    transform-origin: 7% 50%;
+    will-change: transform;
+    animation: vi-swing ${s(T.openAt - T.partAt)}
+      cubic-bezier(0.55, 0, 0.75, 0.5) ${s(T.partAt)} forwards;
+  }
+  .vi-leaf .vd-bolt {
+    transform-box: fill-box;
+    animation: vd-bolt 0.3s cubic-bezier(0.6, 0, 0.3, 1)
+      calc(0.07s + var(--i) * 0.035s) forwards;
+  }
+  .vi-leaf .vd-ring-a {
+    transform-origin: 200px 200px;
+    animation: vd-ring-a 0.6s cubic-bezier(0.5, 0, 0.2, 1) 0.1s forwards;
+  }
+  .vi-leaf .vd-ring-b {
+    transform-origin: 200px 200px;
+    animation: vd-ring-b 0.6s cubic-bezier(0.5, 0, 0.2, 1) 0.12s forwards;
+  }
+  .vi-leaf .vd-wheel {
+    transform-origin: 200px 200px;
+    animation: vd-wheel 0.55s cubic-bezier(0.6, 0, 0.25, 1) 0.05s forwards;
+  }
+  .vi-leaf .vd-sweep {
+    animation: vd-sweep 0.5s ease-in-out 0.28s forwards;
+  }
+  .vi-leaf .vd-emblem {
+    animation: vd-emblem-flash 0.5s ease-out 0.38s both;
+  }
+  .vi-light {
     border-radius: 50%;
     background: radial-gradient(
-      circle at 40% 35%,
-      #fff6cf,
-      #facc15 45%,
-      #a16207
-    );
-    box-shadow: 0 0 22px rgb(250 204 21 / 0.7);
-  }
-  .flash {
-    position: absolute;
-    top: -10%;
-    bottom: -10%;
-    left: 50%;
-    width: 60%;
-    margin-left: -30%;
-    background: radial-gradient(
-      ellipse 50% 50% at 50% 50%,
-      rgb(255 255 255 / 0.85),
-      rgb(150 210 255 / 0.35) 35%,
+      circle,
+      #fff7e0 0%,
+      rgb(255 200 110 / 0.9) 22%,
+      rgb(255 150 30 / 0.45) 45%,
       transparent 70%
     );
     opacity: 0;
-    transform: scaleX(0.15);
-    animation: flash 0.26s ease-out ${s(VAULT_TIMING.partAt - 20)} forwards;
+    transform: scale(0.6);
+    animation: vi-light ${s(T.doneAt - T.partAt)} ease-out ${s(T.partAt)}
+      forwards;
   }
-  @keyframes door-l {
+  .vi-flash {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      circle at 50% 50%,
+      rgb(255 240 210 / 0.75),
+      transparent 50%
+    );
+    opacity: 0;
+    animation: vi-flash 0.36s ease-out ${s(T.partAt - 40)} forwards;
+  }
+  .vi-skip {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 18px;
+    text-align: center;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: rgb(255 214 150 / 0.5);
+    animation: fade 0.3s ease-out 0.25s both;
+  }
+  @keyframes vd-bolt {
     to {
-      transform: translate3d(-102%, 0, 0);
+      transform: translateY(26px);
     }
   }
-  @keyframes door-r {
+  @keyframes vd-ring-a {
     to {
-      transform: translate3d(102%, 0, 0);
+      transform: rotate(-80deg);
     }
   }
-  @keyframes door-sweep {
+  @keyframes vd-ring-b {
     to {
-      transform: translateX(60%);
+      transform: rotate(55deg);
     }
   }
-  @keyframes seam {
-    60% {
+  @keyframes vd-wheel {
+    to {
+      transform: rotate(200deg);
+    }
+  }
+  @keyframes vd-sweep {
+    to {
+      transform: translateX(520px);
+    }
+  }
+  @keyframes vd-emblem-flash {
+    40% {
+      filter: brightness(2.2);
+    }
+  }
+  @keyframes vi-swing {
+    to {
+      transform: rotateY(-104deg);
+      opacity: 0.2;
+    }
+  }
+  @keyframes vi-push {
+    to {
+      transform: scale(1.5);
+      opacity: 0;
+    }
+  }
+  @keyframes vi-light {
+    45% {
       opacity: 1;
     }
-    100% {
-      opacity: 0;
-    }
-  }
-  @keyframes lock-turn {
     to {
-      transform: rotate(120deg);
+      opacity: 0.85;
+      transform: scale(2.6);
     }
   }
-  @keyframes lock-out {
+  @keyframes vi-flash {
+    30% {
+      opacity: 1;
+    }
     to {
       opacity: 0;
-      transform: scale(1.35);
     }
   }
-  @keyframes flash {
-    20% {
-      opacity: 0.7;
-    }
-    100% {
+  @keyframes vi-out {
+    to {
       opacity: 0;
-      transform: scaleX(1.6);
+      visibility: hidden;
     }
   }
 `;

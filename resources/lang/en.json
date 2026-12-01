@@ -232,6 +232,8 @@
     "title": "Battle Pass",
     "nav": "Battle Pass",
     "season": "Season 1",
+    "season_name": "The Vault",
+    "intro_skip": "Click to skip",
     "test_mode": "Test mode · nothing is saved",
     "close": "Close",
     "tab_pass": "Pass",
@@ -411,7 +413,10 @@
     "next_rare_ticket": "Next rare ticket: level {level}",
     "no_more_tickets": "No more tickets this season.",
     "ticket_schedule": "Ticket levels this season",
-    "ticket_schedule_sub": "Free Pass levels shown. The Frontliner Pass pays {n} tickets on each."
+    "ticket_schedule_sub": "Free Pass levels shown. The Frontliner Pass pays {n} tickets on each.",
+    "locked_title": "The vault is locked",
+    "locked_text": "Sign in to unlock the Battle Pass: level up, earn CAPS and open crates for skins.",
+    "locked_cta": "Sign in"
   },
   "build_menu": {
     "desc": {
@@ -2346,7 +2351,7 @@
     "login_google": "Login with Google",
     "login_steam": "Login with Steam",
     "menu": "Menu",
-    "page_title": "Frontliner (ALPHA)",
+    "page_title": "Frontliner",
     "beta_phase": "BETA PHASE",
     "beta_feedback": "Feedback & Rewards",
     "beta_feedback_title": "Beta tester rewards: give feedback on our Discord",

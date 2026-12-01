@@ -3,7 +3,7 @@ import { css, html, LitElement, nothing, PropertyValues } from "lit";
 import { customElement, property, query, state } from "lit/decorators.js";
 import { isLowEffects } from "../EffectsQuality";
 import { translateText } from "../Translate";
-import { CrateKind, crateArt } from "./CrateArt";
+import { CrateKind, crateArt, crateNeon, pedestalArt } from "./CrateArt";
 import { CrateAudio, logCrateVisual } from "./CrateAudio";
 import { crateDevHooksEnabled } from "./OpenLab";
 import { RARITY_PALETTE, rarityHostVars } from "./Rarity";
@@ -36,7 +36,8 @@ const REEL_LENGTH = 62;
 const WIN_INDEX = 54;
 
 const TICKET_MS = 1100;
-const CRATE_MS = 1300;
+/** Crate phase: it drops in, shakes as its light builds, the lid blasts off. */
+const CRATE_MS = 1800;
 const SPIN_MS = 6800;
 const SETTLE_MS = 650;
 /** Pause at the end of the creep before settling back. */
@@ -625,9 +626,13 @@ export class CrateOpening extends LitElement {
   }
 
   private renderCrate() {
-    return html`<div class="crate-stage">
+    return html`<div class="crate-stage" style="--k:${crateNeon(this.crate)}">
       <div class="crate-glow-ring"></div>
-      <div class="crate">${crateArt(this.crate)}</div>
+      <div class="beams"></div>
+      <div class="crate-pedestal">${pedestalArt(this.crate)}</div>
+      <div class="crate">
+        <div class="crate-shake">${crateArt(this.crate)}</div>
+      </div>
       <div class="flash"></div>
     </div>`;
   }
@@ -695,6 +700,8 @@ export class CrateOpening extends LitElement {
       style="--accent:${skin.accent}"
     >
       <div class="rays"></div>
+      <div class="pillar"></div>
+      <div class="reveal-ring"></div>
       <div class="burst">
         ${this.burst.map(
           (p) =>
@@ -775,38 +782,39 @@ export class CrateOpening extends LitElement {
     .stage > * {
       grid-area: 1 / 1;
     }
+    /* The vault floor: dark steel, lit from the crate. */
     .backdrop {
       position: absolute;
       inset: 0;
-      background: radial-gradient(
-        circle at 50% 45%,
-        rgb(14 30 52 / 0.985),
-        rgb(2 6 15 / 0.995)
-      );
+      background:
+        repeating-linear-gradient(
+          90deg,
+          transparent 0 219px,
+          rgb(0 0 0 / 0.5) 219px 221px,
+          rgb(255 255 255 / 0.025) 221px 222px
+        ),
+        radial-gradient(
+          60% 55% at 50% 48%,
+          var(--bd-glow, rgb(56 168 255 / 0.22)),
+          transparent 70%
+        ),
+        radial-gradient(
+          circle at 50% 45%,
+          rgb(18 22 30 / 0.985),
+          rgb(4 5 8 / 0.995)
+        );
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       animation: fade-in 0.4s var(--ease);
     }
     .rare .backdrop {
-      background: radial-gradient(
-        circle at 50% 45%,
-        rgb(10 34 72 / 0.985),
-        rgb(2 6 15 / 0.995)
-      );
+      --bd-glow: rgb(176 92 255 / 0.26);
     }
     .legendary-win .backdrop {
-      background: radial-gradient(
-        circle at 50% 45%,
-        rgb(88 28 6 / 0.985),
-        rgb(12 4 0 / 0.995)
-      );
+      --bd-glow: rgb(255 122 26 / 0.4);
     }
     .epic-win .backdrop {
-      background: radial-gradient(
-        circle at 50% 45%,
-        rgb(52 16 92 / 0.985),
-        rgb(8 3 16 / 0.995)
-      );
+      --bd-glow: rgb(179 92 255 / 0.42);
     }
 
     /* 1. Ticket */
@@ -817,86 +825,152 @@ export class CrateOpening extends LitElement {
     }
     .big-ticket {
       display: flex;
-      width: 300px;
-      height: 130px;
-      filter: drop-shadow(0 18px 40px rgb(0 0 0 / 0.5));
+      width: 320px;
+      height: 136px;
+      filter: drop-shadow(0 18px 40px rgb(0 0 0 / 0.6))
+        drop-shadow(0 0 22px var(--tk-glow, rgb(200 225 255 / 0.45)));
       animation: ticket-in 0.5s var(--ease) both;
+    }
+    .rare .big-ticket {
+      --tk-glow: rgb(59 156 255 / 0.7);
     }
     .half {
       display: grid;
       place-items: center;
       height: 100%;
       font-weight: 900;
-      letter-spacing: 0.14em;
+      font-style: italic;
+      letter-spacing: 0.12em;
       text-transform: uppercase;
       color: #0b1424;
     }
     .half.left {
-      width: 220px;
-      border-radius: 14px 0 0 14px;
+      width: 232px;
+      border-radius: 8px 0 0 8px;
       border-right: 3px dashed rgb(0 0 0 / 0.35);
-      font-size: 18px;
+      font-size: 19px;
+      clip-path: polygon(
+        14px 0,
+        100% 0,
+        100% 100%,
+        14px 100%,
+        0 calc(100% - 14px),
+        0 14px
+      );
       animation: tear-left 0.5s 0.6s var(--ease) forwards;
     }
     .half.right {
-      width: 80px;
-      border-radius: 0 14px 14px 0;
-      font-size: 28px;
+      width: 88px;
+      border-radius: 0 8px 8px 0;
+      font-size: 30px;
+      clip-path: polygon(
+        0 0,
+        calc(100% - 14px) 0,
+        100% 14px,
+        100% calc(100% - 14px),
+        calc(100% - 14px) 100%,
+        0 100%
+      );
       animation: tear-right 0.5s 0.6s var(--ease) forwards;
     }
     .common .half {
-      background: linear-gradient(135deg, #e2e8f0, #94a3b8);
+      background: linear-gradient(160deg, #ffffff, #c4ccd8 55%, #8a95a6);
     }
     .rare .half {
-      background: linear-gradient(135deg, #e9d5ff, #8b5cf6);
-      color: #1a0b33;
+      background: linear-gradient(160deg, #d6ecff, #3b9cff 55%, #1d5fb8);
+      color: #06142b;
     }
 
-    /* 2. Crate */
+    /* 2. Crate: drops onto its pedestal, shakes as its light builds, the
+       lid blasts off and beams of its colour pour out. */
     .crate-stage {
       position: relative;
-      width: min(56vw, 250px);
+      width: min(84vw, 420px);
       aspect-ratio: 1;
+    }
+    .crate-pedestal {
+      position: absolute;
+      left: 50%;
+      bottom: 8%;
+      width: 112%;
+      transform: translateX(-50%);
+      animation: fade-in 0.4s var(--ease) both;
+    }
+    .crate-pedestal svg {
+      display: block;
+      width: 100%;
+      height: auto;
     }
     .crate {
       position: absolute;
-      inset: 0;
+      left: 9%;
+      right: 9%;
+      bottom: 17%;
       animation: crate-in 0.55s var(--ease) both;
     }
+    .crate-shake {
+      filter: drop-shadow(
+        0 0 16px color-mix(in srgb, var(--k) 45%, transparent)
+      );
+      animation:
+        shake 0.6s 0.55s linear both,
+        charge 0.6s 0.55s ease-in both;
+    }
     .crate svg {
+      display: block;
       width: 100%;
-      height: 100%;
+      height: auto;
       overflow: visible;
     }
+    .crate-glow {
+      opacity: 0;
+      animation: glow-build 0.65s 0.55s ease-in forwards;
+    }
     .crate-lid {
-      transform-origin: 100px 70px;
-      animation: lid-off 0.6s 0.6s var(--ease) forwards;
+      transform-origin: 120px 80px;
+      animation: lid-off 0.55s 1.15s cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
     }
     .crate-glow-ring {
       position: absolute;
-      inset: -40%;
+      inset: -45%;
       border-radius: 50%;
       background: radial-gradient(
         circle,
-        var(--halo, rgb(250 220 140 / 0.5)),
-        transparent 62%
+        color-mix(in srgb, var(--k) 70%, #fff) 0%,
+        color-mix(in srgb, var(--k) 45%, transparent) 25%,
+        transparent 60%
       );
       opacity: 0;
-      animation: halo 1.2s 0.4s ease-out forwards;
+      animation: halo 1.2s 0.6s ease-out forwards;
     }
-    .rare .crate-glow-ring {
-      --halo: rgb(180 110 255 / 0.6);
+    .beams {
+      position: absolute;
+      left: 50%;
+      top: 44%;
+      width: 260%;
+      aspect-ratio: 1;
+      transform: translate(-50%, -50%) scale(0.3);
+      background: repeating-conic-gradient(
+        from 0deg,
+        color-mix(in srgb, var(--k) 55%, transparent) 0deg 5deg,
+        transparent 5deg 22deg
+      );
+      -webkit-mask-image: radial-gradient(circle, #000 8%, transparent 55%);
+      mask-image: radial-gradient(circle, #000 8%, transparent 55%);
+      opacity: 0;
+      animation: beams 0.8s 1.12s var(--ease) forwards;
     }
     .flash {
       position: fixed;
       inset: 0;
       background: radial-gradient(
         circle at 50% 45%,
-        rgb(255 255 255 / 0.85),
-        transparent 55%
+        rgb(255 255 255 / 0.9),
+        color-mix(in srgb, var(--k) 40%, transparent) 30%,
+        transparent 60%
       );
       opacity: 0;
-      animation: flash 0.6s 0.75s ease-out forwards;
+      animation: flash 0.6s 1.18s ease-out forwards;
     }
 
     /* 3. Reel */
@@ -920,21 +994,32 @@ export class CrateOpening extends LitElement {
       gap: 14px;
     }
     .reel-title {
-      font-size: 14px;
-      font-weight: 800;
-      letter-spacing: 0.2em;
+      font-size: 22px;
+      font-weight: 900;
+      font-style: italic;
+      letter-spacing: 0.06em;
       text-transform: uppercase;
-      color: rgb(255 255 255 / 0.7);
+      color: #fff;
+      text-shadow: 0 0 18px rgb(255 159 28 / 0.55);
     }
     .reel-window {
       position: relative;
       width: 100%;
       height: 186px;
       overflow: hidden;
-      border-radius: 14px;
-      background: rgb(0 0 0 / 0.35);
-      border: 1px solid rgb(255 255 255 / 0.1);
-      box-shadow: inset 0 0 40px rgb(0 0 0 / 0.6);
+      border-radius: 4px;
+      background:
+        repeating-linear-gradient(
+          90deg,
+          rgb(255 255 255 / 0.015) 0 1px,
+          transparent 1px 4px
+        ),
+        linear-gradient(180deg, #10141b, #07090d);
+      border: 1px solid rgb(255 181 46 / 0.55);
+      box-shadow:
+        0 0 0 1px #000,
+        0 0 30px -6px rgb(255 159 28 / 0.55),
+        inset 0 0 40px rgb(0 0 0 / 0.7);
     }
     .reel-strip {
       position: absolute;
@@ -952,10 +1037,17 @@ export class CrateOpening extends LitElement {
       height: 158px;
       display: flex;
       flex-direction: column;
-      border-radius: 10px;
       overflow: hidden;
-      background: linear-gradient(180deg, #16223a, #0d1525);
-      border: 1px solid rgb(255 255 255 / 0.08);
+      clip-path: polygon(
+        10px 0,
+        100% 0,
+        100% calc(100% - 10px),
+        calc(100% - 10px) 100%,
+        0 100%,
+        0 10px
+      );
+      background: linear-gradient(180deg, #1a1f29, #0c0f15);
+      border: 1px solid rgb(150 165 190 / 0.22);
       transition:
         transform 0.15s ease,
         box-shadow 0.3s ease;
@@ -1002,6 +1094,7 @@ export class CrateOpening extends LitElement {
     }
     .card.rare {
       background: linear-gradient(180deg, #0f2340, #07101e);
+      border-color: rgb(59 156 255 / 0.5);
     }
     /* Epic: the common crate's 1% bonus skin. */
     .card.epic {
@@ -1052,8 +1145,10 @@ export class CrateOpening extends LitElement {
       left: 50%;
       width: 3px;
       margin-left: -1.5px;
-      background: #facc15;
-      box-shadow: 0 0 12px #facc15;
+      background: linear-gradient(180deg, #ffe29c, #ffb52e);
+      box-shadow:
+        0 0 12px #ff9f1c,
+        0 0 28px rgb(255 159 28 / 0.6);
       z-index: 2;
     }
     .marker::before,
@@ -1069,11 +1164,11 @@ export class CrateOpening extends LitElement {
     }
     .marker::before {
       top: 0;
-      border-top: 12px solid #facc15;
+      border-top: 12px solid #ffb52e;
     }
     .marker::after {
       bottom: 0;
-      border-bottom: 12px solid #facc15;
+      border-bottom: 12px solid #ffb52e;
     }
     .fade {
       position: absolute;
@@ -1085,11 +1180,11 @@ export class CrateOpening extends LitElement {
     }
     .fade.left {
       left: 0;
-      background: linear-gradient(90deg, rgb(4 8 18 / 0.95), transparent);
+      background: linear-gradient(90deg, rgb(5 6 9 / 0.96), transparent);
     }
     .fade.right {
       right: 0;
-      background: linear-gradient(270deg, rgb(4 8 18 / 0.95), transparent);
+      background: linear-gradient(270deg, rgb(5 6 9 / 0.96), transparent);
     }
     .reel-odds {
       font-size: 12px;
@@ -1205,11 +1300,68 @@ export class CrateOpening extends LitElement {
       color: #fff;
       box-shadow: 0 0 24px rgb(255 122 26 / 0.7);
     }
+    .pillar {
+      position: absolute;
+      left: 50%;
+      top: -20%;
+      width: 280px;
+      height: 120%;
+      margin-left: -140px;
+      background: linear-gradient(
+        90deg,
+        transparent,
+        color-mix(in srgb, var(--accent) 30%, transparent) 35%,
+        color-mix(in srgb, var(--accent) 55%, #fff 10%) 50%,
+        color-mix(in srgb, var(--accent) 30%, transparent) 65%,
+        transparent
+      );
+      -webkit-mask-image: linear-gradient(
+        180deg,
+        transparent,
+        #000 30%,
+        #000 60%,
+        transparent
+      );
+      mask-image: linear-gradient(
+        180deg,
+        transparent,
+        #000 30%,
+        #000 60%,
+        transparent
+      );
+      opacity: 0;
+      transform: scaleX(0.2);
+      animation: pillar 0.9s 0.15s var(--ease) forwards;
+      pointer-events: none;
+    }
+    .reveal-ring {
+      position: absolute;
+      left: 50%;
+      top: 40%;
+      width: 260px;
+      height: 260px;
+      margin: -130px 0 0 -130px;
+      border-radius: 50%;
+      border: 3px solid color-mix(in srgb, var(--accent) 70%, #fff);
+      box-shadow:
+        0 0 40px var(--accent),
+        inset 0 0 40px var(--accent);
+      opacity: 0;
+      animation: reveal-ring 0.9s 0.3s var(--ease) both;
+      pointer-events: none;
+    }
+    .result.epic .reveal-ring {
+      --accent: var(--r-epic);
+    }
+    .result.legendary .reveal-ring,
+    .result.legendary .pillar {
+      --accent: var(--r-legendary);
+    }
     .result-card {
       position: relative;
       width: min(56vw, 220px);
       aspect-ratio: 1;
-      border-radius: 16px;
+      border-radius: 6px;
       overflow: hidden;
       border: 2px solid var(--accent);
       box-shadow:
@@ -1268,23 +1420,25 @@ export class CrateOpening extends LitElement {
       min-width: 200px;
       padding: 12px 28px;
       border: 0;
-      border-radius: 10px;
-      background: #0084d1;
-      color: #fff;
+      border-radius: 999px;
+      background: linear-gradient(180deg, #ffd77a, #ffa51f 60%, #e07b06);
+      color: #1d1000;
       font: inherit;
       font-size: 14px;
-      font-weight: 800;
+      font-weight: 900;
       letter-spacing: 0.1em;
       text-transform: uppercase;
       cursor: pointer;
-      box-shadow: 0 0 18px rgb(0 132 209 / 0.35);
+      box-shadow:
+        0 0 22px -2px rgb(255 159 28 / 0.75),
+        inset 0 1px 0 rgb(255 255 255 / 0.5);
       transition:
         background 0.2s var(--ease),
         transform 0.2s var(--ease);
       animation: rise 0.5s 0.45s var(--ease) both;
     }
     .collect:hover {
-      background: #0a95e8;
+      filter: brightness(1.1);
       transform: translateY(-1px);
     }
     .empty-icon {
@@ -1324,14 +1478,89 @@ export class CrateOpening extends LitElement {
     }
     @keyframes crate-in {
       from {
-        transform: translateY(-40px) scale(0.8);
+        transform: translateY(-140px) scale(0.92);
         opacity: 0;
+      }
+      70% {
+        transform: translateY(4px) scale(1.02, 0.97);
+        opacity: 1;
       }
     }
     @keyframes lid-off {
+      30% {
+        opacity: 1;
+      }
       to {
-        transform: translate(20px, -120px) rotate(24deg);
+        transform: translate(46px, -190px) rotate(32deg) scale(1.1);
         opacity: 0;
+      }
+    }
+    @keyframes shake {
+      0%,
+      100% {
+        transform: translate(0, 0) rotate(0);
+      }
+      10% {
+        transform: translate(-2px, 0) rotate(-1deg);
+      }
+      20% {
+        transform: translate(2px, -1px) rotate(1deg);
+      }
+      30% {
+        transform: translate(-3px, 1px) rotate(-1.5deg);
+      }
+      40% {
+        transform: translate(3px, -1px) rotate(1.5deg);
+      }
+      50% {
+        transform: translate(-4px, 0) rotate(-2deg);
+      }
+      60% {
+        transform: translate(4px, -2px) rotate(2deg);
+      }
+      70% {
+        transform: translate(-5px, 1px) rotate(-2.5deg);
+      }
+      80% {
+        transform: translate(5px, -2px) rotate(2.5deg);
+      }
+      90% {
+        transform: translate(-3px, 0) rotate(-1deg) scale(1.03);
+      }
+    }
+    @keyframes charge {
+      to {
+        filter: drop-shadow(0 0 34px var(--k)) drop-shadow(0 0 8px var(--k));
+      }
+    }
+    @keyframes glow-build {
+      to {
+        opacity: 1;
+      }
+    }
+    @keyframes beams {
+      to {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1) rotate(25deg);
+      }
+    }
+    @keyframes pillar {
+      30% {
+        opacity: 1;
+      }
+      to {
+        opacity: 0.55;
+        transform: scaleX(1);
+      }
+    }
+    @keyframes reveal-ring {
+      0% {
+        opacity: 1;
+        transform: scale(0.3);
+      }
+      100% {
+        opacity: 0;
+        transform: scale(2.2);
       }
     }
     @keyframes halo {
@@ -1427,6 +1656,14 @@ export class CrateOpening extends LitElement {
     }
     :host([fx-low]) .result-card.legendary {
       animation: card-in 0.9s var(--ease) both;
+    }
+    :host([fx-low]) .beams,
+    :host([fx-low]) .pillar,
+    :host([fx-low]) .reveal-ring {
+      display: none;
+    }
+    :host([fx-low]) .crate-shake {
+      animation: none;
     }
     :host([fx-low]) .rays,
     :host([fx-low]) .result.epic .rays,

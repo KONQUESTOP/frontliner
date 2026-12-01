@@ -10,27 +10,19 @@ import {
   RANKED_COMMON_SKINS,
   trackDuplicatePlutonium,
 } from "@openfront/shared/FrontlinerRewards";
-import {
-  css,
-  html,
-  LitElement,
-  nothing,
-  PropertyValues,
-  TemplateResult,
-} from "lit";
+import { html, LitElement, nothing, PropertyValues, TemplateResult } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
-import { topoArt } from "../components/page/TopoArt";
 import { EFFECTS_TIER_CHANGED_EVENT, isLowEffects } from "../EffectsQuality";
 import { onGamePortal } from "../PortalFlag";
 import { translateText } from "../Translate";
 import { UserSettings } from "../UserSettings";
-import { CrateKind, crateArt } from "./CrateArt";
+import { battlePassStyles } from "./BattlePassStyles";
+import { CrateKind, crateArt, pedestalArt } from "./CrateArt";
 import "../AdRewardButton";
 import { CrateAudio } from "./CrateAudio";
 import "./CrateOpening";
 import { battlePassLabAvailable } from "./OpenLab";
-import { rarityHostVars } from "./Rarity";
 import {
   crateOddsLine,
   crateOffer,
@@ -43,7 +35,7 @@ import {
   xpRules,
 } from "./SeasonOffer";
 import { LEGENDARY_SKIN_ID, skinById, skinPool, TestSkin } from "./Skins";
-import { skinSwatch, skinSwatchStyles } from "./SkinSwatch";
+import { skinSwatch } from "./SkinSwatch";
 import {
   ClaimResult,
   CrateOutcome,
@@ -56,11 +48,12 @@ import {
   Track,
   XP_PER_LEVEL,
 } from "./TestState";
+import { hexBadge, icons } from "./VaultArt";
 import {
+  startVaultDust,
   VAULT_TIMING,
   vaultBackground,
-  vaultDoors,
-  vaultStyles,
+  vaultIntro,
 } from "./VaultFx";
 
 /**
@@ -101,6 +94,22 @@ interface FlyingCap {
   x: number;
   y: number;
   delay: number;
+  /** Where it lands: the CAPS or the Plutonium pill. */
+  tx: number;
+  ty: number;
+  pu: boolean;
+}
+
+/** One spark of a claim burst (fixed px: origin, then its flight). */
+interface Spark {
+  id: number;
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  size: number;
+  delay: number;
+  color: string;
 }
 
 const CAPS_ICON = () => assetUrl("images/BottleCapIcon.svg");
@@ -160,6 +169,10 @@ export class BattlePassLab extends LitElement {
   /** "+5 Plutonium" under the Plutonium chip after a claim. */
   @state() private puFloaters: { id: number; text: string }[] = [];
   @state() private flyingCaps: FlyingCap[] = [];
+  @state() private sparks: Spark[] = [];
+  @state() private rings: { id: number; x: number; y: number }[] = [];
+  /** Bumped on a level-up: re-keys the badge's flash ring. */
+  @state() private levelFlash = 0;
   @state() private toast: {
     id: number;
     text: string;
@@ -188,6 +201,8 @@ export class BattlePassLab extends LitElement {
   private countRaf = 0;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private scrolledOnce = false;
+  private shownLevel = testState.level;
+  private stopDust: (() => void) | null = null;
 
   connectedCallback() {
     super.connectedCallback();
@@ -220,8 +235,19 @@ export class BattlePassLab extends LitElement {
     this.introAudio?.dispose();
     this.introAudio = null;
     cancelAnimationFrame(this.countRaf);
+    this.stopDust?.();
+    this.stopDust = null;
     // Closing the lab mid-opening silences it at once.
     this.opening?.audio.dispose();
+  }
+
+  protected firstUpdated() {
+    const canvas = this.renderRoot.querySelector<HTMLCanvasElement>(".vb-dust");
+    if (canvas && !reducedMotion())
+      this.stopDust = startVaultDust(
+        canvas,
+        () => this.hasAttribute("fx-low") || this.hasAttribute("bg-paused"),
+      );
   }
 
   protected updated(changed: PropertyValues) {
@@ -229,6 +255,10 @@ export class BattlePassLab extends LitElement {
       this.scrolledOnce = true;
       this.scrollToLevel(testState.level, "instant");
     }
+    // A level gained (claims, XP, a sync): the hex badge flashes.
+    if (testState.level > this.shownLevel && !reducedMotion())
+      this.levelFlash++;
+    this.shownLevel = testState.level;
   }
 
   private onState = () => this.requestUpdate();
@@ -254,6 +284,8 @@ export class BattlePassLab extends LitElement {
    * A first visit then opens the explainer.
    */
   private startIntro() {
+    // The door opens every time the pass opens (owner's choice); a click or
+    // Escape skips it. Reduced motion or low effects: a quick fade instead.
     const reduced = reducedMotion() || isLowEffects();
     this.intro = reduced ? "fade" : "doors";
     const ctx = this.introAudioContext;
@@ -277,10 +309,22 @@ export class BattlePassLab extends LitElement {
         if (this.introAudio === audio) this.introAudio = null;
       });
     } else if (ctx) void ctx.close().catch(() => undefined);
-    this.later(reduced ? 0 : VAULT_TIMING.doneAt, () => {
-      this.intro = "done";
-      if (!explainerSeen()) this.helpOpen = true;
-    });
+    this.later(reduced ? 0 : VAULT_TIMING.doneAt, () => this.endIntro());
+  }
+
+  private endIntro() {
+    this.intro = "done";
+    if (!explainerSeen()) this.helpOpen = true;
+  }
+
+  /** A click (or Escape) during the door: straight to the pass, silently. */
+  private skipIntro() {
+    if (this.intro !== "doors") return;
+    for (const id of this.introTimers) clearTimeout(id);
+    this.introTimers = [];
+    this.introAudio?.dispose();
+    this.introAudio = null;
+    this.endIntro();
   }
 
   private later(ms: number, fn: () => void) {
@@ -322,7 +366,8 @@ export class BattlePassLab extends LitElement {
 
   private onKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || this.opening) return;
-    if (this.helpOpen) this.closeHelp();
+    if (this.intro === "doors") this.skipIntro();
+    else if (this.helpOpen) this.closeHelp();
     else if (this.previewSkin) this.previewSkin = null;
     else if (this.hostOpen) this.hostOpen = false;
     else this.remove();
@@ -369,23 +414,12 @@ export class BattlePassLab extends LitElement {
       1800,
     );
 
-    const target = this.capsEl?.getBoundingClientRect();
-    const ox = origin?.x ?? window.innerWidth / 2;
-    const oy = origin?.y ?? window.innerHeight / 2;
-    const n = Math.min(12, 4 + Math.floor(amount / 150));
-    const caps: FlyingCap[] = Array.from({ length: n }, (_, i) => ({
-      id: this.nextId++,
-      x: ox + (Math.random() - 0.5) * 90,
-      y: oy + (Math.random() - 0.5) * 60,
-      delay: i * 0.045,
-    }));
-    this.flyingCaps = [...this.flyingCaps, ...caps];
-    this.style.setProperty("--cap-tx", `${target ? target.left : 40}px`);
-    this.style.setProperty("--cap-ty", `${target ? target.top : 40}px`);
-    setTimeout(() => {
-      const done = new Set(caps.map((c) => c.id));
-      this.flyingCaps = this.flyingCaps.filter((c) => !done.has(c.id));
-    }, 1600);
+    this.flyIcons(
+      this.capsEl,
+      Math.min(12, 4 + Math.floor(amount / 150)),
+      false,
+      origin,
+    );
 
     cancelAnimationFrame(this.countRaf);
     const start = performance.now() + 500;
@@ -395,7 +429,7 @@ export class BattlePassLab extends LitElement {
       const eased = 1 - (1 - k) ** 3;
       this.shownCaps = Math.round(from + (to - from) * eased);
       if (k < 1) this.countRaf = requestAnimationFrame(step);
-      else
+      else {
         this.capsEl?.animate(
           [
             { transform: "scale(1)" },
@@ -404,8 +438,99 @@ export class BattlePassLab extends LitElement {
           ],
           { duration: 400, easing: "cubic-bezier(.2,.8,.2,1)" },
         );
+        this.pulseChip(".caps-chip");
+      }
     };
     this.countRaf = requestAnimationFrame(step);
+  }
+
+  /** Icons that fly from `origin` into a wallet pill (`target`, its icon). */
+  private flyIcons(
+    target: Element | null | undefined,
+    n: number,
+    pu: boolean,
+    origin?: { x: number; y: number },
+  ) {
+    const r = target?.getBoundingClientRect();
+    const ox = origin?.x ?? window.innerWidth / 2;
+    const oy = origin?.y ?? window.innerHeight / 2;
+    const items: FlyingCap[] = Array.from({ length: n }, (_, i) => ({
+      id: this.nextId++,
+      x: ox - 13 + (Math.random() - 0.5) * 90,
+      y: oy - 13 + (Math.random() - 0.5) * 60,
+      delay: i * 0.045 + (pu ? 0.15 : 0),
+      tx: r ? r.left : 40,
+      ty: r ? r.top : 40,
+      pu,
+    }));
+    this.flyingCaps = [...this.flyingCaps, ...items];
+    setTimeout(
+      () => {
+        const done = new Set(items.map((c) => c.id));
+        this.flyingCaps = this.flyingCaps.filter((c) => !done.has(c.id));
+      },
+      1700 + n * 45,
+    );
+  }
+
+  /** A wallet pill flashes as what was claimed lands in it. */
+  private pulseChip(selector: string) {
+    const chip = this.renderRoot.querySelector<HTMLElement>(selector);
+    if (!chip || reducedMotion()) return;
+    chip.classList.remove("pulse");
+    void chip.offsetWidth;
+    chip.classList.add("pulse");
+    setTimeout(() => chip.classList.remove("pulse"), 800);
+  }
+
+  /**
+   * The claimed tile flips over and bursts: a ring of light and sparks in its
+   * track's colour. Nothing under reduced motion.
+   */
+  private claimBurst(tile: HTMLElement | null, track: Track) {
+    if (!tile || reducedMotion()) return;
+    const r = tile.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    tile.animate(
+      [
+        { transform: "perspective(500px) rotateY(0) scale(1)" },
+        {
+          transform: "perspective(500px) rotateY(180deg) scale(1.18)",
+          filter: "brightness(1.8)",
+          offset: 0.5,
+        },
+        { transform: "perspective(500px) rotateY(360deg) scale(1)" },
+      ],
+      { duration: 620, easing: "cubic-bezier(.2,.8,.2,1)" },
+    );
+    const colors =
+      track === "premium"
+        ? ["#e9d5ff", "#b874ff", "#ffd77a", "#ffffff"]
+        : ["#ffe29c", "#ffb52e", "#ff8a00", "#ffffff"];
+    const n = isLowEffects() ? 10 : 22;
+    const sparks: Spark[] = Array.from({ length: n }, (_, i) => {
+      const a = (i / n) * Math.PI * 2 + Math.random() * 0.5;
+      const d = 50 + Math.random() * 70;
+      return {
+        id: this.nextId++,
+        x,
+        y,
+        dx: Math.cos(a) * d,
+        dy: Math.sin(a) * d - 20,
+        size: 3 + Math.random() * 4,
+        delay: Math.random() * 0.08,
+        color: colors[i % colors.length],
+      };
+    });
+    const ring = { id: this.nextId++, x, y };
+    this.sparks = [...this.sparks, ...sparks];
+    this.rings = [...this.rings, ring];
+    setTimeout(() => {
+      const done = new Set(sparks.map((p) => p.id));
+      this.sparks = this.sparks.filter((p) => !done.has(p.id));
+      this.rings = this.rings.filter((g) => g.id !== ring.id);
+    }, 1000);
   }
 
   // --- Pass ------------------------------------------------------------------
@@ -428,7 +553,11 @@ export class BattlePassLab extends LitElement {
     this.showClaimed(testState.claim(list), origin);
   }
 
+  /** Where the last claim was clicked: the Plutonium flies from there too. */
+  private lastClaimOrigin: { x: number; y: number } | null = null;
+
   private showClaimed(got: ClaimResult, origin?: { x: number; y: number }) {
+    this.lastClaimOrigin = origin ?? null;
     this.collectCaps(got.caps, origin);
     if (got.plutonium > 0) this.floatPlutonium(got.plutonium);
     const parts: string[] = [];
@@ -459,6 +588,13 @@ export class BattlePassLab extends LitElement {
       ...this.puFloaters,
       { id, text: t("n_plutonium", { n: amount.toLocaleString() }) },
     ];
+    this.flyIcons(
+      this.renderRoot.querySelector(".pu-chip img"),
+      Math.min(8, 3 + Math.floor(amount / 10)),
+      true,
+      this.lastClaimOrigin ?? undefined,
+    );
+    setTimeout(() => this.pulseChip(".pu-chip"), 1050);
     setTimeout(
       () => (this.puFloaters = this.puFloaters.filter((f) => f.id !== id)),
       1800,
@@ -476,7 +612,9 @@ export class BattlePassLab extends LitElement {
   }
 
   private claimOne(track: Track, level: number, e: Event) {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const tile = e.currentTarget as HTMLElement;
+    const r = tile.getBoundingClientRect();
+    this.claimBurst(tile, track);
     this.claim([{ track, level }], {
       x: r.left + r.width / 2,
       y: r.top + r.height / 2,
@@ -700,9 +838,9 @@ export class BattlePassLab extends LitElement {
     return html`<button
       class="tile ${track} ${status} ${isRare ? "is-rare" : ""} ${
         r.type === "skin" ? "is-skin" : ""
-      } ${pu ? "has-pu" : ""} ${
-        feature ? `has-extra extra-${feature.rarity}` : ""
-      }"
+      } ${r.type === "ticket" && !feature ? "is-ticket" : ""} ${
+        pu ? "has-pu" : ""
+      } ${feature ? `has-extra extra-${feature.rarity}` : ""}"
       ?disabled=${!ready}
       title=${this.rewardTitle(track, level)}
       @click=${(e: Event) => this.claimOne(track, level, e)}
@@ -729,10 +867,10 @@ export class BattlePassLab extends LitElement {
           : nothing
       }
       ${this.plutoniumBadge(track, level, "tile-pu")}
-      ${claimed ? html`<span class="tile-check">✓</span>` : nothing}
+      ${claimed ? html`<span class="tile-check">${icons.check()}</span>` : nothing}
       ${
         passLocked && !claimed
-          ? html`<span class="tile-lock">🔒</span>`
+          ? html`<span class="tile-lock">${icons.lock()}</span>`
           : nothing
       }
       ${ready ? html`<span class="tile-claim">${t("claim")}</span>` : nothing}
@@ -743,12 +881,18 @@ export class BattlePassLab extends LitElement {
 
   private renderHeader() {
     const claimable = testState.claimable().length;
+    const tabIcon = {
+      pass: icons.pass,
+      crates: icons.crates,
+      collection: icons.collection,
+    };
     return html`<header>
-        ${topoArt()}
         <div class="title">
           <h1>${t("title")}</h1>
           <div class="subtitle">
-            <span>${t("season")}</span>
+            <span>${t("season")}</span
+            ><span class="dash" aria-hidden="true">—</span
+            ><span class="season-name">${t("season_name")}</span>
             ${
               testState.remote
                 ? nothing
@@ -756,77 +900,85 @@ export class BattlePassLab extends LitElement {
             }
           </div>
         </div>
-        <div class="wallet" role="list" aria-label=${t("wallet_label")}>
-          <div
-            class="chip caps-chip"
-            role="listitem"
-            title=${t("wallet_caps_title")}
-          >
-            <img src=${CAPS_ICON()} alt="" />
-            <span class="chip-text"
-              ><span class="num">${this.shownCaps.toLocaleString()}</span
-              ><span class="chip-label">CAPS</span></span
+        <div class="hud">
+          <div class="wallet" role="list" aria-label=${t("wallet_label")}>
+            <div
+              class="chip caps-chip"
+              role="listitem"
+              title=${t("wallet_caps_title")}
             >
-            ${this.floaters.map(
-              (f) => html`<span class="floater">${f.text}</span>`,
-            )}
-          </div>
-          <div
-            class="chip pu-chip"
-            role="listitem"
-            title=${t("wallet_plutonium_title")}
-          >
-            <img src=${PLUTONIUM_ICON()} alt="" />
-            <span class="chip-text"
-              ><span class="num">${testState.plutonium.toLocaleString()}</span
-              ><span class="chip-label">${t("plutonium")}</span></span
+              <img src=${CAPS_ICON()} alt="" />
+              <span class="chip-text"
+                ><span class="num">${this.shownCaps.toLocaleString()}</span
+                ><span class="chip-label">CAPS</span></span
+              >
+              ${this.floaters.map(
+                (f) => html`<span class="floater">${f.text}</span>`,
+              )}
+            </div>
+            <div
+              class="chip pu-chip"
+              role="listitem"
+              title=${t("wallet_plutonium_title")}
             >
-            ${this.puFloaters.map(
-              (f) => html`<span class="floater pu">${f.text}</span>`,
-            )}
-          </div>
-          <div class="chip" role="listitem" title=${t("wallet_common_title")}>
-            <span class="ticket common"></span>
-            <span class="chip-text"
-              ><span class="num">${testState.commonTickets}</span
-              ><span class="chip-label">${t("wallet_common")}</span></span
+              <img src=${PLUTONIUM_ICON()} alt="" />
+              <span class="chip-text"
+                ><span class="num">${testState.plutonium.toLocaleString()}</span
+                ><span class="chip-label">${t("plutonium")}</span></span
+              >
+              ${this.puFloaters.map(
+                (f) => html`<span class="floater pu">${f.text}</span>`,
+              )}
+            </div>
+            <div class="chip" role="listitem" title=${t("wallet_common_title")}>
+              <span class="ticket common"></span>
+              <span class="chip-text"
+                ><span class="num">${testState.commonTickets}</span
+                ><span class="chip-label">${t("wallet_common")}</span></span
+              >
+            </div>
+            <div
+              class="chip rare-chip"
+              role="listitem"
+              title=${t("wallet_rare_title")}
             >
+              <span class="ticket rare"></span>
+              <span class="chip-text"
+                ><span class="num">${testState.rareTickets}</span
+                ><span class="chip-label">${t("wallet_rare")}</span></span
+              >
+            </div>
           </div>
-          <div class="chip" role="listitem" title=${t("wallet_rare_title")}>
-            <span class="ticket rare"></span>
-            <span class="chip-text"
-              ><span class="num">${testState.rareTickets}</span
-              ><span class="chip-label">${t("wallet_rare")}</span></span
+          <div class="head-actions">
+            ${
+              this.hostTools()
+                ? html`<button
+                    class="icon-btn host-btn ${this.hostOpen ? "on" : ""}"
+                    @click=${() => (this.hostOpen = !this.hostOpen)}
+                    title=${t("host_title")}
+                  >
+                    ${icons.host()}<span class="host-label"
+                      >${t("host_title")}</span
+                    >
+                  </button>`
+                : nothing
+            }
+            <button
+              class="icon-btn help-btn"
+              @click=${() => (this.helpOpen = true)}
+              aria-label=${t("help_button")}
+              title=${t("help_button")}
             >
+              ${icons.info()}<span class="help-label">${t("help_button")}</span>
+            </button>
+            <button
+              class="icon-btn close-btn"
+              @click=${() => this.remove()}
+              aria-label=${t("close")}
+            >
+              ${icons.close()}
+            </button>
           </div>
-        </div>
-        <div class="head-actions">
-          ${
-            this.hostTools()
-              ? html`<button
-                  class="icon-btn host-btn ${this.hostOpen ? "on" : ""}"
-                  @click=${() => (this.hostOpen = !this.hostOpen)}
-                >
-                  ${t("host_title")}
-                </button>`
-              : nothing
-          }
-          <button
-            class="icon-btn help-btn"
-            @click=${() => (this.helpOpen = true)}
-            aria-label=${t("help_button")}
-            title=${t("help_button")}
-          >
-            <span class="help-i" aria-hidden="true">i</span
-            ><span class="help-label">${t("help_button")}</span>
-          </button>
-          <button
-            class="icon-btn close-btn"
-            @click=${() => this.remove()}
-            aria-label=${t("close")}
-          >
-            ✕
-          </button>
         </div>
       </header>
       <nav class="tabs" role="tablist">
@@ -838,7 +990,7 @@ export class BattlePassLab extends LitElement {
               class=${this.tab === tab ? "active" : ""}
               @click=${() => (this.tab = tab)}
             >
-              ${t(`tab_${tab}`)}
+              ${tabIcon[tab]()} ${t(`tab_${tab}`)}
               ${
                 tab === "pass" && claimable > 0
                   ? html`<span class="badge">${claimable}</span>`
@@ -861,28 +1013,35 @@ export class BattlePassLab extends LitElement {
       : (level - 1 + testState.xp / XP_PER_LEVEL) / (MAX_LEVEL - 1);
     return html`<div class="pane pass-pane">
       <div class="summary">
-        <section class="card progress-card">
-          <div class="card-title">${t("your_progress")}</div>
-          <div class="progress-row">
-            <div class="level-badge"><span>${level}</span></div>
-            <div class="progress-main">
-              <div class="progress-top">
-                <span class="level-text">${t("level", { level })}</span>
-                <span class="xp-text">
-                  ${
-                    maxed
-                      ? t("max_level")
-                      : t("xp_of", {
-                          xp: testState.xp.toLocaleString(),
-                          total: XP_PER_LEVEL.toLocaleString(),
-                        })
-                  }
-                </span>
-              </div>
-              <div class="xp-bar">
-                <div class="xp-fill" style="width:${pct}%"></div>
-              </div>
-              <div class="progress-foot">
+        <section class="vp gold level-card" aria-label=${t("your_progress")}>
+          <div class="sweep"></div>
+          <div class="level-badge">
+            ${hexBadge()}<span>${level}</span>
+            ${
+              this.levelFlash
+                ? keyed(this.levelFlash, html`<i class="lvl-burst"></i>`)
+                : nothing
+            }
+          </div>
+          <div class="progress-main">
+            <div class="progress-top">
+              <span class="level-text">${t("level", { level })}</span>
+              <span class="xp-text">
+                ${
+                  maxed
+                    ? t("max_level")
+                    : t("xp_of", {
+                        xp: testState.xp.toLocaleString(),
+                        total: XP_PER_LEVEL.toLocaleString(),
+                      })
+                }
+              </span>
+            </div>
+            <div class="xp-bar">
+              <div class="xp-fill" style="width:${pct}%"></div>
+            </div>
+            <div class="progress-foot">
+              <span>
                 ${
                   maxed
                     ? t("all_levels_done")
@@ -891,28 +1050,29 @@ export class BattlePassLab extends LitElement {
                         level: level + 1,
                       })
                 }
-              </div>
+              </span>
+              <button
+                class="primary claim-all"
+                ?disabled=${claimable.length === 0}
+                @click=${(e: Event) => {
+                  const r = (
+                    e.currentTarget as HTMLElement
+                  ).getBoundingClientRect();
+                  this.claim(claimable, { x: r.left + r.width / 2, y: r.top });
+                }}
+              >
+                ${
+                  claimable.length
+                    ? t("claim_all_n", { n: claimable.length })
+                    : t("all_claimed")
+                }
+              </button>
             </div>
           </div>
-          <button
-            class="primary"
-            ?disabled=${claimable.length === 0}
-            @click=${(e: Event) => {
-              const r = (
-                e.currentTarget as HTMLElement
-              ).getBoundingClientRect();
-              this.claim(claimable, { x: r.left + r.width / 2, y: r.top });
-            }}
-          >
-            ${
-              claimable.length
-                ? t("claim_all_n", { n: claimable.length })
-                : t("all_claimed")
-            }
-          </button>
+          <span class="slashes" aria-hidden="true">///</span>
         </section>
 
-        <section class="card next-card">
+        <section class="vp next-card">
           <div class="card-title">
             ${
               next ? t("next_reward_at", { level: next.level }) : t("max_level")
@@ -925,7 +1085,9 @@ export class BattlePassLab extends LitElement {
                     const r = track === "free" ? next.free : next.premium;
                     const locked = track === "premium" && !testState.hasPremium;
                     return html`<div
-                      class="next-item ${track} ${locked ? "locked" : ""}"
+                      class="vp ${track === "premium" ? "purple" : "sub"} next-item ${track} ${
+                        locked ? "locked" : ""
+                      }"
                     >
                       <span class="next-icon">${this.rewardIcon(r)}</span>
                       <div class="next-text">
@@ -934,7 +1096,11 @@ export class BattlePassLab extends LitElement {
                             track === "free" ? "free_pass" : "frontliner_pass",
                           )}</span
                         >
-                        <span class="next-name">${this.rewardLabel(r)}</span>
+                        <span class="next-name"
+                          >${locked ? icons.lock() : nothing}${this.rewardLabel(
+                            r,
+                          )}</span
+                        >
                         ${this.plutoniumBadge(track, next.level, "next-pu")}
                         ${passExtrasAt(track, next.level).map(
                           (e) =>
@@ -947,7 +1113,7 @@ export class BattlePassLab extends LitElement {
                         ${
                           locked
                             ? html`<span class="next-lock"
-                                >🔒 ${t("needs_pass")}</span
+                                >${t("needs_pass")}</span
                               >`
                             : nothing
                         }
@@ -960,16 +1126,21 @@ export class BattlePassLab extends LitElement {
         </section>
       </div>
 
-      <section class="card track-card">
+      <section class="vp amber track-card">
+        <div class="sweep"></div>
         <div class="track-head">
-          <div class="card-title">${t("reward_track")}</div>
+          <div class="card-title">
+            ${t("reward_track")}<span class="accent" aria-hidden="true"
+              >//</span
+            >
+          </div>
           <div class="track-nav">
             <button
               class="icon-btn"
               @click=${() => this.scrollTrack(-1)}
               aria-label=${t("scroll_left")}
             >
-              ◀
+              ${icons.left()}
             </button>
             <button
               class="ghost"
@@ -982,21 +1153,20 @@ export class BattlePassLab extends LitElement {
               @click=${() => this.scrollTrack(1)}
               aria-label=${t("scroll_right")}
             >
-              ▶
+              ${icons.right()}
             </button>
           </div>
         </div>
         <div class="track">
           <div class="track-labels">
-            <div class="lbl free">${t("free_pass")}</div>
+            <div class="lbl free">
+              <span class="ticket common" aria-hidden="true"></span
+              >${t("free_pass")}
+            </div>
             <div class="lbl-gap"></div>
             <div class="lbl premium">
-              ${t("frontliner_pass")}
-              ${
-                testState.hasPremium
-                  ? nothing
-                  : html`<span class="lbl-lock">🔒</span>`
-              }
+              ${testState.hasPremium ? nothing : icons.lock()}
+              <span>${t("frontliner_pass")}</span>
             </div>
           </div>
           <div class="track-scroller">
@@ -1021,25 +1191,43 @@ export class BattlePassLab extends LitElement {
           </div>
         </div>
       </section>
+
+      ${this.renderCrateCards(false)}
     </div>`;
   }
 
-  private renderCrates() {
-    return html`<div class="pane">
-      <p class="pane-intro">${t("crates_intro")}</p>
-      <div class="crates">
-        ${(["common", "rare"] as const).map((kind) => {
-          const tickets = testState.tickets(kind);
-          return html`<section class="card crate-card ${kind}">
+  /**
+   * The two crates on their pedestals, with their real odds, the tickets the
+   * player has and the Open button: under the track and on the Crates tab.
+   */
+  private renderCrateCards(big: boolean) {
+    return html`<div class="crates ${big ? "big" : ""}">
+      ${(["common", "rare"] as const).map((kind) => {
+        const tickets = testState.tickets(kind);
+        return html`<section class="crate-card ${kind} ${big ? "vp" : ""}">
+          <div class="crate-stage" aria-hidden="true">
+            <div class="crate-beam"></div>
+            <div class="pedestal">${pedestalArt(kind)}</div>
             <div class="crate-art">${crateArt(kind)}</div>
+          </div>
+          <div class="crate-info">
             <h3>${t(`crate_${kind}`)}</h3>
-            <p class="muted">${this.oddsLine(kind)}</p>
+            <p class="crate-odds">
+              ${this.oddsLine(kind)
+                .split(" · ")
+                .map(
+                  (part, i) =>
+                    html`${i ? " · " : ""}<span class="odds-part"
+                        >${part}</span
+                      >`,
+                )}
+            </p>
             <div class="crate-tickets">
               <span class="ticket ${kind}"></span>
               ${t("you_have", { n: tickets })}
             </div>
             <button
-              class="primary ${kind === "rare" ? "rare" : ""}"
+              class="neon-btn crate-open-btn"
               ?disabled=${tickets <= 0 || this.pendingOpen}
               @click=${() => this.openCrate(kind)}
             >
@@ -1050,12 +1238,18 @@ export class BattlePassLab extends LitElement {
               class="link-btn"
               @click=${() => this.showCrateContents(kind)}
             >
-              ${t("see_inside")} →
+              ${t("see_inside")} ${icons.arrow()}
             </button>
-          </section>`;
-        })}
-      </div>
-      ${this.renderTicketSchedule()}
+          </div>
+        </section>`;
+      })}
+    </div>`;
+  }
+
+  private renderCrates() {
+    return html`<div class="pane">
+      <p class="pane-intro">${t("crates_intro")}</p>
+      ${this.renderCrateCards(true)} ${this.renderTicketSchedule()}
     </div>`;
   }
 
@@ -1105,7 +1299,7 @@ export class BattlePassLab extends LitElement {
   private renderTicketSchedule() {
     const free = passOffer("free").milestones;
     const premium = passOffer("premium").milestones;
-    return html`<section class="card schedule">
+    return html`<section class="vp schedule">
       <div class="schedule-head">
         <div class="card-title">${t("ticket_schedule")}</div>
         <p class="muted small">
@@ -1153,7 +1347,7 @@ export class BattlePassLab extends LitElement {
     const owned = ids.filter((id) => testState.owned.has(id)).length;
     const pct = ids.length ? (owned / ids.length) * 100 : 0;
     return html`<div class="pane collection-pane">
-      <section class="card offer-head">
+      <section class="vp amber offer-head">
         <div class="offer-head-main">
           <div class="card-title">${t("collection_title")}</div>
           <div class="offer-count">
@@ -1175,7 +1369,7 @@ export class BattlePassLab extends LitElement {
     const premium = track === "premium";
     const unlocked = !premium || testState.hasPremium;
     const name = t(premium ? "frontliner_pass" : "free_pass");
-    return html`<section class="offer-group ${track}">
+    return html`<section class="vp offer-group ${track}">
       <div class="offer-title">
         <span class="src-badge ${track}" aria-hidden="true"></span>
         <h3>${name}</h3>
@@ -1290,7 +1484,7 @@ export class BattlePassLab extends LitElement {
     const bonusRarity = t(`rarity_${o.bonusRarity}`);
     const seg = (cls: string, p: number) =>
       html`<span class="odds-seg ${cls}" style="flex:${p} 1 0"></span>`;
-    return html`<section class="offer-group crate ${kind}">
+    return html`<section class="vp offer-group crate ${kind}">
       <div class="offer-title">
         <span class="mini-crate" aria-hidden="true">${crateArt(kind)}</span>
         <h3>${crateName}</h3>
@@ -1367,35 +1561,39 @@ export class BattlePassLab extends LitElement {
 
   private renderSkinCard(skin: TestSkin, source?: string) {
     const owned = testState.owned.get(skin.id);
-    return html`<button
-      class="skin ${skin.rarity} ${owned ? "owned" : "locked"}"
-      style="--accent:${skin.accent}"
-      @click=${() => (this.previewSkin = skin)}
-    >
-      <div class="skin-art">${skinSwatch(skin.id, { locked: !owned })}</div>
-      <div class="skin-meta">
-        <span class="skin-name">${t(`skins.${skin.nameKey}`)}</span>
-        <span class="rarity-tag ${skin.rarity}"
-          >${t(`rarity_${skin.rarity}`)}</span
-        >
-        ${source ? html`<span class="skin-source">${source}</span>` : nothing}
-      </div>
-      ${
-        owned
-          ? html`<span class="own-tag">✓ ${t("owned_badge")}</span>`
-          : nothing
-      }
-      ${
-        owned && owned.count > 1
-          ? html`<span class="count">×${owned.count}</span>`
-          : nothing
-      }
-      ${
-        owned?.hostGranted
-          ? html`<span class="test-tag">${t("test_grant")}</span>`
-          : nothing
-      }
-    </button>`;
+    return html`<div class="skin-wrap ${skin.rarity}">
+      <button
+        class="skin ${skin.rarity} ${owned ? "owned" : "locked"}"
+        style="--accent:${skin.accent}"
+        @click=${() => (this.previewSkin = skin)}
+      >
+        <span class="skin-inner">
+          <div class="skin-art">${skinSwatch(skin.id, { locked: !owned })}</div>
+          <div class="skin-meta">
+            <span class="skin-name">${t(`skins.${skin.nameKey}`)}</span>
+            <span class="rarity-tag ${skin.rarity}"
+              >${t(`rarity_${skin.rarity}`)}</span
+            >
+            ${source ? html`<span class="skin-source">${source}</span>` : nothing}
+          </div>
+          ${
+            owned
+              ? html`<span class="own-tag">✓ ${t("owned_badge")}</span>`
+              : nothing
+          }
+          ${
+            owned && owned.count > 1
+              ? html`<span class="count">×${owned.count}</span>`
+              : nothing
+          }
+          ${
+            owned?.hostGranted
+              ? html`<span class="test-tag">${t("test_grant")}</span>`
+              : nothing
+          }
+        </span>
+      </button>
+    </div>`;
   }
 
   /** The friendly "how it works": first visit, and the header's info button. */
@@ -1841,6 +2039,65 @@ export class BattlePassLab extends LitElement {
     </aside>`;
   }
 
+  /** Signed out: the vault stays shut, with a clear way to sign in. */
+  private renderLocked() {
+    return html`<section class="vault-locked">
+      <div class="vault-locked-emblem" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="64" height="64">
+          <rect
+            x="14"
+            y="28"
+            width="36"
+            height="28"
+            rx="5"
+            fill="currentColor"
+            opacity="0.92"
+          ></rect>
+          <path
+            d="M21 28v-7a11 11 0 0 1 22 0v7"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="6"
+            stroke-linecap="round"
+          ></path>
+          <circle cx="32" cy="41" r="4" fill="#120c05"></circle>
+          <rect
+            x="30.5"
+            y="42"
+            width="3"
+            height="7"
+            rx="1.5"
+            fill="#120c05"
+          ></rect>
+        </svg>
+      </div>
+      <h2 class="vault-locked-title">${t("locked_title")}</h2>
+      <p class="vault-locked-text">${t("locked_text")}</p>
+      <button class="vault-locked-btn" @click=${() => this.signIn()}>
+        ${t("locked_cta")}
+      </button>
+    </section>`;
+  }
+
+  private signIn(): void {
+    // Local dev only: Discord/Google can't finish on localhost, so sign in
+    // the local test account (the edge's dev-login route, GAME_ENV=dev).
+    if (import.meta.env.DEV && location.hostname === "localhost") {
+      void fetch("/papi/dev/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username: "konquest", skins: true }),
+      }).then(() => location.reload());
+      return;
+    }
+    if (onGamePortal()) {
+      void import("../GamePortal").then((m) => m.gamePortal.showAuthPrompt());
+      return;
+    }
+    this.remove();
+    window.showPage?.("page-account");
+  }
+
   render() {
     const pane =
       this.tab === "pass"
@@ -1868,12 +2125,17 @@ export class BattlePassLab extends LitElement {
             }
             ${
               testState.remote && testState.signedOut
-                ? html`<p class="pane-intro">${t("sign_in_required")}</p>`
+                ? this.renderLocked()
                 : pane
             }
           </div>
         </div>
-        ${this.intro === "doors" ? vaultDoors() : nothing} ${this.renderHost()}
+        ${
+          this.intro === "doors"
+            ? vaultIntro(t("intro_skip"), () => this.skipIntro())
+            : nothing
+        }
+        ${this.renderHost()}
         ${
           this.toast
             ? html`<div class="toast ${this.toast.kind}">
@@ -1884,13 +2146,24 @@ export class BattlePassLab extends LitElement {
         ${this.renderPreview()} ${this.renderHelp()}
       </div>
       <div class="flying">
+        ${this.rings.map(
+          (g) =>
+            html`<i class="claim-ring" style="--x:${g.x}px;--y:${g.y}px"></i>`,
+        )}
+        ${this.sparks.map(
+          (p) =>
+            html`<i
+              class="spark"
+              style="--x:${p.x}px;--y:${p.y}px;--dx:${p.dx}px;--dy:${p.dy}px;--s:${p.size}px;--d:${p.delay}s;--c:${p.color}"
+            ></i>`,
+        )}
         ${this.flyingCaps.map(
           (c) =>
             html`<img
-              src=${CAPS_ICON()}
+              src=${c.pu ? PLUTONIUM_ICON() : CAPS_ICON()}
               alt=""
-              class="fly-cap"
-              style="--x:${c.x}px;--y:${c.y}px;--delay:${c.delay}s"
+              class="fly-cap ${c.pu ? "pu" : ""}"
+              style="--x:${c.x}px;--y:${c.y}px;--tx:${c.tx}px;--ty:${c.ty}px;--delay:${c.delay}s"
             />`,
         )}
       </div>
@@ -1910,2420 +2183,7 @@ export class BattlePassLab extends LitElement {
       }`;
   }
 
-  static styles = css`
-    ${vaultStyles}
-    ${rarityHostVars}
-    ${skinSwatchStyles}
-    :host {
-      --blue: #0084d1;
-      --aqua: #3fa9f5;
-      --gold: #facc15;
-      --gold-soft: #fde68a;
-      --purple: #c084fc;
-      /* Page design system (styles/pages/pages.css): glass surface, hairline
-         lines, 2px corners, gold as the page's one accent. */
-      --surface: rgb(7 11 20 / 0.9);
-      /* Near-opaque, so the vault grid behind never competes with content. */
-      --card: rgb(14 21 34 / 0.86);
-      --line: rgb(255 255 255 / 0.08);
-      --muted: rgb(231 237 245 / 0.58);
-      --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-      position: fixed;
-      inset: 0;
-      z-index: 100000;
-      display: grid;
-      place-items: center;
-      font-family: Inter, Arial, sans-serif;
-      color: #fff;
-    }
-    button {
-      font: inherit;
-    }
-    .backdrop {
-      position: absolute;
-      inset: 0;
-      /* Dark enough that the play scene's panels (party, locker, play
-         buttons) under this overlay don't read through it; the map does. */
-      background: rgb(2 6 15 / 0.8);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
-      animation: fade 0.3s var(--ease);
-    }
-    .panel {
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      width: min(1280px, calc(100vw - 48px));
-      height: calc(100dvh - 48px);
-      background: var(--surface);
-      -webkit-backdrop-filter: blur(14px) saturate(1.15);
-      backdrop-filter: blur(14px) saturate(1.15);
-      border: 1px solid var(--line);
-      border-top: 2px solid var(--gold);
-      border-radius: 2px;
-      overflow: hidden;
-      isolation: isolate;
-      animation: panel-in 0.28s var(--ease);
-    }
-    /* Everything but the background, overlays and doors. */
-    .content {
-      position: relative;
-      z-index: 1;
-      flex: 1;
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
-    }
-    /* Behind the closed doors the panel is already solid and the content
-       already fully drawn: the doors reveal it through the widening gap (no
-       cross-fade), and it settles from a slight zoom as they part. */
-    .panel.intro-doors {
-      animation: panel-pop 0.26s var(--ease);
-    }
-    .content.intro-doors {
-      animation: content-in 0.6s var(--ease) 0.2s both;
-    }
-    .content.intro-fade {
-      animation: fade 0.15s linear both;
-    }
-    @keyframes content-in {
-      from {
-        transform: scale(0.975);
-      }
-    }
-    @keyframes panel-pop {
-      from {
-        transform: translateY(10px) scale(0.985);
-      }
-    }
-
-    /* Header */
-    header {
-      display: flex;
-      align-items: center;
-      gap: 8px 12px;
-      flex-wrap: wrap;
-      padding: 18px 24px 14px;
-    }
-    header .title {
-      margin-right: auto;
-    }
-    h1 {
-      margin: 0;
-      font-size: 28px;
-      line-height: 32px;
-      font-weight: 700;
-      letter-spacing: -0.015em;
-    }
-    .subtitle {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-top: 3px;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--muted);
-    }
-    .test-pill {
-      padding: 2px 8px;
-      border-radius: 2px;
-      border: 1px solid rgb(250 204 21 / 0.4);
-      background: rgb(250 204 21 / 0.08);
-      color: #fcd34d;
-      font-size: 11px;
-    }
-    .wallet {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .chip {
-      position: relative;
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      height: 38px;
-      box-sizing: border-box;
-      padding: 0 12px 0 8px;
-      border-radius: 2px;
-      background: transparent;
-      border: 1px solid var(--line);
-      font-weight: 700;
-      font-size: 14px;
-      font-variant-numeric: tabular-nums;
-    }
-    .chip img {
-      width: 22px;
-      height: 22px;
-    }
-    .chip-text {
-      display: flex;
-      flex-direction: column;
-      line-height: 1.05;
-    }
-    .chip-label {
-      font-size: 9px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    .pu-chip {
-      border-color: rgb(74 222 128 / 0.28);
-    }
-    .pu-chip .num {
-      color: #86efac;
-    }
-    .pu-chip img {
-      width: 20px;
-      height: 20px;
-    }
-    .head-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .sr-only {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip: rect(0 0 0 0);
-      white-space: nowrap;
-    }
-    .floater.pu {
-      color: #86efac;
-      text-shadow: 0 0 10px rgb(34 197 94 / 0.6);
-    }
-    .floater {
-      position: absolute;
-      right: 0;
-      top: calc(100% + 4px);
-      z-index: 3;
-      color: #fcd34d;
-      font-weight: 900;
-      font-size: 14px;
-      white-space: nowrap;
-      pointer-events: none;
-      text-shadow: 0 0 10px rgb(250 204 21 / 0.6);
-      animation: float 1.8s var(--ease) forwards;
-    }
-    .icon-btn,
-    .ghost {
-      height: 34px;
-      min-width: 34px;
-      padding: 0 10px;
-      border-radius: 2px;
-      border: 1px solid rgb(255 255 255 / 0.14);
-      background: transparent;
-      color: rgb(231 237 245 / 0.8);
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-      transition:
-        background 0.2s var(--ease),
-        color 0.2s var(--ease);
-    }
-    .icon-btn:hover,
-    .ghost:hover {
-      background: rgb(255 255 255 / 0.1);
-      color: #fff;
-    }
-    .host-btn {
-      color: #fcd34d;
-      border-color: rgb(250 204 21 / 0.35);
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      font-size: 12px;
-    }
-    .host-btn.on {
-      background: rgb(250 204 21 / 0.15);
-    }
-    .help-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-    }
-    .help-i {
-      display: grid;
-      place-items: center;
-      width: 18px;
-      height: 18px;
-      border-radius: 50%;
-      border: 1.5px solid currentColor;
-      font-family: Georgia, serif;
-      font-size: 12px;
-      font-style: italic;
-      font-weight: 700;
-      line-height: 1;
-    }
-
-    /* Collection: what this season offers, by source. */
-    .offer-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 18px;
-      flex-wrap: wrap;
-    }
-    .offer-head-main {
-      flex: 1 1 260px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .offer-count {
-      font-size: 18px;
-      font-weight: 900;
-    }
-    .offer-bar {
-      margin-top: 2px;
-      max-width: 420px;
-    }
-    .offer-note {
-      flex: 1 1 260px;
-      max-width: 420px;
-      line-height: 1.45;
-    }
-    .offer-group {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      padding: 16px 18px 18px;
-      border-radius: 14px;
-      border: 1px solid var(--line);
-      border-left: 3px solid rgb(148 163 184 / 0.6);
-      background: var(--card);
-    }
-    .offer-group.premium {
-      border-left-color: var(--purple);
-      background: linear-gradient(
-        135deg,
-        rgb(124 58 237 / 0.12),
-        var(--card) 45%
-      );
-    }
-    .offer-group.crate.common {
-      border-left-color: var(--r-common);
-    }
-    .offer-group.crate.rare {
-      border-left-color: var(--r-rare);
-      background: linear-gradient(
-        135deg,
-        color-mix(in srgb, var(--r-rare) 9%, transparent),
-        var(--card) 45%
-      );
-    }
-    .offer-title {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .offer-title h3 {
-      margin: 0;
-      font-size: 16px;
-      font-weight: 900;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-    }
-    .offer-sub {
-      padding: 2px 9px;
-      border-radius: 999px;
-      background: rgb(255 255 255 / 0.06);
-      color: var(--muted);
-      font-size: 11px;
-      font-weight: 700;
-    }
-    .offer-sub.ok {
-      background: rgb(74 222 128 / 0.12);
-      color: #86efac;
-    }
-    .src-badge {
-      width: 12px;
-      height: 12px;
-      border-radius: 3px;
-      background: #94a3b8;
-      transform: rotate(45deg);
-    }
-    .src-badge.premium {
-      background: linear-gradient(135deg, #e9d5ff, #7c3aed);
-      box-shadow: 0 0 10px rgb(168 85 247 / 0.6);
-    }
-    .mini-crate {
-      width: 34px;
-      height: 34px;
-    }
-    .mini-crate svg {
-      width: 100%;
-      height: 100%;
-    }
-    .milestones {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-      gap: 8px;
-    }
-    .milestone {
-      position: relative;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      background: rgb(0 0 0 / 0.22);
-    }
-    .milestone.rare {
-      border-color: color-mix(in srgb, var(--r-rare) 40%, transparent);
-    }
-    .milestone.claimed {
-      opacity: 0.55;
-    }
-    .ms-text {
-      display: flex;
-      flex-direction: column;
-      min-width: 0;
-    }
-    .ms-level {
-      font-size: 10px;
-      font-weight: 800;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    .ms-name {
-      font-size: 12px;
-      font-weight: 700;
-    }
-    .ms-check {
-      position: absolute;
-      top: 4px;
-      right: 7px;
-      color: #4ade80;
-      font-size: 12px;
-      font-weight: 900;
-    }
-    .offer-caps {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .offer-caps img {
-      width: 16px;
-      height: 16px;
-    }
-    .sub-title {
-      margin-top: 2px;
-      font-size: 12px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.6);
-    }
-    .sub-title.legendary {
-      color: var(--r-legendary-light);
-    }
-    .odds-bar {
-      display: flex;
-      gap: 2px;
-      height: 10px;
-      border-radius: 999px;
-      overflow: hidden;
-    }
-    .odds-bar.small {
-      height: 6px;
-      margin-top: 8px;
-    }
-    .odds-seg {
-      min-width: 6px;
-    }
-    .odds-seg.nothing,
-    .dot-k.nothing {
-      background: rgb(255 255 255 / 0.16);
-    }
-    .odds-seg.common,
-    .dot-k.common {
-      background: linear-gradient(90deg, var(--r-common-deep), var(--r-common));
-    }
-    .odds-seg.rare,
-    .dot-k.rare {
-      background: linear-gradient(90deg, var(--r-rare-deep), var(--r-rare));
-    }
-    .odds-seg.epic,
-    .dot-k.epic {
-      background: linear-gradient(90deg, var(--r-epic-deep), var(--r-epic));
-      box-shadow: 0 0 8px var(--r-epic);
-    }
-    .sub-title.epic {
-      color: var(--r-epic-light);
-    }
-    .odds-seg.legendary,
-    .dot-k.legendary {
-      background: linear-gradient(
-        90deg,
-        var(--r-legendary-deep),
-        var(--r-legendary)
-      );
-      box-shadow: 0 0 8px var(--r-legendary);
-    }
-    .odds-legend {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px 16px;
-      font-size: 12px;
-      font-weight: 700;
-      color: rgb(255 255 255 / 0.75);
-    }
-    .odds-legend span {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .dot-k {
-      display: inline-block;
-      width: 10px;
-      height: 10px;
-      border-radius: 3px;
-    }
-    .skin-source {
-      font-size: 11px;
-      font-weight: 600;
-      color: var(--muted);
-    }
-    .own-tag {
-      position: absolute;
-      left: 6px;
-      bottom: auto;
-      top: 6px;
-      padding: 2px 7px;
-      border-radius: 999px;
-      font-size: 10px;
-      font-weight: 900;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-    }
-    .own-tag {
-      background: rgb(22 101 52 / 0.92);
-      color: #bbf7d0;
-      box-shadow: 0 0 0 1px rgb(74 222 128 / 0.5);
-    }
-    .skin.locked .skin-name {
-      color: rgb(255 255 255 / 0.7);
-    }
-    .skin.owned:not(.legendary):not(.epic) {
-      border-color: rgb(74 222 128 / 0.45);
-    }
-
-    /* Explainer */
-    .help-overlay {
-      z-index: 12;
-      overflow-y: auto;
-    }
-    .help {
-      box-sizing: border-box;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      width: min(100%, 560px);
-      max-height: 100%;
-      overflow-y: auto;
-      padding: 22px 22px 20px;
-      border-radius: 2px;
-      background: rgb(9 14 24 / 0.97);
-      border: 1px solid rgb(255 255 255 / 0.14);
-      border-top: 2px solid var(--gold);
-      animation: pop-in 0.35s var(--ease);
-    }
-    .help-head h2 {
-      margin: 0 0 4px;
-      font-size: 20px;
-      font-weight: 700;
-      letter-spacing: -0.01em;
-    }
-    .help-steps {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-    .help-steps li {
-      display: flex;
-      align-items: flex-start;
-      gap: 14px;
-    }
-    .help-steps h4 {
-      margin: 2px 0 3px;
-      font-size: 14px;
-      font-weight: 800;
-    }
-    .help-steps p {
-      margin: 0;
-      font-size: 13px;
-      line-height: 1.45;
-      color: rgb(255 255 255 / 0.72);
-    }
-    .help-ico {
-      flex-shrink: 0;
-      display: grid;
-      place-items: center;
-      width: 40px;
-      height: 40px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: rgb(255 255 255 / 0.05);
-      font-size: 13px;
-      font-weight: 900;
-    }
-    .help-ico.xp {
-      background: radial-gradient(
-        circle at 35% 30%,
-        #fde68a,
-        #facc15 60%,
-        #d4a20a
-      );
-      color: #1a1300;
-      border: 0;
-    }
-    .help-ico.rows {
-      gap: 4px;
-      align-content: center;
-    }
-    .help-ico.rows i {
-      display: block;
-      width: 24px;
-      height: 7px;
-      border-radius: 3px;
-      background: #94a3b8;
-    }
-    .help-ico.rows i.premium {
-      background: linear-gradient(90deg, #7c3aed, #c084fc);
-    }
-    .help-ico.claim {
-      color: #1a1300;
-      background: var(--gold);
-      border: 0;
-      font-size: 18px;
-    }
-    .help-ico.tickets {
-      gap: 3px;
-      align-content: center;
-    }
-    .help-ico.tickets .ticket {
-      width: 24px;
-      height: 12px;
-    }
-    .help-ico.odds {
-      color: #fde68a;
-      border-color: rgb(250 204 21 / 0.4);
-      font-size: 16px;
-    }
-    .help-ok {
-      align-self: flex-end;
-      min-width: 140px;
-    }
-
-    /* Tabs: left-aligned, underlined in the page's gold. */
-    .tabs {
-      display: flex;
-      gap: 4px;
-      padding: 0 24px;
-      border-bottom: 1px solid var(--line);
-      overflow-x: auto;
-      scrollbar-width: none;
-    }
-    .tabs button {
-      position: relative;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
-      padding: 13px 12px;
-      border: 0;
-      background: none;
-      color: rgb(231 237 245 / 0.58);
-      font-size: 13.5px;
-      font-weight: 600;
-      white-space: nowrap;
-      cursor: pointer;
-      transition: color 0.2s var(--ease);
-    }
-    .tabs button:first-child {
-      margin-inline-start: -12px;
-    }
-    .tabs button:hover,
-    .tabs button.active {
-      color: #fff;
-    }
-    .tabs button::after {
-      content: "";
-      position: absolute;
-      left: 12px;
-      right: 12px;
-      bottom: -1px;
-      height: 2px;
-      background: var(--gold);
-      transform: scaleX(0);
-      transition: transform 0.25s var(--ease);
-    }
-    .tabs button.active::after {
-      transform: scaleX(1);
-    }
-    .badge {
-      min-width: 18px;
-      height: 18px;
-      padding: 0 5px;
-      border-radius: 9px;
-      background: var(--gold);
-      color: #1a1300;
-      font-size: 11px;
-      line-height: 18px;
-      letter-spacing: 0;
-    }
-
-    .ad-reward-row {
-      display: flex;
-      justify-content: flex-end;
-      margin-bottom: 10px;
-    }
-    .body {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-      padding: 20px 24px 28px;
-    }
-    .pane {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      animation: pane-in 0.35s var(--ease);
-    }
-    .pane-intro {
-      margin: 0;
-      color: var(--muted);
-      font-size: 14px;
-    }
-    .card {
-      padding: 16px 18px;
-      border-radius: 2px;
-      border: 1px solid var(--line);
-      background: var(--card);
-    }
-    .card-title {
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: rgb(231 237 245 / 0.58);
-    }
-    .card-title.spaced {
-      margin-top: 4px;
-    }
-    .muted {
-      margin: 0;
-      color: var(--muted);
-      font-size: 13px;
-    }
-    .small {
-      font-size: 12px;
-    }
-    .primary {
-      padding: 10px 16px;
-      border: 0;
-      border-radius: 2px;
-      background: var(--gold);
-      color: #1a1300;
-      font-size: 13px;
-      font-weight: 700;
-      letter-spacing: 0.02em;
-      cursor: pointer;
-      transition:
-        background 0.2s var(--ease),
-        transform 0.2s var(--ease),
-        box-shadow 0.2s var(--ease);
-    }
-    .primary:hover:not(:disabled) {
-      background: #fde047;
-    }
-    .primary.rare {
-      background: var(--r-rare-deep);
-      color: #fff;
-    }
-    .primary.rare:hover:not(:disabled) {
-      background: color-mix(in srgb, var(--r-rare-deep) 70%, var(--r-rare));
-    }
-    .primary:disabled {
-      background: rgb(255 255 255 / 0.08);
-      color: rgb(255 255 255 / 0.4);
-      box-shadow: none;
-      cursor: default;
-    }
-
-    /* Summary */
-    .summary {
-      display: grid;
-      grid-template-columns: 1.1fr 1fr;
-      gap: 16px;
-    }
-    .progress-card,
-    .next-card {
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-    .progress-row {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-    }
-    .level-badge {
-      flex-shrink: 0;
-      display: grid;
-      place-items: center;
-      width: 64px;
-      height: 64px;
-      border-radius: 50%;
-      background: radial-gradient(
-        circle at 35% 30%,
-        #fde68a,
-        var(--gold) 60%,
-        #d4a20a
-      );
-      box-shadow:
-        0 0 0 4px rgb(250 204 21 / 0.18),
-        0 0 22px rgb(250 204 21 / 0.35);
-      color: #1a1300;
-      font-size: 26px;
-      font-weight: 900;
-    }
-    .progress-main {
-      flex: 1;
-      min-width: 0;
-    }
-    .progress-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 8px;
-    }
-    .level-text {
-      font-size: 18px;
-      font-weight: 900;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-    .xp-text {
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--muted);
-      font-variant-numeric: tabular-nums;
-    }
-    .xp-bar {
-      margin-top: 8px;
-      height: 10px;
-      border-radius: 999px;
-      background: rgb(255 255 255 / 0.1);
-      overflow: hidden;
-    }
-    .xp-fill {
-      height: 100%;
-      border-radius: 999px;
-      background: linear-gradient(90deg, #facc15, #fbbf24);
-      box-shadow: 0 0 10px rgb(250 204 21 / 0.55);
-      transition: width 0.7s var(--ease);
-    }
-    .progress-foot {
-      margin-top: 6px;
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .next-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      flex: 1;
-    }
-    .next-item {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 12px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: rgb(0 0 0 / 0.2);
-    }
-    .next-item.premium {
-      border-color: rgb(192 132 252 / 0.35);
-      background: linear-gradient(
-        135deg,
-        rgb(124 58 237 / 0.15),
-        rgb(0 0 0 / 0.2)
-      );
-    }
-    .next-icon {
-      flex-shrink: 0;
-      display: grid;
-      place-items: center;
-      width: 52px;
-      height: 52px;
-      border-radius: 10px;
-      background: rgb(255 255 255 / 0.05);
-    }
-    .next-text {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      min-width: 0;
-    }
-    .next-track {
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    .next-item.premium .next-track {
-      color: var(--purple);
-    }
-    .next-name {
-      font-size: 15px;
-      font-weight: 800;
-    }
-    .next-lock {
-      font-size: 11px;
-      color: var(--muted);
-    }
-    .next-pu,
-    .tile-pu {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      align-self: flex-start;
-      border-radius: 999px;
-      background: rgb(22 101 52 / 0.55);
-      box-shadow: inset 0 0 0 1px rgb(74 222 128 / 0.45);
-      color: #bbf7d0;
-      font-weight: 800;
-      white-space: nowrap;
-    }
-    .next-pu {
-      margin-top: 2px;
-      padding: 2px 8px 2px 5px;
-      font-size: 12px;
-    }
-    .next-pu img {
-      width: 14px;
-      height: 14px;
-    }
-    .tile-pu {
-      align-self: center;
-      padding: 1px 6px 1px 3px;
-      font-size: 10px;
-    }
-    .tile-pu img {
-      width: 12px;
-      height: 12px;
-    }
-    .tile-pu img,
-    .next-pu img,
-    .pu-chip img,
-    .offer-caps img.pu {
-      filter: brightness(1.7) drop-shadow(0 0 3px rgb(74 222 128 / 0.8));
-    }
-    .tile.has-pu {
-      gap: 4px;
-    }
-    .tile.has-pu .tile-icon {
-      height: 32px;
-    }
-    .tile.has-pu .ri-caps {
-      width: 26px;
-      height: 26px;
-    }
-
-    /* Flags, crowns and bomb effects a pass level unlocks: their art in a
-       ring of their rarity's colour. */
-    .xr-common {
-      --xc: var(--r-common);
-    }
-    .xr-rare {
-      --xc: var(--r-rare);
-    }
-    .xr-epic {
-      --xc: var(--r-epic);
-    }
-    .xr-legendary {
-      --xc: var(--r-legendary);
-    }
-    .ri-extra {
-      display: block;
-      width: 40px;
-      height: 40px;
-      border-radius: 9px;
-      box-shadow:
-        0 0 0 2px var(--xc),
-        0 0 12px -2px var(--xc);
-    }
-    .tile.has-extra.extra-rare {
-      border-color: color-mix(in srgb, var(--r-rare) 55%, transparent);
-    }
-    .tile.has-extra.extra-epic {
-      border-color: color-mix(in srgb, var(--r-epic) 70%, transparent);
-      box-shadow: 0 0 14px -4px var(--r-epic);
-    }
-    .tile.has-extra.extra-legendary {
-      border-color: color-mix(in srgb, var(--r-legendary) 70%, transparent);
-      box-shadow: 0 0 14px -4px var(--r-legendary);
-    }
-    .tile.has-extra .tile-label {
-      color: #fff;
-      font-weight: 800;
-    }
-    .tile-caps {
-      position: absolute;
-      top: 4px;
-      left: 5px;
-      display: inline-flex;
-      align-items: center;
-      gap: 2px;
-      font-size: 10px;
-      font-weight: 800;
-      color: #fde68a;
-    }
-    .tile-caps img {
-      width: 12px;
-      height: 12px;
-    }
-    .tile-extras {
-      position: absolute;
-      top: 4px;
-      left: 4px;
-      display: flex;
-      gap: 2px;
-    }
-    .tile-extras .tx {
-      width: 18px;
-      height: 18px;
-      border-radius: 5px;
-      box-shadow: 0 0 0 1.5px var(--xc);
-    }
-    .next-extra {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      margin-top: 2px;
-      font-size: 12px;
-      font-weight: 800;
-      color: color-mix(in srgb, var(--xc) 45%, #fff);
-    }
-    .next-extra .nx {
-      width: 18px;
-      height: 18px;
-      border-radius: 5px;
-      box-shadow: 0 0 0 1.5px var(--xc);
-    }
-    .extras {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-      gap: 8px;
-    }
-    .xcard {
-      position: relative;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      background: rgb(0 0 0 / 0.22);
-    }
-    .xcard.rare {
-      border-color: color-mix(in srgb, var(--r-rare) 40%, transparent);
-    }
-    .xcard.epic {
-      border-color: color-mix(in srgb, var(--r-epic) 60%, transparent);
-      box-shadow: 0 0 12px -2px
-        color-mix(in srgb, var(--r-epic) 55%, transparent);
-    }
-    .xcard.legendary {
-      border: 1px solid var(--r-legendary);
-      background: linear-gradient(
-        135deg,
-        color-mix(in srgb, var(--r-legendary) 16%, transparent),
-        rgb(0 0 0 / 0.25)
-      );
-      box-shadow: 0 0 14px
-        color-mix(in srgb, var(--r-legendary) 55%, transparent);
-      animation: legendary-glow 1.8s ease-in-out infinite;
-    }
-    .xcard-art {
-      flex-shrink: 0;
-      width: 44px;
-      height: 44px;
-      border-radius: 9px;
-      box-shadow:
-        0 0 0 2px var(--xc),
-        0 0 12px -3px var(--xc);
-    }
-    .xcard.locked.common .xcard-art,
-    .xcard.locked.rare .xcard-art {
-      filter: saturate(0.55) brightness(0.62);
-    }
-    .xcard.locked.epic .xcard-art,
-    .xcard.locked.legendary .xcard-art {
-      filter: brightness(0.9);
-    }
-    .xcard-text {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 3px;
-      min-width: 0;
-    }
-    .xcard-name {
-      font-size: 13px;
-      font-weight: 800;
-    }
-    .xcard-tags {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 4px 6px;
-    }
-    .xcard-kind {
-      font-size: 11px;
-      font-weight: 600;
-      color: var(--muted);
-    }
-    .xcard.locked .xcard-name {
-      color: rgb(255 255 255 / 0.7);
-    }
-
-    /* Reward icons */
-    .ri-caps {
-      width: 30px;
-      height: 30px;
-    }
-    .ri-skin {
-      display: block;
-      width: 40px;
-      height: 40px;
-      border-radius: 8px;
-      overflow: hidden;
-      border: 2px solid var(--accent);
-    }
-
-    .ticket {
-      display: inline-block;
-      flex-shrink: 0;
-      width: 30px;
-      height: 20px;
-      border-radius: 4px;
-      -webkit-mask:
-        radial-gradient(circle at 0 50%, transparent 5px, #000 5.5px) left / 51%
-          100% no-repeat,
-        radial-gradient(circle at 100% 50%, transparent 5px, #000 5.5px) right /
-          51% 100% no-repeat;
-      mask:
-        radial-gradient(circle at 0 50%, transparent 5px, #000 5.5px) left / 51%
-          100% no-repeat,
-        radial-gradient(circle at 100% 50%, transparent 5px, #000 5.5px) right /
-          51% 100% no-repeat;
-    }
-    .ticket.common {
-      background: linear-gradient(135deg, #cbd5e1, #64748b);
-    }
-    .ticket.rare {
-      background: linear-gradient(
-        135deg,
-        var(--r-rare-light),
-        var(--r-rare-deep)
-      );
-    }
-    .chip .ticket {
-      width: 24px;
-      height: 16px;
-    }
-
-    /* Reward track */
-    .track-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 12px;
-    }
-    .track-nav {
-      display: flex;
-      gap: 6px;
-    }
-    .track {
-      display: flex;
-      gap: 10px;
-    }
-    .track-labels {
-      flex-shrink: 0;
-      display: flex;
-      flex-direction: column;
-      width: 92px;
-    }
-    .lbl {
-      height: 104px;
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--muted);
-      line-height: 1.3;
-    }
-    .lbl.premium {
-      color: var(--purple);
-    }
-    .lbl-gap {
-      height: 40px;
-    }
-    .track-scroller {
-      flex: 1;
-      min-width: 0;
-      overflow-x: auto;
-      scrollbar-width: thin;
-      scrollbar-color: rgb(255 255 255 / 0.2) transparent;
-      -webkit-mask-image: linear-gradient(
-        90deg,
-        transparent,
-        #000 24px,
-        #000 calc(100% - 24px),
-        transparent
-      );
-      mask-image: linear-gradient(
-        90deg,
-        transparent,
-        #000 24px,
-        #000 calc(100% - 24px),
-        transparent
-      );
-    }
-    .track-row {
-      position: relative;
-      display: flex;
-      width: max-content;
-      padding: 0 24px 10px;
-    }
-    .track-line {
-      position: absolute;
-      top: 122px;
-      left: calc(24px + 46px);
-      right: calc(24px + 46px);
-      height: 2px;
-      border-radius: 0;
-      background: rgb(255 255 255 / 0.12);
-    }
-    .track-line-fill {
-      height: 100%;
-      width: calc(var(--fill) * 100%);
-      border-radius: 2px;
-      background: #facc15;
-      transition: width 0.7s var(--ease);
-    }
-    .node {
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      width: 92px;
-      flex: 0 0 92px;
-    }
-    .dot {
-      position: relative;
-      z-index: 1;
-      display: grid;
-      place-items: center;
-      height: 40px;
-    }
-    .dot span {
-      display: grid;
-      place-items: center;
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      background: #1f2330;
-      border: 2px solid rgb(255 255 255 / 0.22);
-      color: rgb(255 255 255 / 0.7);
-      font-size: 12px;
-      font-weight: 800;
-      transition:
-        background 0.3s var(--ease),
-        border-color 0.3s var(--ease),
-        color 0.3s var(--ease);
-    }
-    .node.passed .dot span {
-      background: var(--gold);
-      border-color: var(--gold-soft);
-      color: #1a1300;
-    }
-    .node.current .dot span {
-      width: 34px;
-      height: 34px;
-      font-size: 14px;
-      box-shadow:
-        0 0 0 3px rgb(250 204 21 / 0.95),
-        0 0 16px rgb(250 204 21 / 0.75);
-    }
-    .tile {
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      width: 82px;
-      height: 96px;
-      margin: 4px 0;
-      padding: 8px 4px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: rgb(0 0 0 / 0.22);
-      color: #fff;
-      cursor: default;
-      transition:
-        transform 0.25s var(--ease),
-        border-color 0.25s var(--ease),
-        box-shadow 0.25s var(--ease),
-        opacity 0.25s var(--ease);
-    }
-    .tile.premium {
-      background: linear-gradient(
-        160deg,
-        rgb(124 58 237 / 0.16),
-        rgb(0 0 0 / 0.25)
-      );
-      border-color: rgb(192 132 252 / 0.22);
-    }
-    .tile.is-skin {
-      border-color: color-mix(in srgb, var(--r-legendary) 60%, transparent);
-      box-shadow: 0 0 14px -4px var(--r-legendary);
-    }
-    .tile.locked {
-      opacity: 0.55;
-    }
-    .tile.claimed {
-      opacity: 0.45;
-    }
-    .tile.ready {
-      cursor: pointer;
-      border-color: rgb(250 204 21 / 0.8);
-      box-shadow: 0 0 14px rgb(250 204 21 / 0.3);
-      animation: ready 2.2s ease-in-out infinite;
-    }
-    .tile.ready:hover {
-      transform: translateY(-3px);
-      box-shadow: 0 0 22px rgb(250 204 21 / 0.5);
-    }
-    .tile-icon {
-      display: grid;
-      place-items: center;
-      height: 42px;
-    }
-    .tile-label {
-      max-width: 100%;
-      overflow: hidden;
-      font-size: 11px;
-      font-weight: 700;
-      line-height: 1.2;
-      text-align: center;
-      color: rgb(255 255 255 / 0.85);
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-    }
-    .tile-check {
-      position: absolute;
-      top: 4px;
-      right: 6px;
-      color: #4ade80;
-      font-size: 13px;
-      font-weight: 900;
-    }
-    .tile-lock {
-      position: absolute;
-      top: 3px;
-      right: 4px;
-      font-size: 11px;
-    }
-    .tile-claim {
-      position: absolute;
-      bottom: -9px;
-      padding: 1px 8px;
-      border-radius: 999px;
-      background: var(--gold);
-      color: #1a1300;
-      font-size: 10px;
-      font-weight: 900;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-    }
-
-    /* Crates */
-    .crates {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 16px;
-    }
-    .crate-card {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      text-align: center;
-    }
-    .crate-card.rare {
-      border-color: color-mix(in srgb, var(--r-rare) 40%, transparent);
-      background: linear-gradient(
-        180deg,
-        color-mix(in srgb, var(--r-rare) 13%, transparent),
-        var(--card)
-      );
-    }
-    .crate-art {
-      width: 190px;
-      height: 190px;
-      animation: hover 4s ease-in-out infinite;
-    }
-    .crate-card.rare .crate-art {
-      filter: drop-shadow(
-        0 0 14px color-mix(in srgb, var(--r-rare) 50%, transparent)
-      );
-    }
-    .crate-art svg {
-      width: 100%;
-      height: 100%;
-    }
-    .crate-card h3 {
-      margin: 0;
-      font-size: 18px;
-      font-weight: 900;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-    }
-    .crate-tickets {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 13px;
-      font-weight: 700;
-      color: rgb(255 255 255 / 0.8);
-    }
-    .crate-card .primary {
-      width: 100%;
-      margin-top: 4px;
-    }
-    .crate-hint {
-      margin: 2px 0 0;
-      font-size: 13px;
-      font-weight: 700;
-      color: rgb(255 255 255 / 0.72);
-    }
-    .crate-hint.ready {
-      color: #fde68a;
-    }
-    .link-btn {
-      padding: 4px 6px;
-      border: 0;
-      background: none;
-      color: var(--aqua);
-      font-size: 13px;
-      font-weight: 800;
-      cursor: pointer;
-    }
-    .link-btn:hover {
-      text-decoration: underline;
-    }
-    .link-btn.inline {
-      padding: 0 2px;
-    }
-    .schedule {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .schedule-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 4px 16px;
-    }
-    .schedule-list {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
-      gap: 8px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-    .sched {
-      position: relative;
-      display: grid;
-      grid-template-columns: auto 1fr;
-      grid-template-areas:
-        "icon level"
-        "icon name";
-      align-items: center;
-      column-gap: 9px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      background: rgb(0 0 0 / 0.22);
-    }
-    .sched .ticket {
-      grid-area: icon;
-      width: 26px;
-      height: 17px;
-    }
-    .sched.rare {
-      border-color: color-mix(in srgb, var(--r-rare) 40%, transparent);
-    }
-    .sched.claimed {
-      opacity: 0.5;
-    }
-    .sched.ready {
-      border-color: rgb(250 204 21 / 0.8);
-      box-shadow: 0 0 12px rgb(250 204 21 / 0.25);
-    }
-    .sched-level {
-      grid-area: level;
-      font-size: 12px;
-      font-weight: 800;
-    }
-    .sched-name {
-      grid-area: name;
-      font-size: 11px;
-      font-weight: 700;
-      color: var(--muted);
-    }
-    .sched-state {
-      position: absolute;
-      top: 6px;
-      right: 8px;
-      font-size: 10px;
-      font-weight: 900;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: #fde68a;
-    }
-    .sched.claimed .sched-state {
-      color: #4ade80;
-    }
-
-    /* Collection */
-    .skins {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-      gap: 12px;
-    }
-    .skin {
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      padding: 0;
-      border-radius: 12px;
-      overflow: hidden;
-      border: 1px solid var(--line);
-      background: var(--card);
-      color: #fff;
-      cursor: pointer;
-      text-align: left;
-      transition:
-        transform 0.25s var(--ease),
-        box-shadow 0.25s var(--ease),
-        border-color 0.25s var(--ease);
-    }
-    .skin:hover {
-      transform: translateY(-3px);
-      border-color: color-mix(in srgb, var(--accent) 60%, transparent);
-      box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
-    }
-    .skin.rare.owned {
-      border-color: color-mix(in srgb, var(--r-rare) 55%, transparent);
-    }
-    .skin-art {
-      display: block;
-      width: 100%;
-      aspect-ratio: 1;
-    }
-    .skin-meta {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-      padding: 9px 10px 11px;
-    }
-    .skin-name {
-      font-size: 13px;
-      font-weight: 800;
-    }
-    .rarity-tag {
-      align-self: flex-start;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 10px;
-      font-weight: 800;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-    }
-    /* Rarity colours: the shared palette (Rarity.ts), as on the Store and
-       the Inventory. */
-    .rarity-tag.common {
-      background: color-mix(in srgb, var(--r-common) 20%, transparent);
-      color: var(--r-common-light);
-    }
-    .rarity-tag.rare {
-      background: color-mix(in srgb, var(--r-rare) 24%, transparent);
-      color: var(--r-rare-light);
-    }
-    .rarity-tag.epic {
-      background: linear-gradient(90deg, var(--r-epic-deep), var(--r-epic));
-      color: #fff;
-    }
-    /* Epic: a violet border, a step below the legendary's molten one. */
-    .skin.epic,
-    .preview-art.epic,
-    .ri-skin.epic {
-      border: 2px solid var(--r-epic);
-      box-shadow: 0 0 12px color-mix(in srgb, var(--r-epic) 60%, transparent);
-    }
-    .test-tag.ranked-tag {
-      background: var(--r-epic-deep);
-      color: #fff;
-    }
-    .rarity-tag.legendary {
-      background: linear-gradient(
-        90deg,
-        var(--r-legendary-deep),
-        var(--r-legendary),
-        var(--r-legendary-deep)
-      );
-      color: #fff;
-      text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
-    }
-    /* The legendary always has a glowing molten border, owned or not. */
-    .skin.legendary,
-    .preview-art.legendary,
-    .ri-skin.legendary {
-      border: 2px solid var(--r-legendary);
-      box-shadow: 0 0 14px
-        color-mix(in srgb, var(--r-legendary) 65%, transparent);
-      animation: legendary-glow 1.8s ease-in-out infinite;
-    }
-    .preview-art.legendary {
-      border-width: 3px;
-    }
-    @keyframes legendary-glow {
-      50% {
-        border-color: var(--r-legendary-light);
-        box-shadow: 0 0 28px var(--r-legendary);
-      }
-    }
-    .count {
-      position: absolute;
-      top: 6px;
-      right: 6px;
-      padding: 2px 7px;
-      border-radius: 8px;
-      background: rgb(0 0 0 / 0.65);
-      font-size: 12px;
-      font-weight: 800;
-    }
-    .test-tag {
-      position: absolute;
-      top: 30px;
-      left: 6px;
-      padding: 2px 6px;
-      border-radius: 6px;
-      background: var(--gold);
-      color: #1a1300;
-      font-size: 10px;
-      font-weight: 900;
-      letter-spacing: 0.08em;
-    }
-
-    /* Skin preview */
-    .overlay {
-      position: absolute;
-      inset: 0;
-      z-index: 6;
-      display: grid;
-      place-items: center;
-      padding: 16px;
-      background: rgb(2 6 15 / 0.7);
-      animation: fade 0.25s var(--ease);
-    }
-    .preview {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      width: min(92%, 340px);
-      padding: 22px;
-      border-radius: 16px;
-      background: var(--surface);
-      border: 1px solid var(--line);
-      text-align: center;
-      animation: pop-in 0.35s var(--ease);
-    }
-    .preview-art {
-      width: 240px;
-      max-width: 100%;
-      aspect-ratio: 1;
-      border-radius: 14px;
-      overflow: hidden;
-      border: 2px solid var(--accent);
-    }
-    .preview-art.rare {
-      box-shadow: 0 0 28px color-mix(in srgb, var(--accent) 55%, transparent);
-    }
-
-    .preview h3 {
-      margin: 2px 0 0;
-      font-size: 20px;
-      font-weight: 900;
-      text-transform: uppercase;
-    }
-    .equip-in-game {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-    }
-    .equip-in-game p {
-      margin: 0;
-    }
-    .placeholder {
-      margin: 0;
-      font-size: 11px;
-      color: rgb(252 211 77 / 0.8);
-    }
-
-    /* Host drawer */
-    .host {
-      position: absolute;
-      top: 0;
-      right: 0;
-      bottom: 0;
-      z-index: 5;
-      display: flex;
-      flex-direction: column;
-      width: min(320px, 100%);
-      background: #0d1525;
-      border-left: 1px solid rgb(250 204 21 / 0.3);
-      box-shadow: -20px 0 40px rgb(0 0 0 / 0.4);
-      transform: translateX(105%);
-      visibility: hidden;
-      transition:
-        transform 0.35s var(--ease),
-        visibility 0s linear 0.35s;
-    }
-    .host.open {
-      transform: translateX(0);
-      visibility: visible;
-      transition:
-        transform 0.35s var(--ease),
-        visibility 0s;
-    }
-    .host-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 14px 16px;
-      border-bottom: 1px solid var(--line);
-      color: #fcd34d;
-      font-weight: 900;
-      font-size: 13px;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-    }
-    .host-body {
-      flex: 1;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      padding: 14px 16px 20px;
-    }
-    .h-group {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .h-group label {
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.45);
-    }
-    .row {
-      display: flex;
-      gap: 6px;
-    }
-    .row > * {
-      flex: 1;
-      min-width: 0;
-    }
-    .host input,
-    .host select {
-      height: 34px;
-      padding: 0 8px;
-      border-radius: 8px;
-      border: 1px solid var(--line);
-      background: rgb(0 0 0 / 0.3);
-      color: #fff;
-      font: inherit;
-      font-size: 13px;
-    }
-    .host-body button {
-      height: 34px;
-      padding: 0 8px;
-      border-radius: 8px;
-      border: 1px solid var(--line);
-      background: rgb(255 255 255 / 0.06);
-      color: #fff;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-      transition: background 0.2s var(--ease);
-    }
-    .host-body button:hover {
-      background: rgb(255 255 255 / 0.12);
-    }
-    .host-body button.rare {
-      border-color: color-mix(in srgb, var(--r-rare) 40%, transparent);
-      background: color-mix(in srgb, var(--r-rare) 16%, transparent);
-    }
-    .host-body button.on {
-      border-color: rgb(74 222 128 / 0.5);
-      background: rgb(74 222 128 / 0.12);
-    }
-    .host-body button.wide {
-      width: 100%;
-    }
-    .host-body button.danger {
-      border-color: rgb(248 113 113 / 0.4);
-      background: rgb(220 38 38 / 0.12);
-    }
-
-    /* Toast */
-    .toast {
-      position: absolute;
-      left: 50%;
-      bottom: 20px;
-      z-index: 7;
-      max-width: calc(100% - 32px);
-      padding: 10px 16px;
-      border-radius: 12px;
-      background: rgb(13 21 37 / 0.96);
-      border: 1px solid rgb(63 169 245 / 0.4);
-      box-shadow: 0 10px 30px rgb(0 0 0 / 0.4);
-      font-size: 14px;
-      font-weight: 700;
-      transform: translateX(-50%);
-      animation: toast-in 0.35s var(--ease);
-    }
-    .toast.level {
-      border-color: rgb(250 204 21 / 0.7);
-      color: #fde68a;
-      box-shadow: 0 0 24px rgb(250 204 21 / 0.3);
-    }
-
-    /* Flying caps */
-    .flying {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      z-index: 8;
-    }
-    .fly-cap {
-      position: fixed;
-      left: 0;
-      top: 0;
-      width: 24px;
-      height: 24px;
-      filter: drop-shadow(0 0 6px rgb(250 204 21 / 0.6));
-      animation: fly 1.05s var(--delay) cubic-bezier(0.55, 0, 0.45, 1) both;
-    }
-
-    @keyframes fly {
-      0% {
-        transform: translate(var(--x), var(--y)) scale(0);
-        opacity: 0;
-      }
-      25% {
-        transform: translate(var(--x), calc(var(--y) - 24px)) scale(1.15);
-        opacity: 1;
-      }
-      100% {
-        transform: translate(var(--cap-tx), var(--cap-ty)) scale(0.6);
-        opacity: 0;
-      }
-    }
-    @keyframes float {
-      0% {
-        opacity: 0;
-        transform: translateY(6px);
-      }
-      20% {
-        opacity: 1;
-        transform: translateY(0);
-      }
-      100% {
-        opacity: 0;
-        transform: translateY(18px);
-      }
-    }
-    @keyframes ready {
-      50% {
-        box-shadow: 0 0 22px rgb(250 204 21 / 0.45);
-      }
-    }
-    @keyframes hover {
-      50% {
-        transform: translateY(-6px);
-      }
-    }
-    @keyframes fade {
-      from {
-        opacity: 0;
-      }
-    }
-    /* Opaque early, so the closed vault doors read as solid metal. */
-    @keyframes panel-in {
-      from {
-        opacity: 0;
-        transform: translateY(12px) scale(0.985);
-      }
-      40% {
-        opacity: 1;
-      }
-    }
-    @keyframes pane-in {
-      from {
-        opacity: 0;
-        transform: translateY(6px);
-      }
-    }
-    @keyframes pop-in {
-      from {
-        opacity: 0;
-        transform: scale(0.94);
-      }
-    }
-    @keyframes toast-in {
-      from {
-        opacity: 0;
-        transform: translate(-50%, 8px);
-      }
-    }
-
-    /* Desktop: the same frame as the inline pages (Store, Clans...), under
-       the nav bar, which stays visible (dimmed) behind the scrim. */
-    @media (min-width: 1024px) and (min-height: 801px) {
-      /* (Not padding on :host: the page's CSS reset outranks :host.) */
-      :host {
-        place-items: start center;
-      }
-      .panel {
-        margin-top: 83px;
-        height: calc(100dvh - 83px - 28px);
-      }
-    }
-
-    @media (max-width: 760px) {
-      .panel {
-        width: 100vw;
-        height: 100dvh;
-        border-radius: 0;
-        border: 0;
-        border-top: 2px solid var(--gold);
-        background: rgb(7 11 20 / 0.97);
-      }
-      /* Title and actions on one row, the wallet chips on the next. */
-      header {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-areas:
-          "title actions"
-          "wallet wallet";
-        align-items: start;
-        gap: 10px 8px;
-        padding: 12px 14px 8px;
-      }
-      header .title {
-        grid-area: title;
-        min-width: 0;
-      }
-      h1 {
-        font-size: 22px;
-        line-height: 28px;
-      }
-      .head-actions {
-        grid-area: actions;
-        gap: 6px;
-      }
-      .wallet {
-        grid-area: wallet;
-        gap: 6px;
-        overflow-x: auto;
-        scrollbar-width: none;
-        /* The floaters hang below the chips. */
-        padding-bottom: 2px;
-      }
-      .tabs {
-        padding: 0 14px;
-      }
-      .tabs button {
-        padding: 12px 10px;
-        font-size: 13px;
-      }
-      .body {
-        padding: 14px;
-      }
-      .summary {
-        grid-template-columns: 1fr;
-      }
-      /* The two next rewards side by side, icon over text. */
-      .next-item {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 6px;
-        padding: 10px;
-      }
-      .next-icon {
-        width: 36px;
-        height: 36px;
-      }
-      .next-icon .ri-caps {
-        width: 26px;
-        height: 26px;
-      }
-      /* The padlock alone says it needs the pass (the tiles say it too). */
-      .next-lock {
-        display: none;
-      }
-      .next-track {
-        font-size: 10px;
-        letter-spacing: 0.06em;
-        white-space: nowrap;
-      }
-      .next-item.locked .next-track::after {
-        content: " 🔒";
-        font-size: 9px;
-        letter-spacing: 0;
-      }
-      .subtitle {
-        white-space: nowrap;
-      }
-      .test-pill {
-        font-size: 10px;
-      }
-      .wallet .chip {
-        flex: 1 0 auto;
-        gap: 5px;
-        padding: 0 8px 0 6px;
-      }
-      .chip-label {
-        letter-spacing: 0.04em;
-      }
-      .next-name {
-        font-size: 14px;
-      }
-      /* The track's row labels turn sideways so the tiles get the width. */
-      .track {
-        gap: 4px;
-      }
-      .track-labels {
-        width: 18px;
-      }
-      .lbl {
-        justify-content: center;
-        font-size: 9px;
-        letter-spacing: 0.12em;
-        white-space: nowrap;
-        writing-mode: vertical-rl;
-        transform: rotate(180deg);
-      }
-      .lbl-lock {
-        display: none;
-      }
-      .track-row {
-        padding: 0 14px 10px;
-      }
-      .track-line {
-        left: calc(14px + 40px);
-        right: calc(14px + 40px);
-      }
-      .node {
-        width: 80px;
-        flex: 0 0 80px;
-      }
-      .tile {
-        width: 74px;
-      }
-      .help-label {
-        display: none;
-      }
-      .host-btn {
-        white-space: nowrap;
-        font-size: 10px;
-        padding: 0 8px;
-        letter-spacing: 0.04em;
-      }
-      .help-btn {
-        padding: 0 8px;
-      }
-      .offer-group {
-        padding: 14px 12px 14px;
-      }
-      .skins {
-        grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
-        gap: 10px;
-      }
-      .milestones {
-        grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-      }
-      .extras {
-        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-      }
-      .xcard {
-        gap: 8px;
-        padding: 8px;
-      }
-      .xcard-art {
-        width: 36px;
-        height: 36px;
-      }
-      .schedule-list {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 6px;
-      }
-      .sched {
-        column-gap: 6px;
-        padding: 7px 8px;
-      }
-      .sched .ticket {
-        width: 20px;
-        height: 13px;
-      }
-      .help {
-        padding: 18px 16px 16px;
-      }
-      .help-ok {
-        align-self: stretch;
-      }
-    }
-    /* Low effects: the same look, standing still, with no full-screen
-       blur behind the panel. */
-    :host([fx-low]) .backdrop {
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
-      background: rgb(2 6 15 / 0.8);
-    }
-    :host([fx-low]) .vault-bg,
-    :host([fx-low]) .vault-bg *,
-    :host([fx-low]) .tile.ready,
-    :host([fx-low]) .crate-art,
-    :host([fx-low]) .skin.legendary,
-    :host([fx-low]) .xcard.legendary,
-    :host([fx-low]) .preview-art.legendary,
-    :host([fx-low]) .ri-skin.legendary {
-      animation: none !important;
-      will-change: auto !important;
-    }
-    /* Hidden tab: every looping animation of the lab stands still. */
-    :host([bg-paused]) .tile.ready,
-    :host([bg-paused]) .crate-art,
-    :host([bg-paused]) .skin.legendary,
-    :host([bg-paused]) .xcard.legendary,
-    :host([bg-paused]) .preview-art.legendary,
-    :host([bg-paused]) .ri-skin.legendary,
-    :host([bg-paused]) .skin-swatch-glow,
-    :host([bg-paused]) .skin-swatch-sheen {
-      animation-play-state: paused !important;
-    }
-    @media (prefers-reduced-motion: reduce) {
-      *,
-      *::before,
-      *::after {
-        animation-duration: 0.01s !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01s !important;
-      }
-      /* The vault grid stands still rather than playing once. */
-      .vault-bg,
-      .vault-bg * {
-        animation: none !important;
-      }
-    }
-
-    /* ---- Round glass, warm orange page theme (later rules win) ---------- */
-    :host {
-      --bp-accent: #fb923c;
-      --edge: rgb(251 146 60 / 0.28);
-      --edge-2: rgb(253 186 116 / 0.5);
-      --glow: rgb(251 146 60 / 0.3);
-      --card: rgb(16 28 50 / 0.7);
-    }
-    .backdrop {
-      /* A heavy blur, so the play screen's panels under this overlay melt
-         into colour instead of reading as ghost text through the glass. */
-      background: rgb(3 11 24 / 0.84);
-      -webkit-backdrop-filter: blur(22px) saturate(1.1);
-      backdrop-filter: blur(22px) saturate(1.1);
-    }
-    .panel {
-      background:
-        radial-gradient(
-          120% 50% at 100% 0%,
-          rgb(251 146 60 / 0.13),
-          transparent 60%
-        ),
-        linear-gradient(180deg, rgb(16 28 50 / 0.76), rgb(9 16 32 / 0.84));
-      border: 1px solid var(--edge);
-      border-radius: 22px;
-      box-shadow:
-        0 0 0 1px rgb(0 0 0 / 0.2),
-        0 0 60px -16px var(--glow),
-        0 30px 80px -30px rgb(0 0 0 / 0.8),
-        inset 0 1px 0 rgb(255 255 255 / 0.06);
-    }
-    .panel::after {
-      content: "";
-      position: absolute;
-      inset: 0 8% auto;
-      height: 1px;
-      background: linear-gradient(
-        90deg,
-        transparent,
-        var(--bp-accent) 30%,
-        var(--bp-accent) 70%,
-        transparent
-      );
-      opacity: 0.85;
-      pointer-events: none;
-      z-index: 3;
-    }
-
-    /* Header: the title over glowing terrain contour lines (TopoArt.ts). */
-    header {
-      position: relative;
-      isolation: isolate;
-      min-height: 96px;
-      padding: 22px 28px 16px;
-      background: radial-gradient(
-        60% 140% at 80% 100%,
-        rgb(251 146 60 / 0.1),
-        transparent 70%
-      );
-    }
-    header > :not(.pg-topo) {
-      position: relative;
-      z-index: 1;
-    }
-    .pg-topo {
-      position: absolute;
-      inset: auto 0 0;
-      z-index: 0;
-      width: 100%;
-      height: 100%;
-      max-height: 124px;
-      color: var(--bp-accent);
-      pointer-events: none;
-      -webkit-mask-image: linear-gradient(
-        90deg,
-        transparent 0%,
-        rgb(0 0 0 / 0.35) 24%,
-        #000 60%
-      );
-      mask-image: linear-gradient(
-        90deg,
-        transparent 0%,
-        rgb(0 0 0 / 0.35) 24%,
-        #000 60%
-      );
-    }
-    .pg-topo__fill {
-      fill: currentColor;
-      fill-opacity: 0.08;
-    }
-    .pg-topo__echo {
-      fill: none;
-      stroke: currentColor;
-      stroke-width: 1;
-      vector-effect: non-scaling-stroke;
-    }
-    .pg-topo__ridge {
-      fill: none;
-      stroke: #fed7aa;
-      stroke-width: 1.6;
-      stroke-linejoin: round;
-      vector-effect: non-scaling-stroke;
-      filter: drop-shadow(0 0 2px currentColor)
-        drop-shadow(0 0 7px currentColor);
-    }
-    .pg-topo__node {
-      fill: #ffedd5;
-      filter: drop-shadow(0 0 4px currentColor);
-    }
-    h1 {
-      font-size: 32px;
-      line-height: 38px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      text-shadow:
-        0 0 28px rgb(251 146 60 / 0.45),
-        0 2px 10px rgb(0 0 0 / 0.45);
-    }
-
-    /* Pills and rounded controls. */
-    .chip,
-    .test-pill {
-      border-radius: 999px;
-      background: rgb(8 18 34 / 0.62);
-      -webkit-backdrop-filter: blur(6px);
-      backdrop-filter: blur(6px);
-    }
-    .chip {
-      padding: 0 14px 0 8px;
-    }
-    .icon-btn,
-    .ghost {
-      border-radius: 999px;
-      background: rgb(8 18 34 / 0.62);
-      -webkit-backdrop-filter: blur(6px);
-      backdrop-filter: blur(6px);
-    }
-    .icon-btn.close-btn {
-      width: 36px;
-      padding: 0;
-    }
-    .icon-btn:hover,
-    .ghost:hover {
-      background: rgb(20 36 60 / 0.8);
-      border-color: var(--edge-2);
-      box-shadow: 0 0 14px -2px var(--glow);
-    }
-    .src-badge,
-    .dot-k,
-    .help-ico.rows i {
-      border-radius: 6px;
-    }
-    .card {
-      border-radius: 16px;
-      border-color: rgb(255 255 255 / 0.09);
-      box-shadow:
-        inset 0 1px 0 rgb(255 255 255 / 0.06),
-        0 14px 34px -20px rgb(0 0 0 / 0.75);
-    }
-    .primary {
-      border-radius: 12px;
-      background: linear-gradient(180deg, #fde68a, var(--gold));
-      box-shadow:
-        0 0 18px -4px rgb(250 204 21 / 0.6),
-        inset 0 1px 0 rgb(255 255 255 / 0.45);
-    }
-    .primary:hover:not(:disabled) {
-      background: linear-gradient(180deg, #fef3c7, #fde047);
-    }
-    .primary.rare {
-      background: var(--r-rare-deep);
-      box-shadow: 0 0 18px -4px var(--r-rare-deep);
-    }
-    .help {
-      border-radius: 20px;
-      border: 1px solid var(--edge);
-      background: rgb(10 20 38 / 0.94);
-      box-shadow:
-        0 0 50px -14px var(--glow),
-        0 30px 70px -30px rgb(0 0 0 / 0.8);
-    }
-    .track-line,
-    .track-line-fill {
-      border-radius: 999px;
-    }
-
-    /* Tabs: pills. */
-    .tabs {
-      gap: 6px;
-      padding: 10px 28px;
-    }
-    .tabs button {
-      padding: 0 16px;
-      min-height: 36px;
-      border: 1px solid rgb(255 255 255 / 0.07);
-      border-radius: 999px;
-      background: rgb(255 255 255 / 0.04);
-      transition:
-        color 0.15s,
-        background 0.15s,
-        border-color 0.15s;
-    }
-    .tabs button:first-child {
-      margin-inline-start: 0;
-    }
-    .tabs button:hover {
-      background: rgb(255 255 255 / 0.08);
-    }
-    .tabs button.active {
-      background: linear-gradient(
-        180deg,
-        rgb(251 146 60 / 0.32),
-        rgb(251 146 60 / 0.14)
-      );
-      border-color: rgb(253 186 116 / 0.6);
-      box-shadow:
-        0 0 16px -4px rgb(251 146 60 / 0.6),
-        inset 0 1px 0 rgb(255 255 255 / 0.12);
-    }
-    .tabs button::after {
-      display: none;
-    }
-
-    @media (max-width: 760px) {
-      .panel {
-        border: 0;
-        border-radius: 0;
-        box-shadow: none;
-        background:
-          radial-gradient(
-            120% 40% at 100% 0%,
-            rgb(251 146 60 / 0.14),
-            transparent 60%
-          ),
-          rgb(8 15 30 / 0.95);
-      }
-      header {
-        min-height: 0;
-        padding: 12px 14px 8px;
-      }
-      h1 {
-        font-size: 24px;
-        line-height: 30px;
-      }
-      .tabs {
-        padding: 8px 14px;
-      }
-      .tabs button {
-        padding: 0 12px;
-      }
-      .pg-topo {
-        max-height: 72px;
-        -webkit-mask-image: linear-gradient(90deg, rgb(0 0 0 / 0.25), #000 70%);
-        mask-image: linear-gradient(90deg, rgb(0 0 0 / 0.25), #000 70%);
-      }
-    }
-  `;
+  static styles = battlePassStyles;
 }
 
 /**
