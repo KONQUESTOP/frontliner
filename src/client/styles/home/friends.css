@@ -84,9 +84,26 @@ friends-panel {
 }
 .fp-sheet-bar .fp-count {
   margin-left: 4px;
+  white-space: nowrap;
 }
 .fp-sheet-bar .fp-chevron {
   margin-left: auto;
+}
+/* A narrow column (the short-landscape scene, scene.css): the bar tightens
+   so the count and the chevron stay on one line inside it. */
+@container (max-width: 236px) {
+  .fp-sheet-bar {
+    gap: 6px;
+    padding: 0 8px 0 10px;
+  }
+  .fp-sheet-bar .fp-title {
+    letter-spacing: 0.12em;
+  }
+  .fp-sheet-bar .fp-count {
+    margin-left: 0;
+    padding: 3px 4px;
+    letter-spacing: 0.04em;
+  }
 }
 .fp-sheet-bar:focus-visible {
   outline: 1px solid rgb(var(--hud) / 0.8);

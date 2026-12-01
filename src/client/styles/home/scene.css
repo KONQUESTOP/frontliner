@@ -16,6 +16,10 @@
 .play-scene {
   --scene-top: 76px;
   --scene-side: 24px;
+  /* The left column (party strip, Friends) and the right one (the locker,
+     the play cluster under it). */
+  --left-w: 284px;
+  --locker-w: 320px;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -43,6 +47,24 @@
   .play-scene {
     --scene-top: 62px;
     padding-bottom: 44px;
+  }
+}
+/* Small laptops and portal frames (CrazyGames runs the game in a frame of
+   about 1190 x 650): slimmer side columns leave the squad room. */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .play-scene {
+    --scene-side: 16px;
+    --left-w: 248px;
+    --locker-w: 292px;
+  }
+  /* The drag hint wraps under a small land instead of running over its
+     neighbours' names. */
+  .scene-stage .party-land-hint {
+    width: max-content;
+    max-width: calc(var(--you) * 1.15);
+    white-space: normal;
+    text-wrap: balance;
+    text-align: center;
   }
 }
 
@@ -188,13 +210,15 @@
 }
 @media (min-width: 1024px) {
   .scene-stage {
-    /* The band between the left column (284 px) and the locker (320 px),
-       with 18 px of air on each side: the squad shrinks to fit it. */
-    --band: calc(100vw - 2 * var(--scene-side) - 284px - 320px - 36px);
+    /* The band between the left column and the locker, with 18 px of air
+       on each side: the squad shrinks to fit it. */
+    --band: calc(
+      100vw - 2 * var(--scene-side) - var(--left-w) - var(--locker-w) - 36px
+    );
     --f: min(clamp(122px, 19.5vh, 196px), calc((var(--band) - 66px) / 4.7));
     --you: min(clamp(190px, 34vh, 320px), calc(var(--f) * 1.7));
     /* Up a little from the centre, clear of the play cluster. */
-    margin: 0 calc(320px + 18px) 7vh calc(284px + 18px);
+    margin: 0 calc(var(--locker-w) + 18px) 7vh calc(var(--left-w) + 18px);
   }
 }
 @media (max-width: 1023px) {
@@ -337,7 +361,9 @@
   grid-row: 2;
   grid-column: 2;
   justify-self: center;
-  width: clamp(330px, 28vw, 420px);
+  /* Never wider than the squad (plus its air), so it stays clear of the
+     party column on narrow screens. */
+  width: min(clamp(330px, 28vw, 420px), calc(var(--you) + 2 * var(--f) + 36px));
   margin-top: 12px;
   overflow: visible;
   z-index: 4;
@@ -436,6 +462,8 @@
 .scene-friends {
   display: block;
   min-width: 0;
+  /* Its width decides the compact Friends bar (friends.css). */
+  container-type: inline-size;
 }
 @media (min-width: 1024px) {
   .scene-left {
@@ -443,7 +471,7 @@
     left: var(--scene-side);
     top: calc(var(--scene-top) + 14px);
     bottom: 40px;
-    width: 284px;
+    width: var(--left-w);
     /* The column's empty space below the panels lets clicks through. */
     pointer-events: none;
   }
@@ -484,6 +512,8 @@
   width: 384px;
   flex-direction: column;
   gap: 8px;
+  /* Its width decides the narrow cluster below. */
+  container-type: inline-size;
 }
 @media (min-width: 1024px) and (max-height: 800px) {
   .scene-play {
@@ -869,6 +899,36 @@
   text-shadow: 0 1px 3px rgb(0 0 0 / 0.9);
 }
 
+/* A narrow cluster (portal frames, tablets and phones on their side): the
+   next-lobby line and PLAY SOLO's sub-line tighten to stay on one line. */
+@container (max-width: 320px) {
+  .scene-next {
+    gap: 6px;
+    padding: 0;
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+  }
+  .scene-next-item {
+    gap: 4px;
+  }
+  .scene-next-item b {
+    font-size: 11.5px;
+  }
+  .scene-lobbies-btn {
+    padding: 2px 1px 2px 5px;
+    font-size: 10px;
+    letter-spacing: 0.04em;
+  }
+  .scene-solo-sub {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 8.5px;
+    letter-spacing: 0.08em;
+  }
+}
+
 /* ---- The lobby drawer ---------------------------------------------------- */
 
 .scene-drawer-scrim {
@@ -1058,5 +1118,239 @@ html[data-fx="low"] .scene-play-glow {
   }
   .navhud-tab.active::after {
     bottom: -4px;
+  }
+}
+
+/* ---- Short landscape: tablets and portal frames under 1024 px ------------ */
+
+/* A landscape frame narrower than the desktop layout (CrazyGames shrinks its
+   game frame on smaller screens; a tablet on its side) keeps the scene's
+   three columns instead of the phone column, whose bottom play bar would
+   cover the name plate and the locker there: the party strip and the Friends
+   bar on the left, the squad and your name centre, the locker (its phone
+   strip of tiles) over the play cluster on the right. The mobile top bar
+   stays (PlayPage.ts); its spacer sits in the scene's column, so the stage
+   centres in the room below it. Nothing scrolls. Keep the media query the
+   same in locker.css. */
+@media (max-width: 1023px) and (min-width: 700px) and (min-height: 460px) and (min-aspect-ratio: 5/4) {
+  .play-scene {
+    --scene-top: calc(56px + var(--top-ad-height, 0px));
+    --scene-side: 12px;
+    --left-w: clamp(208px, 24vw, 236px);
+    --locker-w: clamp(280px, 32vw, 304px);
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    justify-content: center;
+    padding: var(--top-ad-height, 0px) var(--scene-side) 0;
+    overflow: hidden;
+  }
+  .scene-frame {
+    display: block;
+    position: absolute;
+    inset: calc(var(--scene-top) + 2px) 6px 6px;
+    pointer-events: none;
+  }
+  .scene-frame > span {
+    position: absolute;
+    width: 26px;
+    height: 26px;
+    border: 0 solid rgb(56 189 248 / 0.55);
+    filter: drop-shadow(0 0 4px rgb(56 189 248 / 0.6));
+  }
+  .scene-frame > span:nth-child(1) {
+    top: 0;
+    left: 0;
+    border-width: 2px 0 0 2px;
+  }
+  .scene-frame > span:nth-child(2) {
+    top: 0;
+    right: 0;
+    border-width: 2px 2px 0 0;
+  }
+  .scene-frame > span:nth-child(3) {
+    bottom: 0;
+    left: 0;
+    border-width: 0 0 2px 2px;
+  }
+  .scene-frame > span:nth-child(4) {
+    bottom: 0;
+    right: 0;
+    border-width: 0 2px 2px 0;
+  }
+
+  /* The squad fills the band between the two columns. */
+  .scene-stage {
+    --band: calc(
+      100vw - 2 * var(--scene-side) - var(--left-w) - var(--locker-w) - 20px
+    );
+    --f: min(19vh, calc((var(--band) - 18px) / 4.7));
+    --you: calc(var(--f) * 1.7);
+    column-gap: 6px;
+    margin: 0 calc(var(--locker-w) + 10px) 3vh calc(var(--left-w) + 10px);
+    padding: 0;
+  }
+  .scene-identity {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: min(100%, 320px);
+    margin: 8px 0 0;
+  }
+  /* The drag hint wraps to two lines under a small land rather than
+     running over its neighbours' names. */
+  .scene-stage .party-land-hint {
+    width: max-content;
+    max-width: calc(var(--you) * 1.15);
+    white-space: normal;
+    text-wrap: balance;
+  }
+  /* The left column. */
+  .scene-left {
+    position: absolute;
+    left: var(--scene-side);
+    top: calc(var(--scene-top) + 8px);
+    /* Clear of the beta badge (off inside a portal, see below). */
+    bottom: 84px;
+    width: var(--left-w);
+    margin: 0;
+    pointer-events: none;
+  }
+  .scene-left > * {
+    pointer-events: auto;
+  }
+  .scene-party {
+    max-height: 70%;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .scene-friends {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  /* The play cluster, bottom right under the locker. */
+  .scene-play {
+    position: absolute;
+    left: auto;
+    right: var(--scene-side);
+    bottom: 12px;
+    width: var(--locker-w);
+    z-index: 20;
+    padding: 0;
+    background: none;
+    border-top: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .scene-play .scene-quiet {
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    zoom: 0.9;
+  }
+
+  /* The beta badge back in its corner, a little smaller. */
+  body:not(.page-open) #beta-badge {
+    bottom: 12px;
+    left: 12px;
+    zoom: 0.85;
+  }
+
+  /* The footer (the language flag, the portal's legal links) floats bottom
+     centre, as on desktop. */
+  body:not(.page-open):not(.in-game) page-footer > footer {
+    position: fixed;
+    left: 50%;
+    bottom: 2px;
+    z-index: 15;
+    width: auto;
+    padding: 0;
+    translate: -50% 0;
+    pointer-events: none;
+    zoom: 0.8;
+  }
+  body:not(.page-open):not(.in-game) page-footer lang-selector {
+    position: static;
+    translate: none;
+    transform: none;
+  }
+  body:not(.page-open):not(.in-game) page-footer :is(lang-selector, a) {
+    pointer-events: auto;
+  }
+  body.home-drawer-open:not(.page-open):not(.in-game) page-footer {
+    visibility: hidden;
+  }
+  /* Inside a portal the badge is off: the left column runs to the bottom. */
+  .game-portal .scene-left {
+    bottom: 12px;
+  }
+}
+
+/* ---- Very short landscape: phones on their side --------------------------- */
+
+/* Too short for the three columns: the phone column scrolls on the left and
+   the play cluster stands beside it as a fixed panel on the right (instead
+   of a bar along the bottom, which would cover most of the screen), with
+   the beta badge at its foot. */
+@media (max-width: 1023px) and (min-width: 600px) and (max-height: 459px) and (min-aspect-ratio: 5/4) {
+  .play-scene {
+    --play-w: calc(288px + env(safe-area-inset-right));
+    padding-right: calc(var(--play-w) + 4px);
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+  /* The squad sized to the column, not the screen. */
+  .scene-stage {
+    --you: min(calc((100vw - var(--play-w)) * 0.36), 150px);
+    --f: min(calc((100vw - var(--play-w)) * 0.19), 78px);
+  }
+  .scene-play {
+    top: calc(56px + env(safe-area-inset-top) + var(--top-ad-height, 0px));
+    left: auto;
+    width: var(--play-w);
+    justify-content: center;
+    gap: 4px;
+    padding: 8px calc(10px + env(safe-area-inset-right))
+      calc(8px + env(safe-area-inset-bottom)) 10px;
+    overflow-y: auto;
+    scrollbar-width: none;
+    border-top: 0;
+    border-left: 1px solid rgb(56 189 248 / 0.3);
+    box-shadow: -12px 0 30px rgb(0 0 0 / 0.45);
+  }
+  html:not(.game-portal) .scene-play {
+    padding-bottom: calc(52px + env(safe-area-inset-bottom));
+  }
+  .scene-play .scene-quiet {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    zoom: 0.9;
+  }
+  .scene-mode {
+    height: 44px;
+  }
+  .scene-play-btn {
+    height: 50px;
+  }
+  .scene-play-label {
+    font-size: 22px;
+  }
+  .scene-solo-btn {
+    height: 40px;
+    margin-top: 4px;
+  }
+  .scene-solo-label {
+    font-size: 16px;
+  }
+  .scene-next {
+    min-height: 20px;
+  }
+  body:not(.page-open) #beta-badge {
+    left: auto;
+    right: calc(12px + env(safe-area-inset-right));
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    zoom: 0.72;
   }
 }

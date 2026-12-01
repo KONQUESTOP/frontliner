@@ -16,13 +16,15 @@ party-locker {
   min-width: 0;
   flex-direction: column;
   z-index: 6;
+  /* Its width, not the screen's, decides the compact header below. */
+  container-type: inline-size;
 }
 @media (min-width: 1024px) {
   .scene-locker {
     position: absolute;
     right: var(--scene-side);
     top: calc(var(--scene-top) + 14px);
-    width: 320px;
+    width: var(--locker-w);
     /* Stops ~16 px above the play cluster. */
     max-height: calc(100% - var(--scene-top) - 14px - 330px);
   }
@@ -122,6 +124,19 @@ party-locker {
 }
 .locker-bomb-btn:active {
   translate: 0 1px;
+}
+
+/* A narrow locker (small laptops, portal frames): the bomb button keeps its
+   icon (and its title) only, so the header fits on one line. */
+@container (max-width: 310px) {
+  .locker-bomb-btn {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .locker-bomb-label {
+    display: none;
+  }
 }
 
 /* ---- Tabs: underline tabs over a 1 px divider ---------------------------- */
@@ -492,5 +507,18 @@ party-locker {
   .locker-tab::after,
   .locker-bomb-btn {
     transition: none;
+  }
+}
+
+/* Short landscape (tablets, portal frames under 1024 px; scene.css): the
+   phone strip of tiles, docked top right over the play cluster. */
+@media (max-width: 1023px) and (min-width: 700px) and (min-height: 460px) and (min-aspect-ratio: 5/4) {
+  .scene-locker {
+    position: absolute;
+    right: var(--scene-side);
+    top: calc(var(--scene-top) + 8px);
+    width: var(--locker-w);
+    margin: 0;
+    --tile: 58px;
   }
 }

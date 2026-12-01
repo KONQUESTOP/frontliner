@@ -18,6 +18,7 @@ import {
 } from "./DesktopShell";
 import { gamePortal, type GamePortalName } from "./GamePortal";
 import { showInGameAlert } from "./InGameModal";
+import { isAcceptedJwtIssuer } from "./JwtIssuer";
 import type { SteamTicketResult } from "./SteamSDK";
 import { steamSDK } from "./SteamSDK";
 import { generateCryptoRandomUUID, translateText } from "./Utils";
@@ -651,14 +652,16 @@ export async function userAuth(
 
     const payload = decodeJwt(jwt);
     const { iss, aud } = payload;
+    const myAud = getAudience();
 
-    if (iss !== getApiBase()) {
+    // This page's API, or the same API on the canonical host (the CrazyGames
+    // frame is served from another host of the Worker; see JwtIssuer.ts).
+    if (!isAcceptedJwtIssuer(iss, getApiBase(), myAud)) {
       // JWT was not issued by the correct server
       console.error('unexpected "iss" claim value');
       void logOut();
       return false;
     }
-    const myAud = getAudience();
     if (myAud !== "localhost" && aud !== myAud) {
       // JWT was not issued for this website
       console.error('unexpected "aud" claim value');
