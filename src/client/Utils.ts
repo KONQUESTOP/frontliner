@@ -889,6 +889,13 @@ export function returnFromGameTo(hash: string | null): void {
   gameReturnHash = hash;
 }
 
+let leavingOnPurpose = false;
+
+/** True once exitGame ran: the game is being left on purpose. */
+export function isLeavingOnPurpose(): boolean {
+  return leavingOnPurpose;
+}
+
 /**
  * Leaves a started game (or a join that took the page with it), to the menu
  * or to the page that started it. Either way the page loads again: a game
@@ -896,6 +903,10 @@ export function returnFromGameTo(hash: string | null): void {
  * hash wouldn't reload, so the return sets the URL and reloads.
  */
 export function exitGame(): void {
+  // The page reload below tears the game down through leaveGame: tell it this
+  // was the player's choice (a quit), not a refresh or a crash, so the
+  // server forfeits a ranked 1v1 at once (CloseCode.PlayerQuit).
+  leavingOnPurpose = true;
   if (gameReturnHash === null) {
     window.location.href = homeHref();
     return;

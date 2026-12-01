@@ -252,6 +252,9 @@ export class GameServer {
   // Set when the delayed start found an empty roster (see deferStart).
   private startDeferred = false;
   private ended = false;
+  // Ranked 1v1 players who quit on purpose (handleClientDisconnect): their
+  // forfeit stands.
+  private readonly quitters = new Set<string>();
   private paused = false;
   private _startTime: number | null = null;
   private hasReachedMaxPlayerCount: boolean = false;
@@ -386,7 +389,7 @@ export class GameServer {
         zbinCtx: () => this.zbinCtx,
         serverTick: () => this.turns.length,
         onMessage: (client, msg) => this.handleClientMessage(client, msg),
-        onClose: (client) => this.handleClientDisconnect(client),
+        onClose: (client, quit) => this.handleClientDisconnect(client, quit),
         kick: (clientID, reasonKey) => this.kickClient(clientID, reasonKey),
       },
       this.deps.msgRateLimiter?.(),
@@ -813,7 +816,10 @@ export class GameServer {
       client.clanTag = identityUpdate.clanTag;
     }
     client.lastPing = Date.now();
-    this.markClientDisconnected(client.clientID, false);
+    // A ranked 1v1 quitter who comes back stays forfeited.
+    if (!this.quitters.has(client.clientID)) {
+      this.markClientDisconnected(client.clientID, false);
+    }
 
     this.ingress.attach(client);
     this.startLobbyInfoBroadcast();
@@ -922,11 +928,26 @@ export class GameServer {
     }
   }
 
-  private handleClientDisconnect(client: Client) {
+  private handleClientDisconnect(client: Client, quit = false) {
     client.hashes.clear();
     this.clients.markLeft(client);
     this.checkWinnerAfterElectorateShrink();
     this.startBoostGrace(client);
+    // A deliberate quit (Leave) in a ranked 1v1 forfeits at once: the player
+    // is marked disconnected now instead of after the 30s no-ping timeout,
+    // and the engine's ranked 1v1 win check (WinCheckExecution) hands the
+    // opponent the win. The intent is in the turn log, so every client and
+    // the offline verifier reach the same winner. A dropped connection keeps
+    // the grace and can still rejoin. Ranked 2v2 is unchanged.
+    if (quit && this.forfeitsOnQuit(client)) {
+      this.log.info("ranked 1v1 quit, forfeiting", {
+        clientID: client.clientID,
+      });
+      // Remembered so neither the ping timeout (checkDisconnectedStatus,
+      // which sees a recent ping) nor a rejoin marks them back.
+      this.quitters.add(client.clientID);
+      this.markClientDisconnected(client.clientID, true);
+    }
 
     // hasStarted() includes prestart: during the lobby -> game transition
     // clients reconnect, and a host socket closing then must not tear the
@@ -2192,6 +2213,7 @@ export class GameServer {
         this.markClientDisconnected(clientID, true);
       } else if (
         isDisconnected &&
+        !this.quitters.has(clientID) &&
         now - client.lastPing < this.disconnectedTimeout
       ) {
         this.markClientDisconnected(clientID, false);
@@ -2201,6 +2223,17 @@ export class GameServer {
 
   public isClientDisconnected(clientID: string): boolean {
     return this.clients.isDisconnected(clientID);
+  }
+
+  /** Whether a quit by this client forfeits the game now (ranked 1v1 only). */
+  private forfeitsOnQuit(client: Client): boolean {
+    return (
+      this.gameConfig.rankedType === RankedType.OneVOne &&
+      this.stage === "started" &&
+      !this.ended &&
+      !client.spectator &&
+      !this.clients.isDisconnected(client.clientID)
+    );
   }
 
   private markClientDisconnected(clientID: string, isDisconnected: boolean) {

@@ -61,7 +61,7 @@ import { LocalServer } from "./LocalServer";
 import { portalChatDisabled } from "./PortalSettings";
 import { describeSocketClose } from "./SocketClose";
 import { TURNSTILE_CANCELLED_CODE, TurnstileError } from "./TurnstileToken";
-import { exitGame, translateText } from "./Utils";
+import { exitGame, isLeavingOnPurpose, translateText } from "./Utils";
 import { PlayerView } from "./view";
 
 export class PauseGameIntentEvent implements GameEvent {
@@ -883,7 +883,12 @@ export class Transport {
         this.socket.readyState,
       );
     }
-    this.killExistingSocket();
+    // A deliberate exit (exitGame) tells the server it is a quit, not a
+    // dropped connection: in ranked 1v1 the opponent wins at once. A reload,
+    // a closed tab or a crash closes plainly and keeps the reconnect grace.
+    this.killExistingSocket(
+      isLeavingOnPurpose() ? CloseCode.PlayerQuit : undefined,
+    );
   }
 
   private onSendAllianceRequest(event: SendAllianceRequestIntentEvent) {
@@ -1199,7 +1204,7 @@ export class Transport {
     }
   }
 
-  private killExistingSocket(): void {
+  private killExistingSocket(code?: number): void {
     this.isSessionReady = false;
     if (this.socket === null) {
       return;
@@ -1216,7 +1221,8 @@ export class Transport {
         this.socket.readyState === WebSocket.OPEN ||
         this.socket.readyState === WebSocket.CONNECTING
       ) {
-        this.socket.close();
+        if (code === undefined) this.socket.close();
+        else this.socket.close(code);
       }
     } catch (e) {
       console.warn("Error while closing WebSocket:", e);

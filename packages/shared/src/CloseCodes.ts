@@ -12,6 +12,10 @@ export const CloseCode = {
   LobbyFull: 4006,
   WrongWorker: 4007,
   GameStarted: 4008,
+  // Sent BY the client when the player presses Leave: a deliberate quit, not
+  // a dropped connection (GameServer.handleClientDisconnect). In ranked 1v1
+  // the opponent wins at once; a drop keeps the reconnect grace.
+  PlayerQuit: 4009,
   RankedLimitReached: 4100,
   InvalidClan: 4101,
   ClanVerificationFailed: 4102,
