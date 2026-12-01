@@ -118,6 +118,7 @@ import {
   SendUpdateGameConfigIntentEvent,
 } from "./LobbyEvents";
 import type { MatchmakingModal, MatchmakingMode } from "./Matchmaking";
+import { markMenuReady, whenPageIdle } from "./WhenPageIdle";
 // Homepage-safe (no game client, no lazy modals): the party socket starts with
 // the page so a member reloading rejoins, and the backdrop draws behind it.
 import "./home/HomeBackdrop";
@@ -529,28 +530,45 @@ class Client {
     // The mixer check stays a skip rather than the same treatment:
     // initAudioMixer disposes whatever is there, so calling it once a game
     // has one would pull the mixer out from under that game.
-    Promise.all([
-      import("./sound/AudioMixer"),
-      import("./sound/MenuMusic"),
-    ]).then(
-      ([{ audioMixer, initAudioMixer }, { startMenuMusic }]) => {
-        if (audioMixer() === null) {
-          startMenuMusic(initAudioMixer(this.userSettings), {
-            gameInProgress: this.menuTornDown,
-          });
-        }
-      },
-      (err) => console.error("Menu audio failed to load:", err),
+    //
+    // Loaded once the menu is up and the page idle (whenPageIdle): creating
+    // the AudioContext alone is a 150-250 ms task, which used to land right
+    // in front of the first menu frame. Browsers keep audio silent until the
+    // first click anyway.
+    whenPageIdle(() =>
+      Promise.all([
+        import("./sound/AudioMixer"),
+        import("./sound/MenuMusic"),
+      ]).then(
+        ([{ audioMixer, initAudioMixer }, { startMenuMusic }]) => {
+          if (audioMixer() === null) {
+            startMenuMusic(initAudioMixer(this.userSettings), {
+              gameInProgress: this.menuTornDown,
+            });
+          }
+        },
+        (err) => console.error("Menu audio failed to load:", err),
+      ),
     );
 
     // Portals time loading from loadingStart to loadingStop: report the menu
     // as loaded once it can be used, so their load time measures the page and
     // not the wait for a match (whose start sends gameplayStart).
+    //
+    // The frame wait gives up after 100 ms: a portal frame that is hidden or
+    // covered (a preroll, the portal's own loading screen) may get no
+    // animation frames at all, and the menu is usable either way. Background
+    // work (prefetches, menu audio) waits for markMenuReady, so it stays out
+    // of the measured window.
     void gamePortal.maybeInit().then(async () => {
       gamePortal.loadingStart();
       await customElements.whenDefined("game-mode-selector");
-      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      await new Promise((r) => {
+        requestAnimationFrame(() => r(null));
+        setTimeout(() => r(null), 100);
+      });
       gamePortal.loadingStop();
+      markMenuReady();
     });
 
     // Every exit from a game (win screen, in-game quit, popstate) navigates to

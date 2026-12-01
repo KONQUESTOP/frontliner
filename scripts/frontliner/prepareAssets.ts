@@ -26,6 +26,7 @@
 //   TURNSTILE_SITE_KEY  the public Turnstile site key (never the secret)
 //   GOOGLE_CLIENT_ID    non-empty adds Google avatars to the CSP
 //   GIT_COMMIT          defaults to `git rev-parse HEAD`
+//   PREPARE_ASSETS_OUT  output folder instead of static-edge/
 // Nothing secret is read or written here: the page only carries public values.
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -33,13 +34,18 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { frameAncestorsDirective } from "./frameAncestors";
 
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../..",
 );
 const STATIC = path.join(ROOT, "static");
-const OUT = path.join(ROOT, "static-edge");
+// PREPARE_ASSETS_OUT writes elsewhere (e.g. to inspect _headers without
+// replacing the static-edge/ a running `wrangler dev` serves).
+const OUT = process.env.PREPARE_ASSETS_OUT
+  ? path.resolve(process.env.PREPARE_ASSETS_OUT)
+  : path.join(ROOT, "static-edge");
 const WRANGLER_TOML = path.join(ROOT, "edge/wrangler.toml");
 
 const MiB = 1024 * 1024;
@@ -264,12 +270,9 @@ const TURNSTILE = "https://challenges.cloudflare.com";
 // stays exact: the hash-pinned scripts plus that file's host, never all of
 // crazygames.com, whose subdomains also serve other developers' uploads). The
 // SDK's API calls, avatars and overlay frames use other CrazyGames hosts.
-// frame-ancestors follows CrazyGames' documented sitelock setup (the iOS app
-// frames from capacitor://).
+// frame-ancestors (frameAncestors.ts) lists every site that embeds the game.
 const CRAZYGAMES_SDK = "https://sdk.crazygames.com";
 const CRAZYGAMES = "https://*.crazygames.com";
-const CRAZYGAMES_FRAMERS =
-  "https://crazygames.com https://*.crazygames.com capacitor://*.crazygames.com";
 const wsOrigin = [publicOrigin, ...(vars.EXTRA_ORIGINS ?? "").split(",")]
   .map((o) => o.trim())
   .filter((o) => o !== "")
@@ -298,7 +301,7 @@ const csp = [
   "base-uri 'self'",
   // OAuth starts with a same-origin GET that redirects to the provider.
   "form-action 'self' https://discord.com https://accounts.google.com",
-  `frame-ancestors 'self' ${CRAZYGAMES_FRAMERS}`,
+  frameAncestorsDirective(),
   ...(httpsOnly ? ["upgrade-insecure-requests"] : []),
 ].join("; ");
 
@@ -306,8 +309,8 @@ const securityHeaders = [
   `Content-Security-Policy: ${csp}`,
   "X-Content-Type-Options: nosniff",
   "Referrer-Policy: strict-origin-when-cross-origin",
-  // No X-Frame-Options: it cannot allow CrazyGames; frame-ancestors above
-  // limits framing to this site and CrazyGames.
+  // No X-Frame-Options: it cannot allow other sites; frame-ancestors above
+  // limits framing to this site and the portals in frameAncestors.ts.
   "Cross-Origin-Opener-Policy: same-origin-allow-popups",
   "Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
   ...(httpsOnly ? ["Strict-Transport-Security: max-age=31536000"] : []),

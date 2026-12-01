@@ -1,3 +1,5 @@
+import { openWebFrameSite } from "./OpenWebFrame";
+
 export interface CrazyGamesUser {
   username: string;
   profilePictureUrl: string;
@@ -100,6 +102,8 @@ class CrazyGamesSDK {
   }
 
   isOnCrazyGames(): boolean {
+    // itch.io / Newgrounds frame us too; the fallback below would claim them.
+    if (openWebFrameSite() !== null) return false;
     try {
       // Check if we're in an iframe
       if (window.self !== window.top) {

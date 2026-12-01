@@ -290,10 +290,40 @@
           ? Array.prototype.some.call(ancestors, isViverseUrl)
           : isViverseUrl(document.referrer);
       })();
-      // Inside a frame that isn't Poki or VIVERSE: load the CrazyGames SDK
-      // (CrazyGamesSDK.ts waits for it). On the open web it never loads, so
-      // the site works exactly as before.
-      if (window.self !== window.top && !window.__onViverse) {
+      // Not inside an itch.io / Newgrounds upload either (our wrapper loads
+      // us with ?ref=itch or ?ref=newgrounds). Same check as
+      // OpenWebFrame.openWebFrameSite(), which keeps the answer in
+      // sessionStorage for in-frame navigations.
+      window.__onOpenWebFrame = (function () {
+        if (window.self === window.top) return false;
+        try {
+          var kept = sessionStorage.getItem("openWebFrame");
+          if (kept === "itch" || kept === "newgrounds") return true;
+        } catch (e) {}
+        var ref = new URLSearchParams(location.search).get("ref");
+        if (ref === "itch" || ref === "newgrounds") return true;
+        var siteHost =
+          /(^|\.)(itch\.io|itch\.zone|newgrounds\.com|ngfiles\.com|ungrounded\.net)$/;
+        function isSiteUrl(url) {
+          try {
+            return siteHost.test(new URL(url).hostname);
+          } catch (e) {
+            return false;
+          }
+        }
+        var ancestors = location.ancestorOrigins;
+        return ancestors && ancestors.length > 0
+          ? Array.prototype.some.call(ancestors, isSiteUrl)
+          : isSiteUrl(document.referrer);
+      })();
+      // Inside a frame that isn't Poki, VIVERSE, itch.io or Newgrounds: load
+      // the CrazyGames SDK (CrazyGamesSDK.ts waits for it). On the open web
+      // it never loads, so the site works exactly as before.
+      if (
+        window.self !== window.top &&
+        !window.__onViverse &&
+        !window.__onOpenWebFrame
+      ) {
         __loadThirdPartyScript(
           "https://sdk.crazygames.com/crazygames-sdk-v3.js",
         );

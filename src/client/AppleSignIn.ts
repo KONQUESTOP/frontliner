@@ -1,6 +1,6 @@
 import { decodeJwt } from "jose";
 import { getApiBase } from "./Api";
-import { getAuthHeader } from "./Auth";
+import { getAuthHeader, openWebFrameSignInInstead } from "./Auth";
 import { ClientEnv } from "./ClientEnv";
 import { isDesktopShell } from "./DesktopShell";
 import { showInGameAlert } from "./InGameModal";
@@ -136,6 +136,8 @@ async function reasonOf(response: Response): Promise<unknown> {
 }
 
 export async function appleLogin(): Promise<void> {
+  // In an itch.io / Newgrounds frame the session cookie is third-party.
+  if (openWebFrameSignInInstead()) return;
   const servicesId = appleServicesId();
   if (servicesId === null) return;
   const result = await applePopup(servicesId);

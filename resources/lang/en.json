@@ -34,6 +34,7 @@
     "enter_email_address": "Please enter an email address",
     "failed_to_send_recovery_email": "Failed to send recovery email",
     "fetching_account": "Fetching account information...",
+    "framed_sign_in_new_tab": "Sign-in opens Frontliner in a new tab, since it can't finish inside this page. You can keep playing here as a guest.",
     "games_clan_tag": "Clan Tag",
     "games_result_incomplete": "Incomplete",
     "games_type_private": "Private",

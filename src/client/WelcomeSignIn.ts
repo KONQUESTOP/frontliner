@@ -3,6 +3,7 @@ import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { discordLogin, googleLogin } from "./Auth";
 import "./components/CapIcon";
+import { openWebFrameSite } from "./OpenWebFrame";
 import { translateText } from "./Utils";
 import { WELCOME_BONUS_CAPS, welcomeBonusText } from "./WelcomePrompt";
 
@@ -167,6 +168,13 @@ export class WelcomeSignInModal extends LitElement {
     this.returnFocus = null;
   }
 
+  // In an itch.io / Newgrounds frame sign-in opens the site in a new tab and
+  // says so in an alert, which this prompt would cover: step aside first.
+  private signIn(login: () => void | Promise<void>): void {
+    if (openWebFrameSite() !== null) this.close();
+    void login();
+  }
+
   disconnectedCallback(): void {
     window.removeEventListener("keydown", this.onKeyDown);
     super.disconnectedCallback();
@@ -326,7 +334,7 @@ export class WelcomeSignInModal extends LitElement {
                           type="button"
                           data-welcome-primary
                           data-login="discord"
-                          @click=${() => discordLogin()}
+                          @click=${() => this.signIn(discordLogin)}
                           class="wsi-cta relative overflow-hidden w-full min-h-[52px] px-5 py-3 rounded-xl bg-gradient-to-b from-[#6873ff] to-[#5865F2] hover:from-[#5d68f5] hover:to-[#4752C4] text-white font-bold tracking-wide flex items-center justify-center gap-3 transition-[transform,background-color] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
                         >
                           <img
@@ -343,7 +351,7 @@ export class WelcomeSignInModal extends LitElement {
                       ? html`<button
                           type="button"
                           data-login="google"
-                          @click=${() => void googleLogin()}
+                          @click=${() => this.signIn(googleLogin)}
                           class="w-full min-h-[48px] px-5 py-3 rounded-xl bg-white hover:bg-[#f2f3f4] text-[#1f1f1f] font-bold tracking-wide flex items-center justify-center gap-3 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4]"
                         >
                           <img

@@ -19,6 +19,7 @@ import {
 import { gamePortal, type GamePortalName } from "./GamePortal";
 import { showInGameAlert } from "./InGameModal";
 import { isAcceptedJwtIssuer } from "./JwtIssuer";
+import { openWebFrameSite, topLevelSiteUrl } from "./OpenWebFrame";
 import type { SteamTicketResult } from "./SteamSDK";
 import { steamSDK } from "./SteamSDK";
 import { generateCryptoRandomUUID, translateText } from "./Utils";
@@ -133,8 +134,22 @@ function portalSignInInstead(): boolean {
   return true;
 }
 
+/**
+ * Inside an itch.io / Newgrounds upload our sign-in can't finish: Discord and
+ * Google refuse to render in a frame, and the session cookie would be a
+ * third-party cookie. Open the site itself in a new tab, where sign-in works,
+ * and say so; the player can keep playing here as a guest.
+ */
+export function openWebFrameSignInInstead(): boolean {
+  if (openWebFrameSite() === null) return false;
+  window.open(topLevelSiteUrl(), "_blank", "noopener");
+  void showInGameAlert(translateText("account_modal.framed_sign_in_new_tab"));
+  return true;
+}
+
 export function discordLogin() {
   if (portalSignInInstead()) return;
+  if (openWebFrameSignInInstead()) return;
   if (startDesktopLinkFlow()) return;
   const redirectUri = encodeURIComponent(window.location.href);
   window.location.href = `${getApiBase()}/auth/login/discord?redirect_uri=${redirectUri}`;
@@ -142,6 +157,7 @@ export function discordLogin() {
 
 export async function googleLogin(): Promise<void> {
   if (portalSignInInstead()) return;
+  if (openWebFrameSignInInstead()) return;
   if (startDesktopLinkFlow()) return;
   // Past the Steam shell, so this is the Android app.
   if (isDesktopShell()) {

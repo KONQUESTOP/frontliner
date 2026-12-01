@@ -39,6 +39,8 @@ const FADE_FRAMES = 30 * 1.6;
 /** Simulated frames before the first paint, so it opens mid-war. */
 const WARMUP_FRAMES = 360;
 const STILL_FRAMES = 420;
+/** Longest stretch of warm-up per task, so it never blocks a frame. */
+const WARM_SLICE_MS = 8;
 const LAND_SHARE = 0.34;
 const MAX_DEPTH = 40;
 const TRAIL_LEN = 26;
@@ -215,6 +217,10 @@ export class HomeBackdrop extends ElementBase {
 
   private raf = 0;
   private lastTick = 0;
+  /** Warm-up frames still to simulate before the round is shown. */
+  private warmLeft = 0;
+  private warmTimer: ReturnType<typeof setTimeout> | null = null;
+  private setupTimer: ReturnType<typeof setTimeout> | null = null;
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   /** The grid no longer matches the box (resized while off screen). */
   private stale = false;
@@ -265,8 +271,15 @@ export class HomeBackdrop extends ElementBase {
       "(prefers-reduced-motion: reduce)",
     );
     this.reducedMotion?.addEventListener?.("change", this.onMotionPref);
-    this.setup();
-    this.sync();
+    // Built in a task of its own, after the one that connects the page: the
+    // menu's first frame shouldn't wait on the map.
+    this.stale = true;
+    this.setupTimer ??= setTimeout(() => {
+      this.setupTimer = null;
+      if (!this.isConnected) return;
+      if (this.stale) this.setup();
+      this.sync();
+    }, 0);
   }
 
   disconnectedCallback(): void {
@@ -279,6 +292,9 @@ export class HomeBackdrop extends ElementBase {
     this.sizeObserver = null;
     this.reducedMotion?.removeEventListener?.("change", this.onMotionPref);
     this.stop();
+    this.cancelWarm();
+    if (this.setupTimer !== null) clearTimeout(this.setupTimer);
+    this.setupTimer = null;
     if (this.resizeTimer !== null) clearTimeout(this.resizeTimer);
   }
 
@@ -294,11 +310,7 @@ export class HomeBackdrop extends ElementBase {
 
   private paused(): boolean {
     const cls = document.body.classList;
-    return (
-      document.hidden ||
-      cls.contains("in-game") ||
-      this.lowFx()
-    );
+    return document.hidden || cls.contains("in-game") || this.lowFx();
   }
 
   /**
@@ -352,6 +364,7 @@ export class HomeBackdrop extends ElementBase {
     const loop = (t: number) => {
       this.raf = requestAnimationFrame(loop);
       if (t - this.lastTick < FRAME_MS - 2) return;
+      if (this.warmLeft > 0) return;
       this.lastTick = t;
       this.step();
       this.draw();
@@ -575,11 +588,40 @@ export class HomeBackdrop extends ElementBase {
       this.spawnWarship(k % this.nations.length);
     }
 
-    const warm = this.still() || this.lowFx() ? STILL_FRAMES : WARMUP_FRAMES;
-    for (let i = 0; i < warm; i++) this.step();
+    // The warm-up runs in short slices (warmSlice), not here: in one go it
+    // was a 40-250 ms task in front of the menu's first frame. Until it is
+    // done the loop neither steps nor draws, so the canvas stays on the dark
+    // fill (or the faded-out last round), which is what a fade-in starts
+    // from anyway.
+    this.warmLeft = this.still() || this.lowFx() ? STILL_FRAMES : WARMUP_FRAMES;
+    this.scheduleWarm();
+  }
+
+  private scheduleWarm(): void {
+    if (this.warmTimer !== null || this.warmLeft <= 0) return;
+    this.warmTimer = setTimeout(this.warmSlice, 0);
+  }
+
+  private cancelWarm(): void {
+    if (this.warmTimer !== null) clearTimeout(this.warmTimer);
+    this.warmTimer = null;
+  }
+
+  private warmSlice = (): void => {
+    this.warmTimer = null;
+    const until = performance.now() + WARM_SLICE_MS;
+    while (this.warmLeft > 0 && performance.now() < until) {
+      this.warmLeft--;
+      this.step();
+    }
+    if (this.warmLeft > 0) {
+      this.scheduleWarm();
+      return;
+    }
     // Open on the finished frame, not on a fade-in (the warm-up ran it).
     this.fadeIn = this.still() || this.lowFx() ? 1 : 0;
-  }
+    this.draw();
+  };
 
   /** How far a land cell is from the sea, roughly (0..4). */
   private inland(c: number): number {

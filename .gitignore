@@ -54,3 +54,7 @@ static-edge/
 
 # Frontliner bot runner: identities, tokens, logs (scripts/frontliner/bots)
 scripts/frontliner/bots/.state/
+
+# itch.io / Newgrounds upload package (scripts/frontliner/buildPortalZip.ts)
+dist-portal/
+frontliner-web.zip
