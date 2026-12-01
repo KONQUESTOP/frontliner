@@ -4,7 +4,7 @@ import { customElement, state } from "lit/decorators.js";
 import { textDirection, translateText } from "../client/Utils";
 import { BaseModal } from "./components/BaseModal";
 import "./components/Difficulties";
-import { modalHeader } from "./components/ui/ModalHeader";
+import { pageHead } from "./components/page/PageKit";
 import { KeyboardLayoutController } from "./KeyboardLayout";
 import { KEYBOARD_DETECTED_EVENT, Platform } from "./Platform";
 import { TroubleshootingModal } from "./TroubleshootingModal";
@@ -95,10 +95,10 @@ export class HelpModal extends BaseModal {
   }
 
   protected renderHeaderSlot() {
-    return modalHeader({
+    return pageHead({
       title: translateText("main.help"),
       onBack: () => this.close(),
-      ariaLabel: translateText("common.back"),
+      backLabel: translateText("common.back"),
     });
   }
 
@@ -109,7 +109,7 @@ export class HelpModal extends BaseModal {
     return html`
       <div
         dir=${textDirection()}
-        class="prose prose-invert prose-sm max-w-none px-6 py-3
+        class="prose prose-invert prose-sm max-w-none pg-page
           [&_a]:text-blue-400 [&_a:hover]:text-blue-300 transition-colors
           [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:mb-4 [&_h1]:text-white [&_h1]:border-b [&_h1]:border-white/10 [&_h1]:pb-2
           [&_h2]:text-xl [&_h2]:font-bold [&_h2]:mt-6 [&_h2]:mb-3 [&_h2]:text-blue-200
@@ -123,7 +123,7 @@ export class HelpModal extends BaseModal {
       >
           <!-- In-game tutorial: starts a default solo game with the guide on -->
           <section
-            class="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white/5 rounded-xl border border-white/10 px-5 py-4 mb-8"
+            class="pg-panel flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 px-5 py-4 mb-8"
           >
             <div>
               <h3 class="!mt-0 !mb-1">
@@ -134,7 +134,7 @@ export class HelpModal extends BaseModal {
               </p>
             </div>
             <button
-              class="shrink-0 hover:bg-white/5 px-6 py-2 text-xs font-bold transition-all duration-200 rounded-lg uppercase tracking-widest bg-malibu-blue/20 text-aquarius border border-malibu-blue/30 shadow-[var(--shadow-malibu-blue)]"
+              class="pg-btn pg-btn--primary shrink-0"
               @click=${() =>
                 document.dispatchEvent(new CustomEvent("start-tutorial"))}
             >
@@ -144,7 +144,7 @@ export class HelpModal extends BaseModal {
 
           <!-- Troubleshooting Section -->
           <div class="flex items-center gap-3 mb-3">
-            <div class="text-blue-400">
+            <div class="text-[var(--pg-accent)] [&_svg]:size-4">
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 width="24"
@@ -162,22 +162,22 @@ export class HelpModal extends BaseModal {
               </svg>
             </div>
             <h3
-              class="text-xl font-bold uppercase tracking-widest text-white/90"
+              class="!m-0 text-sm font-bold uppercase tracking-[0.08em] text-white"
             >
               ${translateText("main.troubleshooting")}
             </h3>
             <div
-              class="flex-1 h-px bg-gradient-to-r from-blue-500/50 to-transparent"
+              class="flex-1 h-px bg-white/10"
             ></div>
           </div>
           <section>
-            <div class="w-full flex flex-col items-center">
-              <p class="mb-6 text-white/70 text-sm">
+            <div class="w-full flex flex-col items-start mb-8">
+              <p class="mb-4 text-white/70 text-sm">
                 ${translateText("help_modal.troubleshooting_desc")}
               </p>
               <button
                 id="troubleshooting-button"
-                class="w-full sm:w-fit max-w-full hover:bg-white/5 px-4 sm:px-6 py-2 text-sm sm:text-xs font-bold transition-all duration-200 rounded-lg uppercase tracking-widest bg-malibu-blue/20 text-aquarius border border-malibu-blue/30 shadow-[var(--shadow-malibu-blue)] whitespace-normal break-words text-center"
+                class="pg-btn w-full sm:w-fit max-w-full h-auto! min-h-9 py-2 whitespace-normal break-words text-center"
                 data-page="page-troubleshooting"
                 @click="${this.openTroubleshooting}"
               >
@@ -194,7 +194,7 @@ export class HelpModal extends BaseModal {
             class="flex items-center gap-3 mb-3"
             ?hidden=${hideHotkeys}
           >
-            <div class="text-blue-400">
+            <div class="text-[var(--pg-accent)] [&_svg]:size-4">
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 class="w-5 h-5 text-blue-400"
@@ -218,12 +218,12 @@ export class HelpModal extends BaseModal {
               </svg>
             </div>
             <h3
-              class="text-xl font-bold uppercase tracking-widest text-white/90"
+              class="!m-0 text-sm font-bold uppercase tracking-[0.08em] text-white"
             >
               ${translateText("help_modal.hotkeys")}
             </h3>
             <div
-              class="flex-1 h-px bg-gradient-to-r from-blue-500/50 to-transparent"
+              class="flex-1 h-px bg-white/10"
             ></div>
           </div>
           <section
@@ -515,7 +515,7 @@ export class HelpModal extends BaseModal {
           <!-- UI Interface Section -->
           <section class="mb-8 mt-8">
             <div class="flex items-center gap-3 mb-6">
-              <div class="text-blue-400">
+              <div class="text-[var(--pg-accent)] [&_svg]:size-4">
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
                   width="24"
@@ -533,12 +533,12 @@ export class HelpModal extends BaseModal {
                 </svg>
               </div>
               <h3
-                class="text-xl font-bold uppercase tracking-widest text-white/90"
+                class="!m-0 text-sm font-bold uppercase tracking-[0.08em] text-white"
               >
                 ${translateText("help_modal.ui_section")}
               </h3>
               <div
-                class="flex-1 h-px bg-gradient-to-r from-blue-500/50 to-transparent"
+                class="flex-1 h-px bg-white/10"
               ></div>
             </div>
 
@@ -687,7 +687,7 @@ export class HelpModal extends BaseModal {
           <!-- Radial Menu Section -->
           <section class="mb-8">
             <div class="flex items-center gap-3 mb-6">
-              <div class="text-blue-400">
+              <div class="text-[var(--pg-accent)] [&_svg]:size-4">
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
                   width="24"
@@ -704,12 +704,12 @@ export class HelpModal extends BaseModal {
                 </svg>
               </div>
               <h3
-                class="text-xl font-bold uppercase tracking-widest text-white/90"
+                class="!m-0 text-sm font-bold uppercase tracking-[0.08em] text-white"
               >
                 ${translateText("help_modal.radial_title")}
               </h3>
               <div
-                class="flex-1 h-px bg-gradient-to-r from-blue-500/50 to-transparent"
+                class="flex-1 h-px bg-white/10"
               ></div>
             </div>
 
@@ -796,7 +796,7 @@ export class HelpModal extends BaseModal {
           <!-- Info/Ally Panels Section -->
           <section class="mb-8">
             <div class="flex items-center gap-3 mb-6">
-              <div class="text-blue-400">
+              <div class="text-[var(--pg-accent)] [&_svg]:size-4">
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
                   width="24"
@@ -814,12 +814,12 @@ export class HelpModal extends BaseModal {
                 </svg>
               </div>
               <h3
-                class="text-xl font-bold uppercase tracking-widest text-white/90"
+                class="!m-0 text-sm font-bold uppercase tracking-[0.08em] text-white"
               >
                 ${translateText("help_modal.info_title")}
               </h3>
               <div
-                class="flex-1 h-px bg-gradient-to-r from-blue-500/50 to-transparent"
+                class="flex-1 h-px bg-white/10"
               ></div>
             </div>
 
@@ -938,7 +938,7 @@ export class HelpModal extends BaseModal {
           <!-- Build Menu Section -->
           <section class="mb-8">
             <div class="flex items-center gap-3 mb-6">
-              <div class="text-blue-400">
+              <div class="text-[var(--pg-accent)] [&_svg]:size-4">
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
                   width="24"
@@ -956,12 +956,12 @@ export class HelpModal extends BaseModal {
                 </svg>
               </div>
               <h3
-                class="text-xl font-bold uppercase tracking-widest text-white/90"
+                class="!m-0 text-sm font-bold uppercase tracking-[0.08em] text-white"
               >
                 ${translateText("help_modal.build_menu_title")}
               </h3>
               <div
-                class="flex-1 h-px bg-gradient-to-r from-blue-500/50 to-transparent"
+                class="flex-1 h-px bg-white/10"
               ></div>
             </div>
 
@@ -1159,7 +1159,7 @@ export class HelpModal extends BaseModal {
           <!-- Player Icons Section -->
           <section class="mb-4">
             <div class="flex items-center gap-3 mb-6">
-              <div class="text-blue-400">
+              <div class="text-[var(--pg-accent)] [&_svg]:size-4">
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
                   width="24"
@@ -1176,12 +1176,12 @@ export class HelpModal extends BaseModal {
                 </svg>
               </div>
               <h3
-                class="text-xl font-bold uppercase tracking-widest text-white/90"
+                class="!m-0 text-sm font-bold uppercase tracking-[0.08em] text-white"
               >
                 ${translateText("help_modal.player_icons")}
               </h3>
               <div
-                class="flex-1 h-px bg-gradient-to-r from-blue-500/50 to-transparent"
+                class="flex-1 h-px bg-white/10"
               ></div>
             </div>
 

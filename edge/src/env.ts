@@ -5,6 +5,8 @@
 import type { GameRoom } from "./game/GameRoom";
 import type { LobbyDirectory } from "./lobby/LobbyDirectory";
 import type { Matchmaking } from "./lobby/Matchmaking";
+import type { PartyRoom } from "./party/PartyRoom";
+import type { UserInbox } from "./party/UserInbox";
 
 /** GAME_ENV values. "staging" maps to the client's GameEnv.Preprod. */
 export type GameEnvName = "dev" | "staging" | "prod";
@@ -19,6 +21,10 @@ export interface Env {
   LOBBY_DIRECTORY: DurableObjectNamespace<LobbyDirectory>;
   /** One per queue: idFromName("1v1" | "2v2" | "clanwars"). */
   MATCHMAKING: DurableObjectNamespace<Matchmaking>;
+  /** One per party: idFromName(partyId) (edge/src/party/PartyRoom.ts). */
+  PARTY_ROOM: DurableObjectNamespace<PartyRoom>;
+  /** One per account: idFromName(publicId) (edge/src/party/UserInbox.ts). */
+  USER_INBOX: DurableObjectNamespace<UserInbox>;
   /**
    * Workers KV: the public archive of finished games, "game:<gameID>" ->
    * gzip JSON record, 30 days (core/gameArchive.ts). Optional so a config
@@ -43,6 +49,8 @@ export interface Env {
 
   // --- vars ---
   GAME_ENV: GameEnvName;
+  /** Local dev only (edge/.dev.vars): public lobby countdown in ms. Ignored unless GAME_ENV=dev. */
+  DEV_LOBBY_COUNTDOWN_MS?: string;
   /** The bare host, the JWT audience. */
   DOMAIN: string;
   /** e.g. https://frontliner.acct.workers.dev; JWT issuer = PUBLIC_ORIGIN + "/papi". */

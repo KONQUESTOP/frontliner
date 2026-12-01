@@ -26,8 +26,22 @@
 // cooldown (they are one operator's accounts either way); a bot and a person
 // follow the normal rules. A match mints a game id, creates the GameRoom (allowlist, team split, clan
 // tags, a 15 s start deadline) and then tells the players.
+//
+// Premade 2v2 parties (party spec §4): the PartyRoom registers the duo
+// (registerParty, a `parties` row living PARTY_QUEUE_TTL_MS) and each member
+// joins with `party`. A party is paired only once both members are queued,
+// always as one team, and its members are exempt from the network and
+// rematch rules between themselves (never against the other team).
 
 import { CloseCode, CloseReason } from "@openfront/shared/CloseCodes";
+import type {
+  RegisterQueuePartyParams,
+  RegisterQueuePartyResult,
+} from "@openfront/shared/party/PartyContract";
+import {
+  PARTY_QUEUE_TTL_MS,
+  PartyIdSchema,
+} from "@openfront/shared/party/PartySchemas";
 import { DurableObject } from "cloudflare:workers";
 import type { MapPlaylist } from "src/server/MapPlaylist";
 import { z } from "zod";
@@ -81,6 +95,8 @@ const JoinFrameSchema = z.object({
   type: z.literal("join"),
   jwt: z.string().min(1).max(4096),
   clanTag: z.string().min(2).max(5).optional(),
+  /** A premade 2v2 party registered by its PartyRoom (registerParty). */
+  party: PartyIdSchema.optional(),
 });
 
 /** One socket's state, kept as its hibernation attachment. */
@@ -95,6 +111,9 @@ export interface QueueEntry {
   ipGroup?: string;
   /** An admin-created bot account (users.is_bot). */
   bot?: boolean;
+  /** A premade 2v2 party, and its members' publicIds (from `parties`). */
+  partyId?: string;
+  partyMembers?: string[];
 }
 
 export interface MatchCandidate {
@@ -105,6 +124,13 @@ export interface MatchCandidate {
   ipGroup?: string;
   /** A bot account: its own network, and no rematch cooldown against bots. */
   bot?: boolean;
+  /** A premade 2v2 party: always one team, paired once all members queue. */
+  partyId?: string;
+  partyMembers?: string[];
+}
+
+function sameParty(a: MatchCandidate, b: MatchCandidate): boolean {
+  return a.partyId !== undefined && a.partyId === b.partyId;
 }
 
 /**
@@ -125,6 +151,9 @@ function apart(
   b: MatchCandidate,
   recent: ReadonlySet<string>,
 ): boolean {
+  // Party members chose to play together: no network or rematch rule
+  // between them (the rules still apply against the other team).
+  if (sameParty(a, b)) return false;
   if (sameNetwork(a, b)) return true;
   if (a.bot === true && b.bot === true) return false;
   return recent.has(pairKey(a.publicId, b.publicId));
@@ -154,6 +183,80 @@ function readyClans(
   );
 }
 
+/** A complete premade party, as one pairing unit. */
+interface PartyUnit {
+  members: MatchCandidate[];
+  /** Mean of the members' Elo. */
+  elo: number;
+  /** The oldest member's joinedAt. */
+  joinedAt: number;
+}
+
+/**
+ * The 2v2 queue split into solos and complete parties (every member of
+ * `partyMembers` queued). Members of an incomplete party are left out of
+ * both: they are invisible to pairing until their partner queues.
+ */
+export function partyUnits(queue: readonly MatchCandidate[]): {
+  solos: MatchCandidate[];
+  parties: PartyUnit[];
+} {
+  const solos: MatchCandidate[] = [];
+  const byParty = new Map<string, MatchCandidate[]>();
+  for (const c of queue) {
+    if (c.partyId === undefined) {
+      solos.push(c);
+      continue;
+    }
+    const list = byParty.get(c.partyId) ?? [];
+    list.push(c);
+    byParty.set(c.partyId, list);
+  }
+  const parties: PartyUnit[] = [];
+  for (const members of byParty.values()) {
+    const wanted = members[0].partyMembers ?? [];
+    const here = new Set(members.map((m) => m.publicId));
+    if (
+      wanted.length < 2 ||
+      here.size !== wanted.length ||
+      !wanted.every((id) => here.has(id))
+    ) {
+      continue;
+    }
+    const sorted = [...members].sort((a, b) => a.joinedAt - b.joinedAt);
+    parties.push({
+      members: sorted,
+      elo: sorted.reduce((s, m) => s + m.elo, 0) / sorted.length,
+      joinedAt: sorted[0].joinedAt,
+    });
+  }
+  return { solos, parties };
+}
+
+/**
+ * Pairs of accounts in `players` that share a party: they asked to play
+ * together, so their pairing is not a rematch to cool down.
+ */
+export function samePartyPairs(
+  queue: readonly MatchCandidate[],
+  players: readonly string[],
+): Set<string> {
+  const partyOf = new Map<string, string>();
+  for (const c of queue) {
+    if (c.partyId !== undefined) partyOf.set(c.publicId, c.partyId);
+  }
+  const skip = new Set<string>();
+  for (let i = 0; i < players.length; i++) {
+    for (let j = i + 1; j < players.length; j++) {
+      const p = partyOf.get(players[i]);
+      if (p !== undefined && p === partyOf.get(players[j])) {
+        skip.add(pairKey(players[i], players[j]));
+      }
+    }
+  }
+  return skip;
+}
+
 /**
  * Whether the queue holds enough players for the mode to form a match at
  * all (the Elo window and the network rule aside). Below it, waiting longer
@@ -164,7 +267,12 @@ export function canEverMatch(
   queue: readonly MatchCandidate[],
 ): boolean {
   if (mode === "1v1") return queue.length >= 2;
-  if (mode === "2v2") return queue.length >= 4;
+  if (mode === "2v2") {
+    const { solos, parties } = partyUnits(queue);
+    const s = solos.length;
+    const p = parties.length;
+    return s >= 4 || (p >= 1 && s >= 2) || p >= 2;
+  }
   return readyClans(queue).length >= 2;
 }
 
@@ -208,8 +316,24 @@ export function findMatch(
     return null;
   }
   if (mode === "2v2") {
-    for (const a of byAge) {
-      const candidates = byAge
+    const { solos, parties } = partyUnits(byAge);
+    type Unit = { party: PartyUnit } | { solo: MatchCandidate };
+    const units: Unit[] = [
+      ...parties.map((party) => ({ party })),
+      ...solos.map((solo) => ({ solo })),
+    ].sort(
+      (x, y) =>
+        ("party" in x ? x.party.joinedAt : x.solo.joinedAt) -
+        ("party" in y ? y.party.joinedAt : y.solo.joinedAt),
+    );
+    for (const unit of units) {
+      if ("party" in unit) {
+        const match = matchParty(unit.party, parties, solos, now, recent);
+        if (match !== null) return match;
+        continue;
+      }
+      const a = unit.solo;
+      const candidates = solos
         .filter(
           (b) =>
             b !== a &&
@@ -237,6 +361,49 @@ export function findMatch(
     }
     return null;
   }
+  return findClanWarsMatch(byAge, recent);
+}
+
+/**
+ * A premade party P against (a) the oldest other complete party in Elo range
+ * that is not apart from it, or else (b) the two solos nearest P's mean Elo
+ * within P's window, apart from neither each other nor P.
+ */
+function matchParty(
+  P: PartyUnit,
+  parties: readonly PartyUnit[],
+  solos: readonly MatchCandidate[],
+  now: number,
+  recent: ReadonlySet<string>,
+): { teams: string[][] } | null {
+  const ids = (cs: readonly MatchCandidate[]) => cs.map((c) => c.publicId);
+  const winP = windowFor(P.members[0], now);
+  for (const Q of parties) {
+    if (Q === P) continue;
+    const winQ = windowFor(Q.members[0], now);
+    if (Math.abs(P.elo - Q.elo) > Math.max(winP, winQ)) continue;
+    if (anyApart(P.members, Q.members, recent)) continue;
+    return { teams: [ids(P.members), ids(Q.members)] };
+  }
+  const near = solos
+    .filter(
+      (s) =>
+        Math.abs(P.elo - s.elo) <= winP && !anyApart([s], P.members, recent),
+    )
+    .sort((x, y) => Math.abs(P.elo - x.elo) - Math.abs(P.elo - y.elo));
+  for (let i = 0; i < near.length; i++) {
+    for (let j = i + 1; j < near.length; j++) {
+      if (apart(near[i], near[j], recent)) continue;
+      return { teams: [ids(P.members), [near[i].publicId, near[j].publicId]] };
+    }
+  }
+  return null;
+}
+
+function findClanWarsMatch(
+  byAge: readonly MatchCandidate[],
+  recent: ReadonlySet<string>,
+): { teams: string[][]; clanTags?: string[] } | null {
   // Clan wars: the two clans that have waited longest with a full team,
   // where no player of one shares a network with a player of the other (one
   // person with accounts in two clans must not play, and farm, themselves).
@@ -274,6 +441,10 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
     // Pairs of accounts matched together lately (REMATCH_COOLDOWN_MS).
     ctx.storage.sql.exec(
       `CREATE TABLE IF NOT EXISTS recent_pairs (pair TEXT PRIMARY KEY, at INTEGER NOT NULL)`,
+    );
+    // Premade 2v2 parties the PartyRoom registered (PARTY_QUEUE_TTL_MS).
+    ctx.storage.sql.exec(
+      `CREATE TABLE IF NOT EXISTS parties (party_id TEXT PRIMARY KEY, members TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
     );
     const row = ctx.storage.sql
       .exec<{ v: string }>(`SELECT v FROM meta WHERE k = 'mode'`)
@@ -329,6 +500,11 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
           : new TextDecoder().decode(message);
       frame = JoinFrameSchema.parse(JSON.parse(text));
     } catch {
+      ws.close(CloseCode.BadRequest, CloseReason.InvalidMessage);
+      return;
+    }
+    // Only Ranked 2v2 takes premade parties.
+    if (frame.party !== undefined && this.mode !== "2v2") {
       ws.close(CloseCode.BadRequest, CloseReason.InvalidMessage);
       return;
     }
@@ -396,6 +572,14 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
       }
       clanTag = member;
     }
+    let partyMembers: string[] | undefined;
+    if (frame.party !== undefined) {
+      partyMembers = this.partyMembers(frame.party, Date.now());
+      if (partyMembers === undefined || !partyMembers.includes(u.public_id)) {
+        ws.close(CloseCode.BadRequest, CloseReason.InvalidMessage);
+        return;
+      }
+    }
     // One queue slot per account: a second tab replaces the first.
     for (const other of this.ctx.getWebSockets()) {
       if (other === ws) continue;
@@ -414,6 +598,9 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
       joinedAt: Date.now(),
       clanTag,
       ...(bot ? { bot: true } : {}),
+      ...(partyMembers !== undefined
+        ? { partyId: frame.party, partyMembers }
+        : {}),
     } satisfies QueueEntry);
     await this.pairAndBroadcast();
   }
@@ -457,6 +644,63 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
           this.log.warn(`directory extraRequests failed: ${error}`);
         }),
     );
+  }
+
+  /**
+   * The PartyRoom registers a premade duo before its members join with
+   * `party`. Upserts the row for PARTY_QUEUE_TTL_MS.
+   */
+  async registerParty(
+    p: RegisterQueuePartyParams,
+  ): Promise<RegisterQueuePartyResult> {
+    const members = [...new Set(p.publicIds)];
+    if (members.length !== 2) return { ok: false, reason: "size" };
+    // A queue nobody has opened yet knows its mode from its name
+    // (idFromName(mode)); failing that, it is the one the caller asked for.
+    const named = this.ctx.id.name as MatchmakingQueue | undefined;
+    const queue =
+      this.mode ??
+      (named !== undefined && MATCHMAKING_QUEUES.includes(named)
+        ? named
+        : p.mode);
+    if (p.mode !== "2v2" || queue !== "2v2") {
+      return { ok: false, reason: "mode" };
+    }
+    if (this.mode === null) {
+      this.mode = queue;
+      this.ctx.storage.sql.exec(
+        `INSERT OR REPLACE INTO meta (k, v) VALUES ('mode', ?)`,
+        this.mode,
+      );
+    }
+    this.ctx.storage.sql.exec(
+      `INSERT OR REPLACE INTO parties (party_id, members, expires_at) VALUES (?, ?, ?)`,
+      p.partyId,
+      JSON.stringify(members),
+      Date.now() + PARTY_QUEUE_TTL_MS,
+    );
+    return { ok: true };
+  }
+
+  /** A registered, unexpired party's members; expired rows are dropped. */
+  private partyMembers(partyId: string, now: number): string[] | undefined {
+    const sql = this.ctx.storage.sql;
+    sql.exec(`DELETE FROM parties WHERE expires_at <= ?`, now);
+    const row = sql
+      .exec<{
+        members: string;
+      }>(`SELECT members FROM parties WHERE party_id = ?`, partyId)
+      .toArray()[0];
+    if (row === undefined) return undefined;
+    try {
+      const members: unknown = JSON.parse(row.members);
+      return Array.isArray(members) &&
+        members.every((m) => typeof m === "string")
+        ? members
+        : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   async queueSize(): Promise<{ count: number; clanCount: number }> {
@@ -503,6 +747,8 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
       clanTag: q.entry.clanTag,
       ipGroup: q.entry.ipGroup,
       bot: q.entry.bot,
+      partyId: q.entry.partyId,
+      partyMembers: q.entry.partyMembers,
     }));
   }
 
@@ -555,7 +801,12 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
     );
   }
 
-  private rememberPairs(players: readonly string[], now: number): void {
+  private rememberPairs(
+    players: readonly string[],
+    now: number,
+    /** pairKey()s not to remember: teammates from one party. */
+    skip: ReadonlySet<string>,
+  ): void {
     const sql = this.ctx.storage.sql;
     sql.exec(
       `DELETE FROM recent_pairs WHERE at <= ?`,
@@ -563,9 +814,11 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
     );
     for (let i = 0; i < players.length; i++) {
       for (let j = i + 1; j < players.length; j++) {
+        const key = pairKey(players[i], players[j]);
+        if (skip.has(key)) continue;
         sql.exec(
           `INSERT OR REPLACE INTO recent_pairs (pair, at) VALUES (?, ?)`,
-          pairKey(players[i], players[j]),
+          key,
           now,
         );
       }
@@ -607,7 +860,11 @@ export class Matchmaking extends DurableObject<Env> implements MatchmakingRpc {
       }
       return;
     }
-    this.rememberPairs(players, Date.now());
+    this.rememberPairs(
+      players,
+      Date.now(),
+      samePartyPairs(this.candidates(sockets, Date.now()), players),
+    );
     this.log.info("match made", { gameID, mode, players: players.length });
     const msg = JSON.stringify({ type: "match-assignment", gameId: gameID });
     for (const { ws } of sockets) {

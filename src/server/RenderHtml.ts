@@ -128,11 +128,6 @@ export async function renderHtmlContent(
       assetManifest,
       cdnBase,
     ),
-    aerialImageUrl: buildAssetUrl(
-      "images/AerialWorld.jpg",
-      assetManifest,
-      cdnBase,
-    ),
   });
 }
 

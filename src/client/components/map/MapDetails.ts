@@ -25,7 +25,9 @@ export function mapStats(manifest: MapManifest): MapStats {
 }
 
 export function hasMapDetails(map: MapInfo | undefined): map is MapInfo {
-  return map?.author !== undefined || map?.descriptionKey !== undefined;
+  // The author alone no longer shows (see renderMapDetails), so it no longer
+  // makes a "?" worth opening.
+  return map?.descriptionKey !== undefined;
 }
 
 export function renderMapDetails(map: MapInfo, stats?: MapStats) {
@@ -60,11 +62,10 @@ export function renderMapDetails(map: MapInfo, stats?: MapStats) {
       : nothing
   }
   ${
-    map.author !== undefined
-      ? html`<div class="text-[11px] text-white/60">
-          ${translateText("map_component.by_author", { author: map.author })}
-        </div>`
-      : nothing
+    // Frontliner: no per-map designer names in the UI (owner's decision).
+    // The CC BY-SA attribution the assets need is the "OpenFront" credit
+    // shown in the header and footer.
+    nothing
   }`;
 }
 

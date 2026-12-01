@@ -20,6 +20,7 @@ import {
 } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
+import { topoArt } from "../components/page/TopoArt";
 import { EFFECTS_TIER_CHANGED_EVENT, isLowEffects } from "../EffectsQuality";
 import { onGamePortal } from "../PortalFlag";
 import { translateText } from "../Translate";
@@ -743,6 +744,7 @@ export class BattlePassLab extends LitElement {
   private renderHeader() {
     const claimable = testState.claimable().length;
     return html`<header>
+        ${topoArt()}
         <div class="title">
           <h1>${t("title")}</h1>
           <div class="subtitle">
@@ -1918,11 +1920,13 @@ export class BattlePassLab extends LitElement {
       --gold: #facc15;
       --gold-soft: #fde68a;
       --purple: #c084fc;
-      --surface: #0b1424;
+      /* Page design system (styles/pages/pages.css): glass surface, hairline
+         lines, 2px corners, gold as the page's one accent. */
+      --surface: rgb(7 11 20 / 0.9);
       /* Near-opaque, so the vault grid behind never competes with content. */
-      --card: rgb(20 31 48 / 0.82);
-      --line: rgb(255 255 255 / 0.1);
-      --muted: rgb(255 255 255 / 0.55);
+      --card: rgb(14 21 34 / 0.86);
+      --line: rgb(255 255 255 / 0.08);
+      --muted: rgb(231 237 245 / 0.58);
       --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
       position: fixed;
       inset: 0;
@@ -1938,7 +1942,9 @@ export class BattlePassLab extends LitElement {
     .backdrop {
       position: absolute;
       inset: 0;
-      background: rgb(2 6 15 / 0.6);
+      /* Dark enough that the play scene's panels (party, locker, play
+         buttons) under this overlay don't read through it; the map does. */
+      background: rgb(2 6 15 / 0.8);
       backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
       animation: fade 0.3s var(--ease);
@@ -1947,12 +1953,14 @@ export class BattlePassLab extends LitElement {
       position: relative;
       display: flex;
       flex-direction: column;
-      width: min(1180px, calc(100vw - 32px));
-      height: min(880px, calc(100dvh - 32px));
-      background: linear-gradient(180deg, #0e1a2e, var(--surface) 30%);
+      width: min(1280px, calc(100vw - 48px));
+      height: calc(100dvh - 48px);
+      background: var(--surface);
+      -webkit-backdrop-filter: blur(14px) saturate(1.15);
+      backdrop-filter: blur(14px) saturate(1.15);
       border: 1px solid var(--line);
-      border-radius: 18px;
-      box-shadow: 0 30px 80px rgb(0 0 0 / 0.6);
+      border-top: 2px solid var(--gold);
+      border-radius: 2px;
       overflow: hidden;
       isolation: isolate;
       animation: panel-in 0.28s var(--ease);
@@ -1995,17 +2003,17 @@ export class BattlePassLab extends LitElement {
       align-items: center;
       gap: 8px 12px;
       flex-wrap: wrap;
-      padding: 16px 20px 10px;
+      padding: 18px 24px 14px;
     }
     header .title {
       margin-right: auto;
     }
     h1 {
       margin: 0;
-      font-size: 22px;
-      font-weight: 900;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
+      font-size: 28px;
+      line-height: 32px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
     }
     .subtitle {
       display: flex;
@@ -2018,7 +2026,7 @@ export class BattlePassLab extends LitElement {
     }
     .test-pill {
       padding: 2px 8px;
-      border-radius: 999px;
+      border-radius: 2px;
       border: 1px solid rgb(250 204 21 / 0.4);
       background: rgb(250 204 21 / 0.08);
       color: #fcd34d;
@@ -2038,10 +2046,10 @@ export class BattlePassLab extends LitElement {
       height: 38px;
       box-sizing: border-box;
       padding: 0 12px 0 8px;
-      border-radius: 10px;
-      background: var(--card);
+      border-radius: 2px;
+      background: transparent;
       border: 1px solid var(--line);
-      font-weight: 800;
+      font-weight: 700;
       font-size: 14px;
       font-variant-numeric: tabular-nums;
     }
@@ -2106,10 +2114,10 @@ export class BattlePassLab extends LitElement {
       height: 34px;
       min-width: 34px;
       padding: 0 10px;
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      background: var(--card);
-      color: rgb(255 255 255 / 0.8);
+      border-radius: 2px;
+      border: 1px solid rgb(255 255 255 / 0.14);
+      background: transparent;
+      color: rgb(231 237 245 / 0.8);
       font-size: 13px;
       font-weight: 700;
       cursor: pointer;
@@ -2421,20 +2429,17 @@ export class BattlePassLab extends LitElement {
       max-height: 100%;
       overflow-y: auto;
       padding: 22px 22px 20px;
-      border-radius: 18px;
-      background: linear-gradient(180deg, #13223a, var(--surface) 40%);
-      border: 1px solid rgb(63 169 245 / 0.35);
-      box-shadow:
-        0 30px 80px rgb(0 0 0 / 0.6),
-        0 0 40px rgb(63 169 245 / 0.12);
+      border-radius: 2px;
+      background: rgb(9 14 24 / 0.97);
+      border: 1px solid rgb(255 255 255 / 0.14);
+      border-top: 2px solid var(--gold);
       animation: pop-in 0.35s var(--ease);
     }
     .help-head h2 {
       margin: 0 0 4px;
       font-size: 20px;
-      font-weight: 900;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
+      font-weight: 700;
+      letter-spacing: -0.01em;
     }
     .help-steps {
       display: flex;
@@ -2520,42 +2525,46 @@ export class BattlePassLab extends LitElement {
       min-width: 140px;
     }
 
-    /* Tabs, like the main nav: uppercase, blue when active. */
+    /* Tabs: left-aligned, underlined in the page's gold. */
     .tabs {
       display: flex;
       gap: 4px;
-      padding: 0 20px;
+      padding: 0 24px;
       border-bottom: 1px solid var(--line);
+      overflow-x: auto;
+      scrollbar-width: none;
     }
     .tabs button {
       position: relative;
       display: flex;
       align-items: center;
       gap: 6px;
-      padding: 12px 14px;
+      flex-shrink: 0;
+      padding: 13px 12px;
       border: 0;
       background: none;
-      color: rgb(255 255 255 / 0.6);
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
+      color: rgb(231 237 245 / 0.58);
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
       cursor: pointer;
       transition: color 0.2s var(--ease);
     }
+    .tabs button:first-child {
+      margin-inline-start: -12px;
+    }
     .tabs button:hover,
     .tabs button.active {
-      color: var(--aqua);
+      color: #fff;
     }
     .tabs button::after {
       content: "";
       position: absolute;
-      left: 14px;
-      right: 14px;
+      left: 12px;
+      right: 12px;
       bottom: -1px;
       height: 2px;
-      border-radius: 2px;
-      background: var(--blue);
+      background: var(--gold);
       transform: scaleX(0);
       transition: transform 0.25s var(--ease);
     }
@@ -2583,7 +2592,7 @@ export class BattlePassLab extends LitElement {
       flex: 1;
       min-height: 0;
       overflow-y: auto;
-      padding: 18px 20px 24px;
+      padding: 20px 24px 28px;
     }
     .pane {
       display: flex;
@@ -2598,16 +2607,16 @@ export class BattlePassLab extends LitElement {
     }
     .card {
       padding: 16px 18px;
-      border-radius: 14px;
+      border-radius: 2px;
       border: 1px solid var(--line);
       background: var(--card);
     }
     .card-title {
       font-size: 12px;
       font-weight: 700;
-      letter-spacing: 0.12em;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: rgb(255 255 255 / 0.45);
+      color: rgb(231 237 245 / 0.58);
     }
     .card-title.spaced {
       margin-top: 4px;
@@ -2621,30 +2630,26 @@ export class BattlePassLab extends LitElement {
       font-size: 12px;
     }
     .primary {
-      padding: 11px 18px;
+      padding: 10px 16px;
       border: 0;
-      border-radius: 10px;
-      background: var(--blue);
-      color: #fff;
-      font-size: 14px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
+      border-radius: 2px;
+      background: var(--gold);
+      color: #1a1300;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
       cursor: pointer;
-      box-shadow: 0 0 15px rgb(0 132 209 / 0.25);
       transition:
         background 0.2s var(--ease),
         transform 0.2s var(--ease),
         box-shadow 0.2s var(--ease);
     }
     .primary:hover:not(:disabled) {
-      background: #0a95e8;
-      transform: translateY(-1px);
-      box-shadow: 0 0 20px rgb(0 132 209 / 0.45);
+      background: #fde047;
     }
     .primary.rare {
       background: var(--r-rare-deep);
-      box-shadow: 0 0 15px color-mix(in srgb, var(--r-rare) 35%, transparent);
+      color: #fff;
     }
     .primary.rare:hover:not(:disabled) {
       background: color-mix(in srgb, var(--r-rare-deep) 70%, var(--r-rare));
@@ -3113,16 +3118,15 @@ export class BattlePassLab extends LitElement {
       top: 122px;
       left: calc(24px + 46px);
       right: calc(24px + 46px);
-      height: 4px;
-      border-radius: 2px;
+      height: 2px;
+      border-radius: 0;
       background: rgb(255 255 255 / 0.12);
     }
     .track-line-fill {
       height: 100%;
       width: calc(var(--fill) * 100%);
       border-radius: 2px;
-      background: linear-gradient(90deg, #facc15, #fbbf24);
-      box-shadow: 0 0 8px rgb(250 204 21 / 0.6);
+      background: #facc15;
       transition: width 0.7s var(--ease);
     }
     .node {
@@ -3823,12 +3827,27 @@ export class BattlePassLab extends LitElement {
       }
     }
 
+    /* Desktop: the same frame as the inline pages (Store, Clans...), under
+       the nav bar, which stays visible (dimmed) behind the scrim. */
+    @media (min-width: 1024px) and (min-height: 801px) {
+      /* (Not padding on :host: the page's CSS reset outranks :host.) */
+      :host {
+        place-items: start center;
+      }
+      .panel {
+        margin-top: 83px;
+        height: calc(100dvh - 83px - 28px);
+      }
+    }
+
     @media (max-width: 760px) {
       .panel {
         width: 100vw;
         height: 100dvh;
         border-radius: 0;
         border: 0;
+        border-top: 2px solid var(--gold);
+        background: rgb(7 11 20 / 0.97);
       }
       /* Title and actions on one row, the wallet chips on the next. */
       header {
@@ -3846,7 +3865,8 @@ export class BattlePassLab extends LitElement {
         min-width: 0;
       }
       h1 {
-        font-size: 19px;
+        font-size: 22px;
+        line-height: 28px;
       }
       .head-actions {
         grid-area: actions;
@@ -3861,7 +3881,7 @@ export class BattlePassLab extends LitElement {
         padding-bottom: 2px;
       }
       .tabs {
-        padding: 0 8px;
+        padding: 0 14px;
       }
       .tabs button {
         padding: 12px 10px;
@@ -4044,6 +4064,263 @@ export class BattlePassLab extends LitElement {
       .vault-bg,
       .vault-bg * {
         animation: none !important;
+      }
+    }
+
+    /* ---- Round glass, warm orange page theme (later rules win) ---------- */
+    :host {
+      --bp-accent: #fb923c;
+      --edge: rgb(251 146 60 / 0.28);
+      --edge-2: rgb(253 186 116 / 0.5);
+      --glow: rgb(251 146 60 / 0.3);
+      --card: rgb(16 28 50 / 0.7);
+    }
+    .backdrop {
+      /* A heavy blur, so the play screen's panels under this overlay melt
+         into colour instead of reading as ghost text through the glass. */
+      background: rgb(3 11 24 / 0.84);
+      -webkit-backdrop-filter: blur(22px) saturate(1.1);
+      backdrop-filter: blur(22px) saturate(1.1);
+    }
+    .panel {
+      background:
+        radial-gradient(
+          120% 50% at 100% 0%,
+          rgb(251 146 60 / 0.13),
+          transparent 60%
+        ),
+        linear-gradient(180deg, rgb(16 28 50 / 0.76), rgb(9 16 32 / 0.84));
+      border: 1px solid var(--edge);
+      border-radius: 22px;
+      box-shadow:
+        0 0 0 1px rgb(0 0 0 / 0.2),
+        0 0 60px -16px var(--glow),
+        0 30px 80px -30px rgb(0 0 0 / 0.8),
+        inset 0 1px 0 rgb(255 255 255 / 0.06);
+    }
+    .panel::after {
+      content: "";
+      position: absolute;
+      inset: 0 8% auto;
+      height: 1px;
+      background: linear-gradient(
+        90deg,
+        transparent,
+        var(--bp-accent) 30%,
+        var(--bp-accent) 70%,
+        transparent
+      );
+      opacity: 0.85;
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    /* Header: the title over glowing terrain contour lines (TopoArt.ts). */
+    header {
+      position: relative;
+      isolation: isolate;
+      min-height: 96px;
+      padding: 22px 28px 16px;
+      background: radial-gradient(
+        60% 140% at 80% 100%,
+        rgb(251 146 60 / 0.1),
+        transparent 70%
+      );
+    }
+    header > :not(.pg-topo) {
+      position: relative;
+      z-index: 1;
+    }
+    .pg-topo {
+      position: absolute;
+      inset: auto 0 0;
+      z-index: 0;
+      width: 100%;
+      height: 100%;
+      max-height: 124px;
+      color: var(--bp-accent);
+      pointer-events: none;
+      -webkit-mask-image: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgb(0 0 0 / 0.35) 24%,
+        #000 60%
+      );
+      mask-image: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgb(0 0 0 / 0.35) 24%,
+        #000 60%
+      );
+    }
+    .pg-topo__fill {
+      fill: currentColor;
+      fill-opacity: 0.08;
+    }
+    .pg-topo__echo {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1;
+      vector-effect: non-scaling-stroke;
+    }
+    .pg-topo__ridge {
+      fill: none;
+      stroke: #fed7aa;
+      stroke-width: 1.6;
+      stroke-linejoin: round;
+      vector-effect: non-scaling-stroke;
+      filter: drop-shadow(0 0 2px currentColor)
+        drop-shadow(0 0 7px currentColor);
+    }
+    .pg-topo__node {
+      fill: #ffedd5;
+      filter: drop-shadow(0 0 4px currentColor);
+    }
+    h1 {
+      font-size: 32px;
+      line-height: 38px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      text-shadow:
+        0 0 28px rgb(251 146 60 / 0.45),
+        0 2px 10px rgb(0 0 0 / 0.45);
+    }
+
+    /* Pills and rounded controls. */
+    .chip,
+    .test-pill {
+      border-radius: 999px;
+      background: rgb(8 18 34 / 0.62);
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+    }
+    .chip {
+      padding: 0 14px 0 8px;
+    }
+    .icon-btn,
+    .ghost {
+      border-radius: 999px;
+      background: rgb(8 18 34 / 0.62);
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+    }
+    .icon-btn.close-btn {
+      width: 36px;
+      padding: 0;
+    }
+    .icon-btn:hover,
+    .ghost:hover {
+      background: rgb(20 36 60 / 0.8);
+      border-color: var(--edge-2);
+      box-shadow: 0 0 14px -2px var(--glow);
+    }
+    .src-badge,
+    .dot-k,
+    .help-ico.rows i {
+      border-radius: 6px;
+    }
+    .card {
+      border-radius: 16px;
+      border-color: rgb(255 255 255 / 0.09);
+      box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.06),
+        0 14px 34px -20px rgb(0 0 0 / 0.75);
+    }
+    .primary {
+      border-radius: 12px;
+      background: linear-gradient(180deg, #fde68a, var(--gold));
+      box-shadow:
+        0 0 18px -4px rgb(250 204 21 / 0.6),
+        inset 0 1px 0 rgb(255 255 255 / 0.45);
+    }
+    .primary:hover:not(:disabled) {
+      background: linear-gradient(180deg, #fef3c7, #fde047);
+    }
+    .primary.rare {
+      background: var(--r-rare-deep);
+      box-shadow: 0 0 18px -4px var(--r-rare-deep);
+    }
+    .help {
+      border-radius: 20px;
+      border: 1px solid var(--edge);
+      background: rgb(10 20 38 / 0.94);
+      box-shadow:
+        0 0 50px -14px var(--glow),
+        0 30px 70px -30px rgb(0 0 0 / 0.8);
+    }
+    .track-line,
+    .track-line-fill {
+      border-radius: 999px;
+    }
+
+    /* Tabs: pills. */
+    .tabs {
+      gap: 6px;
+      padding: 10px 28px;
+    }
+    .tabs button {
+      padding: 0 16px;
+      min-height: 36px;
+      border: 1px solid rgb(255 255 255 / 0.07);
+      border-radius: 999px;
+      background: rgb(255 255 255 / 0.04);
+      transition:
+        color 0.15s,
+        background 0.15s,
+        border-color 0.15s;
+    }
+    .tabs button:first-child {
+      margin-inline-start: 0;
+    }
+    .tabs button:hover {
+      background: rgb(255 255 255 / 0.08);
+    }
+    .tabs button.active {
+      background: linear-gradient(
+        180deg,
+        rgb(251 146 60 / 0.32),
+        rgb(251 146 60 / 0.14)
+      );
+      border-color: rgb(253 186 116 / 0.6);
+      box-shadow:
+        0 0 16px -4px rgb(251 146 60 / 0.6),
+        inset 0 1px 0 rgb(255 255 255 / 0.12);
+    }
+    .tabs button::after {
+      display: none;
+    }
+
+    @media (max-width: 760px) {
+      .panel {
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        background:
+          radial-gradient(
+            120% 40% at 100% 0%,
+            rgb(251 146 60 / 0.14),
+            transparent 60%
+          ),
+          rgb(8 15 30 / 0.95);
+      }
+      header {
+        min-height: 0;
+        padding: 12px 14px 8px;
+      }
+      h1 {
+        font-size: 24px;
+        line-height: 30px;
+      }
+      .tabs {
+        padding: 8px 14px;
+      }
+      .tabs button {
+        padding: 0 12px;
+      }
+      .pg-topo {
+        max-height: 72px;
+        -webkit-mask-image: linear-gradient(90deg, rgb(0 0 0 / 0.25), #000 70%);
+        mask-image: linear-gradient(90deg, rgb(0 0 0 / 0.25), #000 70%);
       }
     }
   `;

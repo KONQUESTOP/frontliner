@@ -1008,7 +1008,7 @@ export class TournamentSignups extends LitElement {
       flex-direction: column;
       gap: 10px;
       padding: 16px;
-      border-radius: 14px;
+      border-radius: 2px;
       border: 1px solid var(--line, rgb(255 255 255 / 0.09));
       background: var(--card, rgb(255 255 255 / 0.04));
     }
@@ -1074,7 +1074,7 @@ export class TournamentSignups extends LitElement {
     .chip {
       display: inline-block;
       padding: 3px 9px;
-      border-radius: 999px;
+      border-radius: 2px;
       font-size: 12px;
       font-weight: 700;
       background: var(--card-2, rgb(255 255 255 / 0.07));
@@ -1124,7 +1124,7 @@ export class TournamentSignups extends LitElement {
     button {
       font: inherit;
       cursor: pointer;
-      border-radius: 10px;
+      border-radius: 2px;
       border: 1px solid transparent;
       height: 40px;
       padding: 0 16px;
@@ -1142,7 +1142,7 @@ export class TournamentSignups extends LitElement {
       font-size: 13px;
     }
     .pri {
-      background: linear-gradient(180deg, #1597e6, var(--blue, #0084d1));
+      background: var(--accent, #ef4444);
     }
     .ghost {
       background: transparent;
@@ -1167,7 +1167,7 @@ export class TournamentSignups extends LitElement {
     }
     .msg {
       padding: 10px 14px;
-      border-radius: 10px;
+      border-radius: 2px;
       font-size: 14px;
     }
     .msg.good {
@@ -1216,7 +1216,7 @@ export class TournamentSignups extends LitElement {
       color: #fff;
       background: rgb(0 0 0 / 0.3);
       border: 1px solid var(--line-2, rgb(255 255 255 / 0.16));
-      border-radius: 8px;
+      border-radius: 2px;
       padding: 8px 10px;
       min-width: 0;
       color-scheme: dark;

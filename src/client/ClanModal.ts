@@ -23,7 +23,7 @@ import "./components/clan/ClanManageView";
 import "./components/clan/ClanMapView";
 import "./components/clan/ClanMyRequestsView";
 import "./components/clan/ClanRequestsView";
-import { modalHeader } from "./components/ui/ModalHeader";
+import { pageHead } from "./components/page/PageKit";
 import "./components/clan/ClanTransferView";
 import "./components/ConfirmDialog";
 import "./components/CopyButton";
@@ -210,11 +210,11 @@ export class ClanModal extends BaseModal {
 
   protected renderHeaderSlot() {
     return this.onListView
-      ? modalHeader({
+      ? pageHead({
           title: translateText("clan_modal.title"),
           onBack: () => this.close(),
-          ariaLabel: translateText("common.back"),
-          rightContent: isClanTestMode() ? this.renderTestBar() : undefined,
+          backLabel: translateText("common.back"),
+          actions: isClanTestMode() ? this.renderTestBar() : undefined,
         })
       : this.renderSubViewHeader();
   }
@@ -278,7 +278,7 @@ export class ClanModal extends BaseModal {
     // (the modal is an inline page, so the scroll area has a fixed height and
     // anything taller scrolls); everything else is padded.
     const onMap = this.onListView && this.activeTab === "map";
-    return html`<div class=${onMap ? "h-full" : "p-4 lg:p-[1.4rem]"}>
+    return html`<div class=${onMap ? "h-full" : "pg-page"}>
       ${this.renderInner()}
     </div>`;
   }
@@ -301,10 +301,7 @@ export class ClanModal extends BaseModal {
   }
 
   private tagPill(tag: string) {
-    return html`<span
-      class="text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-white/10 text-white/50 border border-white/10"
-      >[${tag}]</span
-    >`;
+    return html`<span class="pg-chip pg-chip--accent pg-mono">[${tag}]</span>`;
   }
 
   // The clan treasury, sitting in the header the way the store shows the
@@ -317,7 +314,6 @@ export class ClanModal extends BaseModal {
         .hard=${clan.hardBalance ?? null}
         .soft=${clan.softBalance ?? null}
       ></currency-display>
-      ${this.tagPill(clan.tag)}
     </div>`;
   }
 
@@ -345,60 +341,79 @@ export class ClanModal extends BaseModal {
     const clan = this.selectedClan;
     const ariaLabel = translateText("common.back");
     if (this.view === "create") {
-      return modalHeader({
+      return pageHead({
         title: translateText("test_clans.create_title"),
         onBack: () => (this.view = "list"),
-        ariaLabel,
-        rightContent: isClanTestMode() ? testModePill() : undefined,
+        backLabel: ariaLabel,
+        up: true,
+        actions: isClanTestMode() ? testModePill() : undefined,
       });
     }
     if (this.view === "my-requests") {
-      return modalHeader({
+      return pageHead({
         title: translateText("clan_modal.pending_applications"),
         onBack: () => (this.view = "list"),
-        ariaLabel,
+        backLabel: ariaLabel,
+        up: true,
       });
     }
     if (this.view === "manage") {
-      return modalHeader({
+      return pageHead({
         title: translateText("clan_modal.manage_clan"),
         onBack: () => (this.view = "detail"),
-        ariaLabel,
-        rightContent: clan ? this.tagPill(clan.tag) : undefined,
+        backLabel: ariaLabel,
+        up: true,
+        actions: clan ? this.tagPill(clan.tag) : undefined,
       });
     }
     if (this.view === "transfer") {
-      return modalHeader({
+      return pageHead({
         title: translateText("clan_modal.transfer_leadership"),
         onBack: () => (this.view = "manage"),
-        ariaLabel,
+        backLabel: ariaLabel,
+        up: true,
       });
     }
     if (this.view === "send-funds") {
-      return modalHeader({
+      return pageHead({
         title: translateText("clan_modal.send_funds"),
         onBack: () => (this.view = "manage"),
-        ariaLabel,
-        rightContent: clan ? this.tagPill(clan.tag) : undefined,
+        backLabel: ariaLabel,
+        up: true,
+        actions: clan ? this.tagPill(clan.tag) : undefined,
       });
     }
     if (this.view === "requests") {
-      return modalHeader({
+      return pageHead({
         title: translateText("clan_modal.join_requests"),
         onBack: () => (this.view = "detail"),
-        ariaLabel,
+        backLabel: ariaLabel,
+        up: true,
       });
     }
     if (this.view === "bans") {
-      return modalHeader({
+      return pageHead({
         title: translateText("clan_modal.banned_players"),
         onBack: () => (this.view = "manage"),
-        ariaLabel,
+        backLabel: ariaLabel,
+        up: true,
       });
     }
-    // Default: detail
-    return modalHeader({
+    // Default: detail. The header band: tag, name, member count, treasury.
+    return pageHead({
+      eyebrow: clan
+        ? html`<span class="pg-mono">[${clan.tag}]</span>`
+        : undefined,
       title: clan?.name ?? translateText("clan_modal.title"),
+      meta:
+        clan?.memberCount !== undefined
+          ? html`<span class="pg-num"
+              >${translateText("clan_modal.member_count", {
+                count: clan.memberCount,
+              })}</span
+            >`
+          : undefined,
+      up: true,
       onBack: () => {
         if (this.backToProfile()) return;
         this.view = "list";
@@ -410,15 +425,15 @@ export class ClanModal extends BaseModal {
         this.gameHistoryCache = null;
         this.setActiveTab(this.previousListTab);
       },
-      ariaLabel,
-      rightContent: clan
+      backLabel: ariaLabel,
+      // The tag already leads the header band (eyebrow), so the right side
+      // carries only the treasury (or the test-mode pill).
+      actions: clan
         ? isClanTestMode()
-          ? html`<div class="flex items-center gap-3">
-              ${testModePill()}${this.tagPill(clan.tag)}
-            </div>`
+          ? testModePill()
           : clanFundsAvailable()
             ? this.clanBalances(clan)
-            : this.tagPill(clan.tag)
+            : undefined
         : undefined,
     });
   }
@@ -1013,16 +1028,11 @@ export class ClanModal extends BaseModal {
 
     if (!hasClans && !hasRequests) {
       return html`
-        <div class="flex flex-col items-center justify-center p-12 text-center">
-          <p class="text-white/40 text-sm mb-4">
-            ${translateText("clan_modal.no_clans")}
-          </p>
-          <div class="flex flex-wrap items-center justify-center gap-3">
+        <div class="pg-empty">
+          <p class="pg-empty__title">${translateText("clan_modal.no_clans")}</p>
+          <div class="mt-2 flex flex-wrap items-center gap-2">
             ${canCreate ? this.renderCreateButton() : ""}
-            <button
-              @click=${() => this.setActiveTab("browse")}
-              class="px-6 py-2 text-sm font-bold text-white uppercase tracking-wider bg-malibu-blue hover:bg-aquarius active:bg-malibu-blue/80 rounded-lg transition-all"
-            >
+            <button @click=${() => this.setActiveTab("browse")} class="pg-btn">
               ${translateText("clan_modal.browse")}
             </button>
           </div>
@@ -1031,7 +1041,7 @@ export class ClanModal extends BaseModal {
     }
 
     return html`
-      <div class="space-y-3">
+      <div class="flex flex-col gap-3">
         ${
           canCreate
             ? hasClans
@@ -1044,16 +1054,22 @@ export class ClanModal extends BaseModal {
             : ""
         }
         ${hasRequests ? this.renderPendingRequestsButton() : ""}
-        ${this.myClans.map(
-          (clan) => html`
-            <clan-card
-              .clan=${clan}
-              .clanRole=${this.myClanRoles.get(clan.tag)}
-              @clan-select=${(e: CustomEvent<{ tag: string }>) =>
-                this.openDetail(e.detail.tag)}
-            ></clan-card>
-          `,
-        )}
+        ${
+          hasClans
+            ? html`<div class="pg-panel divide-y divide-white/[0.06]">
+                ${this.myClans.map(
+                  (clan) => html`
+                    <clan-card
+                      .clan=${clan}
+                      .clanRole=${this.myClanRoles.get(clan.tag)}
+                      @clan-select=${(e: CustomEvent<{ tag: string }>) =>
+                        this.openDetail(e.detail.tag)}
+                    ></clan-card>
+                  `,
+                )}
+              </div>`
+            : ""
+        }
       </div>
     `;
   }
@@ -1062,7 +1078,7 @@ export class ClanModal extends BaseModal {
     return html`<button
       data-create-clan
       @click=${() => (this.view = "create")}
-      class="px-6 py-2 text-sm font-bold text-white uppercase tracking-wider bg-gradient-to-r bg-origin-border from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 rounded-lg transition-all border border-white/5"
+      class="pg-btn pg-btn--primary"
     >
       ${translateText("test_clans.create_button")}
     </button>`;
@@ -1073,12 +1089,10 @@ export class ClanModal extends BaseModal {
     return html`
       <button
         @click=${() => (this.view = "my-requests")}
-        class="w-full flex items-center justify-between bg-amber-500/10 hover:bg-amber-500/15 rounded-xl border border-amber-500/20 p-4 transition-all cursor-pointer group"
+        class="w-full flex items-center justify-between pg-panel border-amber-400/40! hover:bg-amber-500/[0.08] px-3 py-2.5 transition-colors cursor-pointer group"
       >
         <div class="flex items-center gap-3">
-          <div
-            class="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center"
-          >
+          <div class="w-8 h-8 flex items-center justify-center">
             <svg
               xmlns="http://www.w3.org/2000/svg"
               class="w-5 h-5 text-amber-400"
@@ -1107,7 +1121,7 @@ export class ClanModal extends BaseModal {
         </div>
         <div class="flex items-center gap-2">
           <span
-            class="px-2.5 py-1 text-xs font-bold rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30"
+            class="pg-chip text-amber-300! border-amber-300/40! tabular-nums"
           >
             ${count}
           </span>

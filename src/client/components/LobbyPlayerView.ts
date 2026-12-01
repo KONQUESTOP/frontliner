@@ -186,11 +186,9 @@ export class LobbyTeamView extends LitElement {
 
   render() {
     return html`
-      <div class="border-t border-white/10 pt-6">
-        <div class="flex justify-between items-center mb-4">
-          <div
-            class="text-xs font-bold text-white/40 uppercase tracking-widest"
-          >
+      <div class="border-t border-white/10 pt-5">
+        <div class="flex justify-between items-center mb-3">
+          <div class="pg-section-title tabular-nums">
             ${this.activePlayers.length}
             ${
               this.activePlayers.length === 1
@@ -206,9 +204,7 @@ export class LobbyTeamView extends LitElement {
             }
           </div>
         </div>
-        <div
-          class="players-list block rounded-lg border border-white/10 bg-white/5 p-2"
-        >
+        <div class="players-list block pg-panel p-2">
           ${
             // Anonymized lobbies show one flat list whatever the mode: any
             // team grouping, colour or count would hint at who plays with whom.
@@ -232,9 +228,7 @@ export class LobbyTeamView extends LitElement {
     if (spectators.length === 0) return html``;
     return html`
       <div class="mt-4">
-        <div
-          class="text-xs font-bold text-white/40 uppercase tracking-widest mb-4"
-        >
+        <div class="pg-section-title mb-3">
           ${spectators.length}
           ${
             spectators.length === 1
@@ -242,9 +236,7 @@ export class LobbyTeamView extends LitElement {
               : translateText("host_modal.spectators")
           }
         </div>
-        <div
-          class="players-list block rounded-lg border border-white/10 bg-white/5 p-2"
-        >
+        <div class="players-list block pg-panel p-2">
           ${repeat(
             spectators,
             (c) => c.clientID ?? c.username,
@@ -285,9 +277,11 @@ export class LobbyTeamView extends LitElement {
       class="flex flex-col md:flex-row gap-3 md:gap-4 items-stretch"
     >
       <div
-        class="w-full md:w-60 bg-gray-800 p-2 border border-gray-700 rounded-lg"
+        class="w-full md:w-60 bg-black/20 p-2 border border-white/10 rounded-[2px]"
       >
-        <div class="font-bold mb-1.5 text-gray-300 text-sm">
+        <div
+          class="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-white/45"
+        >
           ${translateText("host_modal.players")}
         </div>
         ${repeat(
@@ -434,15 +428,15 @@ export class LobbyTeamView extends LitElement {
 
     return html`
       <div
-        class="bg-gray-800 border rounded-xl flex flex-col
+        class="bg-black/20 border rounded-[2px] flex flex-col
           ${
           this.teamContainsCurrentPlayer(preview)
-            ? "border-sky-500/60"
-            : "border-gray-700"
+            ? "border-[color-mix(in_srgb,var(--pg-accent)_55%,transparent)]"
+            : "border-white/10"
         }"
       >
         <div
-          class="px-2 py-1 font-bold flex items-center justify-between text-white rounded-t-xl text-[13px] gap-2 bg-gray-700/70"
+          class="px-2.5 h-8 font-semibold flex items-center justify-between text-white text-[13px] gap-2 border-b border-white/10"
         >
           <div class="flex items-center gap-1.5 min-w-0">
             ${
@@ -455,14 +449,15 @@ export class LobbyTeamView extends LitElement {
             }
             <span class="truncate">${teamLabel}</span>
           </div>
-          <span class="text-white/90 font-bold text-[13px] shrink-0"
+          <span
+            class="text-white/70 font-semibold text-[12px] tabular-nums shrink-0"
             >${displayCount}/${maxTeamSize}</span
           >
         </div>
         <div class="p-2 ${isEmpty ? "" : "flex flex-col gap-1.5"}">
           ${
             isEmpty
-              ? html`<div class="text-[11px] italic text-gray-400">
+              ? html`<div class="text-[11px] text-white/35">
                   ${translateText("host_modal.empty_team")}
                 </div>`
               : repeat(
@@ -474,8 +469,8 @@ export class LobbyTeamView extends LitElement {
                       class="px-2 py-1 rounded-sm text-xs flex items-center justify-between border
                       ${
                         this.isCurrentPlayer(p)
-                          ? "bg-malibu-blue/20 border-sky-500/40"
-                          : "bg-gray-700/70 border-transparent"
+                          ? "bg-[color-mix(in_srgb,var(--pg-accent)_14%,transparent)] border-[color-mix(in_srgb,var(--pg-accent)_45%,transparent)]"
+                          : "bg-white/[0.04] border-transparent"
                       }"
                       style=${ifDefined(this.tagBackdrop(p))}
                     >

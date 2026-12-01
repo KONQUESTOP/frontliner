@@ -82,9 +82,23 @@ class_name = "LobbyDirectory"
 name = "MATCHMAKING"
 class_name = "Matchmaking"
 
+# Parties (edge/src/party): one PartyRoom per party id, one UserInbox per
+# account publicId. Both hibernate and keep no alarms.
+[[durable_objects.bindings]]
+name = "PARTY_ROOM"
+class_name = "PartyRoom"
+
+[[durable_objects.bindings]]
+name = "USER_INBOX"
+class_name = "UserInbox"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["GameRoom", "LobbyDirectory", "Matchmaking"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["PartyRoom", "UserInbox"]
 
 # Audit #6: /papi/auth/* per hashed IP and refresh per session, 20 a minute,
 # counted across isolates (edge/src/http.ts limitAuth). Free on every plan.

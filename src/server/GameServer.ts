@@ -30,6 +30,12 @@ import {
 import { isAdminRole } from "@openfront/shared/ApiSchemas";
 import { CloseCode, CloseReason } from "@openfront/shared/CloseCodes";
 import { GameEnv } from "@openfront/shared/configuration/Env";
+import type { RegisterPartyResult } from "@openfront/shared/party/PartyContract";
+import { partyLobbyBlock } from "@openfront/shared/party/PartyRules";
+import {
+  PARTY_JOIN_MIN_LEAD_MS,
+  PARTY_RESERVATION_MS,
+} from "@openfront/shared/party/PartySchemas";
 import { createPartialGameRecord } from "@openfront/shared/SharedUtil";
 import {
   ClientMessage,
@@ -80,6 +86,7 @@ import {
 import { ListingState } from "./ListingState";
 import { BOOST_HOLD_MS } from "./LobbyBoost";
 import { friendsLookup, NameVisibility } from "./NameVisibility";
+import { assignPartyTeams } from "./PartyTeams";
 import { poolTargetFor } from "./PoolRouting";
 import { Roster } from "./Roster";
 import { SocketIngress } from "./SocketIngress";
@@ -356,6 +363,19 @@ export class GameServer {
   // grouped them. Undefined until start, and whenever not every human could
   // be pinned (computeAnonTeamPins). Never sent in lobby_info.
   private anonTeamPins?: Map<ClientID, number>;
+  // Parties the PartyRoom registered (registerParty), by partyId: their
+  // members' publicIds and until when their seats are held for them. At
+  // start every human is pinned so each party plays on one team.
+  private readonly parties = new Map<
+    string,
+    { publicIds: string[]; reservedUntil: number }
+  >();
+  // Until when each account's seat is held in this lobby. An account gets
+  // one hold per lobby: registering again (a repeated `go`, another party)
+  // never extends it, so nobody can keep seats blocked by cycling `go`s
+  // without ever joining.
+  private readonly partyHolds = new Map<string, number>();
+  private partyPins?: Map<ClientID, number>;
   private readonly deps: GameServerDeps;
   // Who may see whose real identity (anonymizeNames / pinned teams / admin
   // clan-tag reveal); shapes the per-viewer lobby roster and start message.
@@ -681,7 +701,8 @@ export class GameServer {
     if (
       !client.spectator &&
       this.gameConfig.maxPlayers &&
-      this.playerCount() >= this.gameConfig.maxPlayers
+      this.playerCount() + this.heldSeatsFor(client, Date.now()) >=
+        this.gameConfig.maxPlayers
     ) {
       this.log.debug(`cannot add client, game full`, {
         clientID: client.clientID,
@@ -1220,6 +1241,7 @@ export class GameServer {
     this.convertClanOverflowToSpectators();
     // After the overflow conversion: pins are computed on the final roster.
     this.anonTeamPins = this.computeAnonTeamPins();
+    this.partyPins = this.computePartyPins();
 
     const friendsFor = friendsLookup(this.clients.active());
 
@@ -1242,7 +1264,9 @@ export class GameServer {
         isLobbyCreator: this.lobbyCreatorID === c.clientID,
         friends: friendsFor(c),
         teamIndex:
-          this.matchmakingTeamIndex(c) ?? this.anonTeamPins?.get(c.clientID),
+          this.matchmakingTeamIndex(c) ??
+          this.partyPins?.get(c.clientID) ??
+          this.anonTeamPins?.get(c.clientID),
         card: c.card,
       })),
       tribes: this.tribes,
@@ -1301,7 +1325,11 @@ export class GameServer {
       // applies (a private Create Lobby game); elsewhere tags are blanked
       // for the clients, so there are no clans to bench, as before.
       (this.gameConfig.anonymizeNames === true &&
-        !this.anonClanTeamFixApplies())
+        !this.anonClanTeamFixApplies()) ||
+      // Party pins place every human (assignPartyTeams splits a clan that
+      // doesn't fit rather than benching it), so a party member is never
+      // benched as clan overflow.
+      this.presentParties().length > 0
     ) {
       return;
     }
@@ -1554,7 +1582,12 @@ export class GameServer {
       if (!this.passesTrustGate(client)) return;
       if (this.poolTargetForClient(client) !== null) return;
       const max = this.gameConfig.maxPlayers;
-      if (max !== undefined && this.playerCount() >= max) return;
+      if (
+        max !== undefined &&
+        this.playerCount() + this.heldSeatsFor(client, Date.now()) >= max
+      ) {
+        return;
+      }
     }
     client.spectator = spectator;
     // The lobby list is derived from this flag, so everyone's view of who is
@@ -1611,6 +1644,157 @@ export class GameServer {
       team.includes(publicId),
     );
     return idx === -1 ? undefined : idx;
+  }
+
+  // --- Parties (party spec §3) ---------------------------------------------
+
+  // Called by the PartyRoom (edge GameRoom.registerParty) right before the
+  // party's members join: refuses lobbies a party can't play together in,
+  // and holds seats for the members not yet here for PARTY_RESERVATION_MS.
+  public registerParty(
+    partyId: string,
+    publicIds: string[],
+    now: number,
+  ): RegisterPartyResult {
+    const fail = (
+      reason: Extract<RegisterPartyResult, { ok: false }>["reason"],
+    ): RegisterPartyResult => ({ ok: false, reason });
+    if (this.ended || this.hasStarted()) return fail("started");
+    if (this.gameConfig.gameType !== GameType.Public) return fail("not_public");
+    if (this.matchmakingTeams !== undefined) return fail("not_team_game");
+    if (
+      this.startsAt !== undefined &&
+      this.startsAt - now < PARTY_JOIN_MIN_LEAD_MS
+    ) {
+      return fail("starting");
+    }
+    if (this.gameConfig.gameMode !== GameMode.Team) {
+      return fail("not_team_game");
+    }
+    const members = [...new Set(publicIds)];
+    if (partyLobbyBlock(this.gameConfig, members.length) !== null) {
+      return fail("team_too_small");
+    }
+    const max = this.gameConfig.maxPlayers;
+    if (max !== undefined) {
+      const seated = this.seatedPublicIds();
+      const missing = members.filter((id) => !seated.has(id)).length;
+      const free =
+        max - this.playerCount() - this.pendingPartySeats(now, partyId);
+      if (free < missing) return fail("full");
+    }
+    // A player is in one party at a time: drop them from any other entry.
+    for (const [id, entry] of this.parties) {
+      if (id === partyId) continue;
+      entry.publicIds = entry.publicIds.filter((p) => !members.includes(p));
+      if (entry.publicIds.length === 0) this.parties.delete(id);
+    }
+    let reservedUntil = now;
+    for (const id of members) {
+      if (!this.partyHolds.has(id)) {
+        this.partyHolds.set(id, now + PARTY_RESERVATION_MS);
+      }
+      reservedUntil = Math.max(reservedUntil, this.partyHolds.get(id)!);
+    }
+    this.parties.set(partyId, { publicIds: members, reservedUntil });
+    return { ok: true };
+  }
+
+  // Seats held for party members who haven't joined yet, over unexpired
+  // holds (optionally leaving one party out).
+  public pendingPartySeats(now: number, excludePartyId?: string): number {
+    const seated = this.seatedPublicIds();
+    let held = 0;
+    for (const [id, entry] of this.parties) {
+      if (id === excludePartyId || entry.reservedUntil <= now) continue;
+      for (const publicId of entry.publicIds) {
+        const until = this.partyHolds.get(publicId) ?? entry.reservedUntil;
+        if (until > now && !seated.has(publicId)) held++;
+      }
+    }
+    return held;
+  }
+
+  public isPartyMember(publicId: string | undefined): boolean {
+    return this.partyOf(publicId) !== undefined;
+  }
+
+  private partyOf(publicId: string | undefined): string | undefined {
+    if (publicId === undefined) return undefined;
+    for (const [id, entry] of this.parties) {
+      if (entry.publicIds.includes(publicId)) return id;
+    }
+    return undefined;
+  }
+
+  // Seats a joining client must leave free for registered parties: every
+  // held seat for an outsider, the other parties' for a party member.
+  private heldSeatsFor(client: Client, now: number): number {
+    if (this.parties.size === 0) return 0;
+    return this.pendingPartySeats(now, this.partyOf(client.publicId));
+  }
+
+  private seatedPublicIds(): Set<string> {
+    const seated = new Set<string>();
+    for (const c of this.clients.players()) {
+      if (c.publicId !== undefined) seated.add(c.publicId);
+    }
+    return seated;
+  }
+
+  // The stored parties' members present among the players, keeping only
+  // parties with at least 2 of them here.
+  private presentParties(): string[][] {
+    if (
+      this.parties.size === 0 ||
+      this.gameConfig.gameMode !== GameMode.Team ||
+      this.gameConfig.playerTeams === undefined ||
+      this.gameConfig.playerTeams === HumansVsNations ||
+      this.matchmakingTeams !== undefined
+    ) {
+      return [];
+    }
+    const seated = this.seatedPublicIds();
+    const present: string[][] = [];
+    for (const entry of this.parties.values()) {
+      const here = entry.publicIds.filter((id) => seated.has(id));
+      if (here.length >= 2) present.push(here);
+    }
+    return present;
+  }
+
+  // Pins every human so each party lands on one team (assignPartyTeams), in
+  // exactly the gameStartInfo.players order. Undefined when no party of 2+
+  // is playing, or the teams can't be computed.
+  private computePartyPins(): Map<ClientID, number> | undefined {
+    const parties = this.presentParties();
+    const playerTeams = this.gameConfig.playerTeams;
+    if (
+      parties.length === 0 ||
+      playerTeams === undefined ||
+      playerTeams === HumansVsNations
+    ) {
+      return undefined;
+    }
+    const players = this.clients.players();
+    const nationCount = this.gameNationCount(players.length);
+    if (nationCount === undefined) return undefined;
+    const hideClanTags = this.gameConfig.disableClanTags === true;
+    try {
+      return assignPartyTeams(
+        players.map((c) => ({
+          clientID: c.clientID,
+          publicId: c.publicId,
+          clanTag: hideClanTags ? null : this.startClanTag(c),
+        })),
+        parties,
+        playerTeams,
+        nationCount,
+      );
+    } catch (error) {
+      this.log.warn("Could not pin party teams", { error: String(error) });
+      return undefined;
+    }
   }
 
   // The clan tag a player starts with. In clan wars it is their team's clan

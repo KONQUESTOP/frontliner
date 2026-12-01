@@ -8,6 +8,11 @@ import {
 } from "@openfront/shared/ApiSchemas";
 import { GameEnv } from "@openfront/shared/configuration/Env";
 import { EventBus } from "@openfront/shared/EventBus";
+import { rankedBlock } from "@openfront/shared/party/PartyRules";
+import {
+  PartyIdSchema,
+  type PartyTarget,
+} from "@openfront/shared/party/PartySchemas";
 import { toWireGameStartInfo } from "@openfront/shared/SharedUtil";
 import {
   GameInfo,
@@ -113,6 +118,9 @@ import {
   SendUpdateGameConfigIntentEvent,
 } from "./LobbyEvents";
 import type { MatchmakingModal, MatchmakingMode } from "./Matchmaking";
+// Homepage-safe (no game client, no lazy modals): the party socket starts with
+// the page so a member reloading rejoins, and the backdrop draws behind it.
+import "./home/HomeBackdrop";
 import {
   hideMenuChrome,
   menuChromeIsTornDown,
@@ -122,6 +130,12 @@ import { modalRouter } from "./ModalRouter";
 import { updateAccountNavButton } from "./NavAccountButton";
 import { initNavigation } from "./Navigation";
 import { capturePagePin } from "./PagePin";
+import {
+  joinPartyFromLink,
+  partyClient,
+  storedPartyId,
+} from "./party/PartyClient";
+import { partySize, partyState } from "./party/PartyState";
 import { setPurchaseAccountRefresh, watchPlayPurchases } from "./Payments";
 import { fallbackPlayerName } from "./PlayerName";
 import { updatePortalNavButton } from "./PortalAccountButton";
@@ -218,6 +232,7 @@ import {
   incrementGamesPlayed,
   presenceMapKey,
   reloadForUpdate,
+  showToast,
   translateText,
 } from "./Utils";
 import { isReplayShellHost } from "./VersionedReplay";
@@ -294,7 +309,10 @@ declare global {
     "kick-player": CustomEvent;
     toggle_game_start_timer: CustomEvent;
     "join-changed": CustomEvent;
-    "open-matchmaking": CustomEvent<{ mode?: MatchmakingMode } | undefined>;
+    "open-matchmaking": CustomEvent<
+      { mode?: MatchmakingMode; partyId?: string } | undefined
+    >;
+    "party-go": CustomEvent<{ goId: string; target: PartyTarget }>;
     "matchmaking-requeue": CustomEvent<{ mode?: MatchmakingMode } | undefined>;
     userMeResponse: CustomEvent<UserMeResponse | false>;
     "session-cleared": CustomEvent;
@@ -321,6 +339,9 @@ export interface JoinLobbyEvent {
   spectator?: boolean;
   // Host only: the play token the lobby was created under (see createLobby).
   creatorToken?: string;
+  // A public join the party room sent (its `go`), as opposed to a click. In a
+  // party of two or more only these join public lobbies; see handleJoinLobby.
+  party?: true;
 }
 
 /**
@@ -777,6 +798,9 @@ class Client {
       "matchmaking-requeue",
       this.handleMatchmakingRequeue.bind(this),
     );
+    document.addEventListener("party-go", this.handlePartyGo.bind(this));
+    // Idempotent: resumes a stored party once userMe resolves.
+    partyClient.start();
 
     const hlpModal = document.querySelector("help-modal") as HelpModal | null;
     if (!hlpModal) {
@@ -1660,6 +1684,10 @@ class Client {
         window.location.pathname + window.location.search,
       );
 
+    // A party invite link (`/?party=<id>`). Read and stripped here; the
+    // rest of the URL is handled as usual.
+    this.consumePartyLink();
+
     const alertAndStrip = (message: string) => {
       void showInGameAlert(message);
       strip();
@@ -1870,7 +1898,10 @@ class Client {
     const requeueMode = consumeRequeueUrl(window.location, (url) =>
       history.replaceState(null, "", url),
     );
-    if (requeueMode !== null) {
+    // In a party the leader starts the next queue (stripped all the same).
+    // This runs before the party socket has rejoined after the reload (the
+    // size is still 1 then), so a stored party counts as one.
+    if (requeueMode !== null && partySize() < 2 && storedPartyId() === null) {
       document.dispatchEvent(
         new CustomEvent("open-matchmaking", {
           detail: { mode: requeueMode },
@@ -1899,6 +1930,21 @@ class Client {
     // The store loads on demand (see LazyModals); until it has, there's
     // nothing to refresh.
     if (customElements.get("store-modal")) void this.storeModal?.refresh();
+  }
+
+  /**
+   * Joins the party a `?party=<id>` link names. The param is stripped either
+   * way; a malformed id is dropped silently. PartyClient confirms first when
+   * this means leaving another party of two or more, and parks the id until
+   * sign-in resolves on a fresh page load.
+   */
+  private consumePartyLink(): void {
+    const raw = new URLSearchParams(window.location.search).get("party");
+    if (raw === null) return;
+    this.consumeUrlFlag("party");
+    const parsed = PartyIdSchema.safeParse(raw);
+    if (!parsed.success) return;
+    void joinPartyFromLink(parsed.data);
   }
 
   // True (and drops it from the URL) when the URL carries ?<name>.
@@ -2034,6 +2080,17 @@ class Client {
 
   private async handleJoinLobby(event: CustomEvent<JoinLobbyEvent>) {
     const lobby = event.detail;
+    // In a party, public lobbies are joined only by following the party
+    // room's `go` (which also holds the seats): a stray public join from any
+    // other path would split the party up.
+    if (lobby?.source === "public" && partySize() >= 2 && !lobby.party) {
+      event.preventDefault();
+      if (!this.joinInFlight && this.lobbyHandle === null) {
+        this.gameModeSelector?.releaseRefusedJoin(lobby.gameID);
+      }
+      showToast(translateText("party.leader_picks"), "red");
+      return;
+    }
     if (this.usernameInput && !this.usernameInput.canPlay()) {
       event.preventDefault();
       if (!this.joinInFlight && this.lobbyHandle === null) {
@@ -2693,23 +2750,86 @@ class Client {
     }
     const mode = event.detail?.mode;
     if (mode !== undefined) {
+      // A party doesn't requeue on its own: back to the menu, where the
+      // leader picks the next game.
+      if (partySize() >= 2 || storedPartyId() !== null) {
+        window.location.href = "/";
+        return;
+      }
       window.location.href = mode === "1v1" ? "/?requeue" : `/?requeue=${mode}`;
     }
   }
 
   private handleOpenMatchmaking(
-    event: CustomEvent<{ mode?: MatchmakingMode } | undefined>,
+    event: CustomEvent<
+      { mode?: MatchmakingMode; partyId?: string } | undefined
+    >,
   ) {
     if (!this.matchmakingModal) return;
+    const mode = event.detail?.mode ?? "1v1";
+    const partyId = event.detail?.partyId;
+    // The party gate, for every way into a queue (ranked page, win modal,
+    // requeue): solo queues are closed to a party, and a party of two plays
+    // Ranked 2v2 together, which only the party room's `go` (with its id)
+    // starts.
+    const size = partySize();
+    const block = rankedBlock(mode, size);
+    if (block !== null) {
+      showToast(translateText(block.key, block.params), "red");
+      return;
+    }
+    if (size >= 2 && partyId === undefined) {
+      if (mode === "2v2" && partyState()?.isLeader === true) {
+        partyClient.go({ kind: "ranked2v2" });
+        showToast(translateText("party.queueing_2v2"), "green");
+      } else {
+        showToast(translateText("party.leader_picks"), "red");
+      }
+      return;
+    }
     whenModalLoaded("matchmaking-modal", () => {
       // A game that started while it loaded has the screen now, and the
       // game-start teardown couldn't close a modal that hadn't loaded.
       if (menuChromeIsTornDown()) return;
       // Always set the mode: dispatchers without a detail (homepage button,
-      // requeue URL) mean 1v1 and must reset a lingering selection.
-      this.matchmakingModal.mode = event.detail?.mode ?? "1v1";
+      // requeue URL) mean 1v1 and must reset a lingering selection. The
+      // party id likewise: only a party `go` carries one.
+      this.matchmakingModal.mode = mode;
+      this.matchmakingModal.partyId = partyId;
       this.matchmakingModal.open();
     });
+  }
+
+  /**
+   * The party room's `go`: every member (the leader included) follows the
+   * leader's pick. Ignored while already in a lobby, a game or a join, so a
+   * late or repeated `go` can't pull a player out of where they are.
+   */
+  private handlePartyGo(
+    event: CustomEvent<{ goId: string; target: PartyTarget }>,
+  ) {
+    const target = event.detail?.target;
+    if (target === undefined) return;
+    if (
+      this.lobbyHandle !== null ||
+      this.joinInFlight ||
+      document.body.classList.contains("in-game") ||
+      menuChromeIsTornDown()
+    ) {
+      return;
+    }
+    if (target.kind === "lobby") {
+      this.gameModeSelector?.joinLobbyById(target.gameID);
+      return;
+    }
+    const partyId = partyState()?.partyId;
+    if (partyId === undefined) return;
+    if (this.loadedMatchmakingModal()?.isOpen() === true) return;
+    document.dispatchEvent(
+      new CustomEvent("open-matchmaking", {
+        detail: { mode: "2v2", partyId },
+      }),
+    );
   }
 
   private handleKickPlayer(event: CustomEvent) {

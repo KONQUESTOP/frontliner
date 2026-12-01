@@ -7,6 +7,7 @@
 
 import {
   type GameMapType,
+  PlayerType,
   UnitType,
 } from "@openfront/engine-api/game/GameTypes";
 import {
@@ -51,7 +52,7 @@ import { readMapFile } from "../../../src/server/MapFiles";
 import { Brain } from "./brain";
 import { Calibration } from "./calib";
 import { type Logger, rand } from "./common";
-import { type BotIdentity, getToken, ROSTER } from "./identities";
+import { type BotIdentity, getToken, ROSTER_USERNAMES } from "./identities";
 import type { TargetInfo } from "./lobbies";
 
 class NodeMapLoader implements GameMapLoader {
@@ -84,7 +85,9 @@ export interface SessionResult {
     | "never_started"
     | "rejected"
     | "error"
-    | "stopped";
+    | "stopped"
+    /** --low-usage: no real person left in the lobby / game, so we left. */
+    | "no_humans";
   gameID: string;
   ticks: number;
   maxTiles: number;
@@ -112,9 +115,26 @@ const RANKED_STAY_MS = 25 * 60_000;
  */
 const PUBLIC_STAY_MS = 90 * 60_000;
 
+/**
+ * --low-usage: how long "no real person here" must hold before the bot
+ * leaves (a person whose page reloads drops out of the lobby list for a
+ * moment; in game, a closed tab is only marked disconnected after the
+ * server's 30 s ping timeout anyway).
+ */
+const NO_HUMANS_GRACE_MS = 6_000;
+
 export interface SessionOptions {
   /** A matchmade ranked game (stay until the end to vote, see above). */
   ranked?: boolean;
+  /**
+   * Low-usage mode (run.ts --low-usage): stay only while a real person (not
+   * a roster bot) is in the lobby, or alive and connected in the game, so a
+   * room never runs for bots alone; skip calibration and drop executed
+   * turns' intents to keep memory down.
+   */
+  lowUsage?: boolean;
+  /** Called once, when the server first answers with lobby_info. */
+  onJoined?: () => void;
 }
 
 export class GameSession {
@@ -141,6 +161,10 @@ export class GameSession {
   private leaveTimer: NodeJS.Timeout | null = null;
   private leaveAt = Infinity;
   private desyncs = 0;
+  /** --low-usage: since when no real person has been here (0 = one is). */
+  private noHumansSince = 0;
+  /** --low-usage: real people in the latest lobby_info (null = none yet). */
+  private lobbyHumans: number | null = null;
 
   constructor(
     private readonly id: BotIdentity,
@@ -163,6 +187,10 @@ export class GameSession {
     );
     const stopPoll = setInterval(() => {
       if (this.shouldStop()) this.finish("stopped");
+      // Lobby: lobby_info comes every second; nobody real in it -> leave.
+      if (this.opts.lowUsage && !this.started && this.lobbyHumans !== null) {
+        this.checkHumans(this.lobbyHumans, "lobby");
+      }
     }, 1000);
     return p.finally(() => {
       clearTimeout(giveUp);
@@ -301,12 +329,22 @@ export class GameSession {
   private onMessage(msg: ServerMessage): void {
     switch (msg.type) {
       case "lobby_info":
+        if (this.opts.lowUsage) {
+          this.lobbyHumans = (msg.lobby.clients ?? []).filter(
+            (c) =>
+              c.clientID !== msg.myClientID &&
+              !c.spectator &&
+              !ROSTER_USERNAMES.has(c.username),
+          ).length;
+        }
         if (this.clientID === null) {
           this.log("info", "in lobby", {
             gameID: this.gameID,
             players: msg.lobby.clients?.length ?? 0,
+            humans: this.lobbyHumans ?? undefined,
             map: msg.lobby.gameConfig?.gameMap,
           });
+          this.opts.onJoined?.();
         }
         this.clientID = msg.myClientID;
         return;
@@ -381,6 +419,21 @@ export class GameSession {
         catchUpTurns: msg.turns.length,
       });
       this.runnerLoading = this.createRunner(info);
+      // --low-usage: the game started without a single real person (they
+      // left the lobby in its last seconds). Don't sit through the spawn
+      // phase for nobody: leave now, the room has no one to show it to.
+      if (
+        this.opts.lowUsage &&
+        !info.players.some(
+          (p) =>
+            p.clientID !== this.clientID && !ROSTER_USERNAMES.has(p.username),
+        )
+      ) {
+        this.log("info", "game started without real players; leaving", {
+          gameID: this.gameID,
+        });
+        this.leaveSoon("no_humans", rand(1_000, 3_000));
+      }
     }
     this.scheduleDrain();
   }
@@ -412,13 +465,17 @@ export class GameSession {
         this.clientID!,
         this.log,
         (i) => this.sendIntent(i),
-        new Set(ROSTER.map((r) => r.username)),
+        ROSTER_USERNAMES,
       );
-      this.calib = new Calibration(
-        this.runner.game,
-        () => this.myPlayer(),
-        this.log,
-      );
+      // Calibration keeps per-player attack sets for the whole game; the
+      // low-usage bots don't need its numbers.
+      if (!this.opts.lowUsage) {
+        this.calib = new Calibration(
+          this.runner.game,
+          () => this.myPlayer(),
+          this.log,
+        );
+      }
     } catch (e) {
       this.finish("error", `engine init: ${String(e)}`);
     }
@@ -451,8 +508,15 @@ export class GameSession {
     if (gr === null || this.done) return;
     let ran = 0;
     while (ran < TICKS_PER_SLICE && this.pending.length > 0) {
-      gr.addTurn(this.pending.shift()!);
-      if (!gr.executeNextTick(this.pending.length) || this.done) break;
+      const turn = this.pending.shift()!;
+      gr.addTurn(turn);
+      const ok = gr.executeNextTick(this.pending.length);
+      // The runner keeps every Turn it was given; once executed, only the
+      // count matters (pendingTurns), so drop the intents it no longer reads.
+      if (ok && this.opts.lowUsage && turn.intents.length > 0) {
+        (turn as { intents: Turn["intents"] }).intents = [];
+      }
+      if (!ok || this.done) break;
       ran++;
     }
     if (this.done) return;
@@ -530,6 +594,12 @@ export class GameSession {
         this.leaveSoon("eliminated", rand(3_000, 8_000));
       }
     }
+    // Not in the spawn phase: a person's player only exists once they pick
+    // a spawn, and leaving then would just look like a no-show.
+    if (this.opts.lowUsage) {
+      if (game.inSpawnPhase()) this.noHumansSince = 0;
+      else this.checkHumans(this.realPeopleInGame(), "game");
+    }
     try {
       this.calib?.tick();
     } catch (e) {
@@ -547,6 +617,7 @@ export class GameSession {
         cities: me.unitCount(UnitType.City),
         rank: this.rank(),
         desyncs: this.desyncs,
+        rssMB: Math.round(process.memoryUsage().rss / 2 ** 20),
       });
     }
     if (
@@ -560,6 +631,65 @@ export class GameSession {
         this.log("warn", "brain error", { err: String(e) });
       }
     }
+  }
+
+  /**
+   * Real people still playing (after the spawn phase): human players that
+   * are not a roster bot (nor us), alive and connected.
+   */
+  private realPeopleInGame(): number {
+    const game = this.runner!.game;
+    let n = 0;
+    for (const p of game.allPlayers()) {
+      if (p.type() !== PlayerType.Human) continue;
+      if (p.clientID() === this.clientID) continue;
+      if (ROSTER_USERNAMES.has(p.name())) continue;
+      if (p.isDisconnected() || !p.isAlive()) continue;
+      n++;
+    }
+    return n;
+  }
+
+  /** --low-usage: leave once nobody real has been here for the grace. */
+  private checkHumans(humans: number, where: "lobby" | "game"): void {
+    if (this.done) return;
+    if (humans > 0) {
+      this.noHumansSince = 0;
+      return;
+    }
+    const now = Date.now();
+    if (this.noHumansSince === 0) {
+      this.noHumansSince = now;
+      return;
+    }
+    if (now - this.noHumansSince < NO_HUMANS_GRACE_MS) return;
+    if (where === "lobby") {
+      this.log("info", "no real players in the lobby; leaving", {
+        gameID: this.gameID,
+      });
+      this.finish("no_humans", "lobby without people");
+      return;
+    }
+    // In game: like a person, a few seconds later (the end screen, a sigh).
+    if (this.leaveAt - now <= 15_000) return;
+    this.log("info", "no real players alive and connected; leaving", {
+      gameID: this.gameID,
+      tick: this.runner?.game.ticks(),
+      // The people who were here, as this bot's engine sees them.
+      people: this.runner?.game
+        .allPlayers()
+        .filter(
+          (p) =>
+            p.type() === PlayerType.Human &&
+            p.clientID() !== this.clientID &&
+            !ROSTER_USERNAMES.has(p.name()),
+        )
+        .map(
+          (p) =>
+            `${p.name()}${p.isAlive() ? "" : "(dead)"}${p.isDisconnected() ? "(disconnected)" : ""}`,
+        ),
+    });
+    this.leaveSoon("no_humans", rand(3_000, 10_000));
   }
 
   private rank(): string {

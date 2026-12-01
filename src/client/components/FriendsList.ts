@@ -1,25 +1,26 @@
-import type { FriendEntry } from "@openfront/shared/ApiSchemas";
-import { html, LitElement, TemplateResult } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
 import {
-  acceptFriendRequest,
-  deleteFriendRequest,
-  fetchFriendRequests,
-  fetchFriends,
-  FRIEND_REQUESTS_UPDATED_EVENT,
-  type FriendRequestsSnapshot,
-  nextFriendRequestsSeq,
-  publishFriendRequests,
-  removeFriend,
-  sendFriendRequest,
-} from "../FriendsApi";
+  type FriendCandidate,
+  FRIENDS_MAX,
+  type FriendRequestView,
+  type FriendView,
+} from "@openfront/shared/friends/FriendsSchemas";
+import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { repeat } from "lit/directives/repeat.js";
+import {
+  FRIENDS_CHANGED_EVENT,
+  type FriendsSnapshot,
+} from "../friends/FriendsContract";
+import { onlineCount } from "../friends/FriendsReducer";
+import { type AddResult, friendsStore } from "../friends/FriendsStore";
 import { showInGameConfirm } from "../InGameModal";
-import { userMeGeneration } from "../UserMeBroadcast";
 import { parsePlayerProfilePath } from "../utilities/PlayerProfileUrl";
 import { showToast, translateText } from "../Utils";
 import { playerNameLink } from "./ui/PlayerNameLink";
 
-const PAGE_LIMIT = 20;
+// Account -> Friends tab. Reads FriendsStore (the same state as the Friends
+// panel in the front-page scene and the nav bell), so an action here shows
+// everywhere at once and live presence comes for free.
 
 /**
  * Accept a pasted profile share link (`…/player/abc12345`, or the older
@@ -51,6 +52,12 @@ export function extractPublicIdFromUrl(input: string): string {
   return publicId;
 }
 
+const STATUS_KEY = {
+  online: "friends.status_online",
+  in_game: "friends.status_in_game",
+  offline: "friends.status_offline",
+} as const;
+
 @customElement("friends-list")
 export class FriendsList extends LitElement {
   createRenderRoot() {
@@ -59,496 +66,387 @@ export class FriendsList extends LitElement {
 
   @property({ type: String }) myPublicId = "";
 
-  @state() private loading = true;
-  @state() private actionPending = false;
-  @state() private friends: FriendEntry[] = [];
-  @state() private friendsTotal = 0;
-  @state() private friendsPage = 0;
-  @state() private incoming: FriendEntry[] = [];
-  @state() private outgoing: FriendEntry[] = [];
+  @state() private snap: FriendsSnapshot = friendsStore.snapshot();
   @state() private addInput = "";
-
-  // Seq of the snapshot on screen; see nextFriendRequestsSeq. The tab's own
-  // fetches and edits reach it through the event, like the nav poller's do.
-  private requestsSeq = 0;
+  @state() private adding = false;
+  @state() private candidates: FriendCandidate[] | null = null;
+  @state() private busy = new Set<string>();
 
   connectedCallback(): void {
     super.connectedCallback();
-    document.addEventListener(
-      FRIEND_REQUESTS_UPDATED_EVENT,
-      this.handleRequestsUpdated,
-    );
-    void this.loadAll();
+    friendsStore.start();
+    document.addEventListener(FRIENDS_CHANGED_EVENT, this.sync);
+    this.sync();
   }
 
   disconnectedCallback(): void {
-    document.removeEventListener(
-      FRIEND_REQUESTS_UPDATED_EVENT,
-      this.handleRequestsUpdated,
-    );
+    document.removeEventListener(FRIENDS_CHANGED_EVENT, this.sync);
     super.disconnectedCallback();
   }
 
-  private handleRequestsUpdated = (event: Event): void => {
-    const snapshot = (event as CustomEvent<FriendRequestsSnapshot>).detail;
-    // Keep the highest seq: an older fetch resolving late must not put a
-    // resolved request back on screen.
-    if (snapshot.seq <= this.requestsSeq) return;
-    this.requestsSeq = snapshot.seq;
-    this.incoming = snapshot.incoming;
-    this.outgoing = snapshot.outgoing;
+  private sync = (): void => {
+    this.snap = friendsStore.snapshot();
   };
 
-  private async loadAll(): Promise<void> {
-    this.loading = true;
-    try {
-      const generation = userMeGeneration();
-      const seq = nextFriendRequestsSeq();
-      const [requests, firstPage] = await Promise.all([
-        fetchFriendRequests(),
-        fetchFriends(1, PAGE_LIMIT),
-      ]);
-      if (await this.resyncIfAccountChanged(generation)) return;
-      // handleRequestsUpdated applies this synchronously, unless a newer
-      // snapshot (the nav poller's, or an edit in this tab) is already shown.
-      if (requests) publishFriendRequests(requests, seq);
-      if (firstPage) {
-        this.friends = firstPage.results;
-        this.friendsTotal = firstPage.total;
-        this.friendsPage = firstPage.page;
-      }
-    } finally {
-      this.loading = false;
-    }
-  }
-
-  /**
-   * Auth was re-resolved while a request was in flight: a login, an account
-   * switch, a logout, or a same-account refresh after a purchase. The response
-   * may belong to the previous account, and publishing it would put that
-   * account's requests on this one's bell (the nav poller cannot tell the
-   * snapshots apart), so drop it and reload for the account signed in now.
-   * Returns true when it did, so the caller skips its own update.
-   */
-  private async resyncIfAccountChanged(generation: number): Promise<boolean> {
-    if (generation === userMeGeneration()) return false;
-    await this.loadAll();
-    return true;
-  }
-
-  private async loadMore(): Promise<void> {
-    if (this.actionPending) return;
-    this.actionPending = true;
-    try {
-      const next = await fetchFriends(this.friendsPage + 1, PAGE_LIMIT);
-      if (!next) {
-        showToast(translateText("friends.load_failed"), "red");
+  private toastFor(r: AddResult): void {
+    switch (r.kind) {
+      case "requested":
+        showToast(
+          translateText("friends.request_sent_to", { name: r.name }),
+          "green",
+        );
         return;
-      }
-      this.friends = [...this.friends, ...next.results];
-      this.friendsPage = next.page;
-      this.friendsTotal = next.total;
-    } finally {
-      this.actionPending = false;
+      case "accepted":
+        showToast(
+          translateText("friends.now_friends", { name: r.name }),
+          "green",
+        );
+        return;
+      case "ambiguous":
+        return;
+      case "error":
+        showToast(
+          r.code === "generic"
+            ? translateText("friends.err_generic")
+            : translateText(`friends.err_${r.code}`, {
+                name: r.name,
+                max: FRIENDS_MAX,
+              }),
+          "red",
+        );
     }
-  }
-
-  // Re-fetch every currently-loaded page from page 1. Server pagination is
-  // offset-based, so any insert/delete shifts later pages — leaving the local
-  // cache divergent from the server. Call this after add/remove to resync.
-  private async refreshFriends(): Promise<void> {
-    const targetPages = Math.max(1, this.friendsPage);
-    const accumulated: FriendEntry[] = [];
-    let total = this.friendsTotal;
-    let lastPage = 0;
-    for (let p = 1; p <= targetPages; p++) {
-      const data = await fetchFriends(p, PAGE_LIMIT);
-      if (!data) return;
-      accumulated.push(...data.results);
-      total = data.total;
-      lastPage = data.page;
-      if (data.results.length < PAGE_LIMIT) break;
-    }
-    this.friends = accumulated;
-    this.friendsTotal = total;
-    this.friendsPage = lastPage;
   }
 
   private async handleSend(): Promise<void> {
-    // Names render as `wonder #5005` — with a non-breaking space (see
-    // usernameText) that survives a copy-paste — but resolve on the stored
-    // `wonder.5005` form, so accept either. `\s` covers the nbsp. Public ids
-    // never contain "#".
-    const target = extractPublicIdFromUrl(this.addInput.trim())
-      .trim()
-      .replace(/\s*#\s*/g, ".");
-    if (!target) return;
-    if (target === this.myPublicId) {
+    const raw = this.addInput.trim();
+    if (raw === "" || this.adding) return;
+    // A pasted profile link names the player by id; anything else is a name.
+    const fromLink = extractPublicIdFromUrl(raw);
+    if (fromLink === this.myPublicId) {
       showToast(translateText("friends.cannot_friend_self"), "red");
       return;
     }
-    if (this.actionPending) return;
-    this.actionPending = true;
+    this.adding = true;
+    this.candidates = null;
     try {
-      const result = await sendFriendRequest(target);
-      if (typeof result === "string") {
-        showToast(translateText(this.errorKey(result)), "red");
-        return;
-      }
-      this.addInput = "";
-      if (result.status === "accepted") {
-        showToast(translateText("friends.request_auto_accepted"), "green");
-        await this.loadAll();
-      } else {
-        showToast(translateText("friends.request_sent"), "green");
-        // Refetch rather than inserting the raw input: the target may have
-        // been typed as a username, and the server-returned entry carries
-        // the real publicId + account username.
-        // If the refetch fails the list is just stale until the next load —
-        // never insert `target`, which may not be a publicId.
-        const generation = userMeGeneration();
-        const seq = nextFriendRequestsSeq();
-        const requests = await fetchFriendRequests();
-        if (await this.resyncIfAccountChanged(generation)) return;
-        if (requests) publishFriendRequests(requests, seq);
-      }
-    } finally {
-      this.actionPending = false;
-    }
-  }
-
-  private async handleAccept(publicId: string): Promise<void> {
-    if (this.actionPending) return;
-    this.actionPending = true;
-    try {
-      const generation = userMeGeneration();
-      const result = await acceptFriendRequest(publicId);
-      if (await this.resyncIfAccountChanged(generation)) return;
-      if (result !== true) {
-        showToast(translateText(this.errorKey(result)), "red");
-        return;
-      }
-      this.incoming = this.incoming.filter((r) => r.publicId !== publicId);
-      publishFriendRequests(
-        { incoming: this.incoming, outgoing: this.outgoing },
-        nextFriendRequestsSeq(),
+      let r = await friendsStore.add(
+        fromLink !== raw ? { publicId: fromLink } : raw,
       );
-      this.friends = [
-        { publicId, createdAt: new Date().toISOString() },
-        ...this.friends,
-      ];
-      this.friendsTotal++;
-      showToast(translateText("friends.request_accepted"), "green");
-      await this.refreshFriends();
+      // The box also takes a bare player ID: no such name, try it as one.
+      if (
+        r.kind === "error" &&
+        r.code === "not_found" &&
+        fromLink === raw &&
+        /^[A-Za-z0-9_-]{6,32}$/.test(raw)
+      ) {
+        const byId = await friendsStore.add({ publicId: raw });
+        if (byId.kind !== "error" || byId.code !== "not_found") r = byId;
+      }
+      if (r.kind === "ambiguous") this.candidates = r.candidates;
+      else if (r.kind !== "error") this.addInput = "";
+      this.toastFor(r);
     } finally {
-      this.actionPending = false;
+      this.adding = false;
     }
   }
 
-  private async handleDenyOrWithdraw(
-    publicId: string,
-    direction: "incoming" | "outgoing",
-  ): Promise<void> {
-    if (this.actionPending) return;
-    this.actionPending = true;
+  private async pick(c: FriendCandidate): Promise<void> {
+    if (this.adding) return;
+    this.adding = true;
     try {
-      const generation = userMeGeneration();
-      const result = await deleteFriendRequest(publicId);
-      if (await this.resyncIfAccountChanged(generation)) return;
-      if (result !== true) {
-        showToast(translateText(this.errorKey(result)), "red");
-        return;
-      }
-      if (direction === "incoming") {
-        this.incoming = this.incoming.filter((r) => r.publicId !== publicId);
-        publishFriendRequests(
-          { incoming: this.incoming, outgoing: this.outgoing },
-          nextFriendRequestsSeq(),
-        );
-        showToast(translateText("friends.request_denied"), "green");
-      } else {
-        this.outgoing = this.outgoing.filter((r) => r.publicId !== publicId);
-        publishFriendRequests(
-          { incoming: this.incoming, outgoing: this.outgoing },
-          nextFriendRequestsSeq(),
-        );
-        showToast(translateText("friends.request_withdrawn"), "green");
-      }
+      const r = await friendsStore.add({
+        publicId: c.publicId,
+        username: c.username,
+      });
+      this.candidates = null;
+      if (r.kind !== "error") this.addInput = "";
+      this.toastFor(r);
     } finally {
-      this.actionPending = false;
+      this.adding = false;
     }
   }
 
-  private async handleRemove(publicId: string): Promise<void> {
-    if (this.actionPending) return;
+  private async run(
+    id: string,
+    fn: () => Promise<boolean>,
+    okKey: string,
+  ): Promise<void> {
+    if (this.busy.has(id)) return;
+    this.busy = new Set(this.busy).add(id);
+    try {
+      const ok = await fn();
+      showToast(
+        translateText(ok ? okKey : "friends.err_generic"),
+        ok ? "green" : "red",
+      );
+    } finally {
+      const next = new Set(this.busy);
+      next.delete(id);
+      this.busy = next;
+    }
+  }
+
+  private async handleRemove(f: FriendView): Promise<void> {
     const confirmed = await showInGameConfirm(
-      translateText("friends.confirm_remove", { publicId }),
+      translateText("friends.remove_named_confirm", { name: f.username }),
     );
     if (!confirmed) return;
-    this.actionPending = true;
-    try {
-      const result = await removeFriend(publicId);
-      if (result !== true) {
-        showToast(translateText(this.errorKey(result)), "red");
-        return;
-      }
-      this.friends = this.friends.filter((f) => f.publicId !== publicId);
-      this.friendsTotal = Math.max(0, this.friendsTotal - 1);
-      showToast(translateText("friends.friend_removed"), "green");
-      await this.refreshFriends();
-    } finally {
-      this.actionPending = false;
-    }
+    await this.run(
+      f.publicId,
+      () => friendsStore.remove(f.publicId),
+      "friends.friend_removed",
+    );
   }
 
-  private errorKey(err: string): string {
-    switch (err) {
-      case "not_found":
-        return "friends.error_not_found";
-      case "conflict":
-        return "friends.error_conflict";
-      case "bad_request":
-        return "friends.error_bad_request";
-      default:
-        return "common.error_generic";
-    }
-  }
-
-  private formatDate(iso: string): string {
-    return new Date(iso).toLocaleDateString();
+  private formatDate(ms: number): string {
+    return new Date(ms).toLocaleDateString();
   }
 
   render(): TemplateResult {
-    if (this.loading) {
+    if (!this.snap.loaded) {
       return html`
         <div class="flex items-center justify-center p-12">
           <div
-            class="w-10 h-10 border-4 border-blue-500/30 border-t-blue-500 rounded-full animate-spin"
+            class="h-8 w-8 animate-spin rounded-full border-2 border-white/15 border-t-sky-400"
           ></div>
         </div>
       `;
     }
-
     return html`
-      <div class="flex flex-col gap-6">
-        ${this.renderTeamInfo()} ${this.renderAddSection()}
-        ${this.renderRequestsSection()} ${this.renderFriendsSection()}
-      </div>
-    `;
-  }
-
-  private renderTeamInfo(): TemplateResult {
-    return html`
-      <div
-        class="bg-blue-500/10 border border-blue-500/30 rounded-xl p-3 flex items-center gap-3"
-      >
-        <span class="text-blue-400 text-lg shrink-0">🛡️</span>
-        <p class="text-sm text-white/80">
-          ${translateText("friends.team_info")}
-        </p>
+      <div class="friends-tab flex flex-col gap-5">
+        ${this.renderAddSection()} ${this.renderRequestsSection()}
+        ${this.renderFriendsSection()}
       </div>
     `;
   }
 
   private renderAddSection(): TemplateResult {
     return html`
-      <div class="bg-white/5 rounded-xl border border-white/10 p-6">
-        <h3 class="text-lg font-bold text-white mb-4 flex items-center gap-2">
-          <span class="text-blue-400">➕</span>
-          ${translateText("friends.add_friend")}
-        </h3>
-        <div class="flex flex-col sm:flex-row gap-3">
+      <section class="ft-block">
+        <header class="ft-head">
+          <h3>${translateText("friends.add_friend")}</h3>
+          <span class="ft-sub">${translateText("friends.team_info")}</span>
+        </header>
+        <form
+          class="flex flex-col gap-2 sm:flex-row"
+          @submit=${(e: Event) => {
+            e.preventDefault();
+            void this.handleSend();
+          }}
+        >
           <input
             type="text"
             .value=${this.addInput}
-            @input=${(e: Event) =>
-              (this.addInput = extractPublicIdFromUrl(
-                (e.target as HTMLInputElement).value,
-              ))}
-            @keydown=${(e: KeyboardEvent) => {
-              if (e.key === "Enter") void this.handleSend();
+            @input=${(e: Event) => {
+              this.addInput = (e.target as HTMLInputElement).value;
+              this.candidates = null;
             }}
-            class="flex-1 px-4 py-2 bg-white/5 border border-white/10 rounded-lg text-white placeholder-white/30 focus:outline-none focus:ring-2 focus:ring-malibu-blue/50 focus:border-malibu-blue/50 transition-all font-mono text-sm"
+            class="ft-input flex-1"
             placeholder=${translateText("friends.public_id_placeholder")}
+            aria-label=${translateText("friends.public_id_placeholder")}
             maxlength="200"
-            ?disabled=${this.actionPending}
+            autocomplete="off"
+            spellcheck="false"
           />
           <button
-            @click=${() => void this.handleSend()}
-            ?disabled=${this.actionPending || this.addInput.trim().length === 0}
-            class="px-4 py-2 text-sm font-bold text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors disabled:opacity-50 disabled:pointer-events-none"
+            type="submit"
+            class="ft-btn ft-btn-primary"
+            ?disabled=${this.adding || this.addInput.trim().length === 0}
           >
             ${translateText("friends.send_request")}
           </button>
-        </div>
-      </div>
+        </form>
+        ${
+          this.candidates !== null
+            ? html`<div class="ft-pick">
+                <div class="ft-sub">
+                  ${translateText("friends.ambiguous", {
+                    name: this.addInput.trim(),
+                  })}
+                </div>
+                ${this.candidates.map(
+                  (c) =>
+                    html`<button
+                      class="ft-row ft-row-btn"
+                      ?disabled=${this.adding}
+                      @click=${() => void this.pick(c)}
+                    >
+                      <span class="ft-name">${c.username}</span>
+                      ${
+                        c.clanTag !== null
+                          ? html`<span class="ft-meta">[${c.clanTag}]</span>`
+                          : nothing
+                      }
+                      <span class="ft-meta ml-auto"
+                        >${translateText("friends.add_button")}</span
+                      >
+                    </button>`,
+                )}
+              </div>`
+            : nothing
+        }
+      </section>
     `;
   }
 
-  private renderRequestsSection(): TemplateResult | "" {
-    if (this.incoming.length === 0 && this.outgoing.length === 0) return "";
+  private renderRequestsSection(): TemplateResult | typeof nothing {
+    const { incoming, outgoing } = this.snap;
+    if (incoming.length === 0 && outgoing.length === 0) return nothing;
     return html`
-      <div class="bg-white/5 rounded-xl border border-white/10 p-6">
-        <h3 class="text-lg font-bold text-white mb-4 flex items-center gap-2">
-          <span class="text-blue-400">✉️</span>
-          ${translateText("friends.pending_requests")}
-        </h3>
+      <section class="ft-block">
+        <header class="ft-head">
+          <h3>${translateText("friends.pending_requests")}</h3>
+        </header>
         ${
-          this.incoming.length > 0
-            ? html`
-                <div
-                  class="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-2"
-                >
+          incoming.length > 0
+            ? html`<div class="ft-label">
                   ${translateText("friends.incoming")}
+                  <span class="tabular-nums">${incoming.length}</span>
                 </div>
-                <div class="space-y-2 mb-4">
-                  ${this.incoming.map((r) =>
-                    this.renderRequestRow(r, "incoming"),
+                <div class="ft-rows">
+                  ${repeat(
+                    incoming,
+                    (r) => r.publicId,
+                    (r) => this.renderRequestRow(r, "incoming"),
                   )}
-                </div>
-              `
-            : ""
+                </div>`
+            : nothing
         }
         ${
-          this.outgoing.length > 0
-            ? html`
-                <div
-                  class="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-2"
-                >
+          outgoing.length > 0
+            ? html`<div class="ft-label">
                   ${translateText("friends.outgoing")}
+                  <span class="tabular-nums">${outgoing.length}</span>
                 </div>
-                <div class="space-y-2">
-                  ${this.outgoing.map((r) =>
-                    this.renderRequestRow(r, "outgoing"),
+                <div class="ft-rows">
+                  ${repeat(
+                    outgoing,
+                    (r) => r.publicId,
+                    (r) => this.renderRequestRow(r, "outgoing"),
                   )}
-                </div>
-              `
-            : ""
+                </div>`
+            : nothing
         }
-      </div>
+      </section>
     `;
   }
 
   private renderRequestRow(
-    entry: FriendEntry,
+    r: FriendRequestView,
     direction: "incoming" | "outgoing",
   ): TemplateResult {
+    const busy = this.busy.has(r.publicId);
     return html`
-      <div
-        class="flex items-center gap-3 bg-white/5 rounded-lg border border-white/10 p-3"
-      >
-        <div class="flex-1 min-w-0">
-          ${playerNameLink(this, entry.username, entry.publicId)}
-          <div class="text-white/30 text-[10px] mt-0.5">
-            ${this.formatDate(entry.createdAt)}
-          </div>
+      <div class="ft-row">
+        <div class="min-w-0 flex-1">
+          ${playerNameLink(this, r.username, r.publicId)}
         </div>
-        <div class="flex items-center gap-2 shrink-0">
-          ${
-            direction === "incoming"
-              ? html`
-                  <button
-                    @click=${() => void this.handleAccept(entry.publicId)}
-                    ?disabled=${this.actionPending}
-                    class="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-lg bg-green-500/20 text-green-400 border border-green-500/30 hover:bg-green-500/30 transition-all disabled:opacity-50 disabled:pointer-events-none"
-                  >
-                    ${translateText("friends.accept")}
-                  </button>
-                  <button
-                    @click=${() =>
-                      void this.handleDenyOrWithdraw(
-                        entry.publicId,
-                        "incoming",
-                      )}
-                    ?disabled=${this.actionPending}
-                    class="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-lg bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500/30 transition-all disabled:opacity-50 disabled:pointer-events-none"
-                  >
-                    ${translateText("friends.deny")}
-                  </button>
-                `
-              : html`
-                  <button
-                    @click=${() =>
-                      void this.handleDenyOrWithdraw(
-                        entry.publicId,
-                        "outgoing",
-                      )}
-                    ?disabled=${this.actionPending}
-                    class="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-lg bg-white/10 text-white/70 border border-white/10 hover:bg-white/20 transition-all disabled:opacity-50 disabled:pointer-events-none"
-                  >
-                    ${translateText("friends.withdraw")}
-                  </button>
-                `
-          }
-        </div>
+        <span class="ft-meta tabular-nums">${this.formatDate(r.at)}</span>
+        ${
+          direction === "incoming"
+            ? html`
+                <button
+                  class="ft-btn ft-btn-ok"
+                  ?disabled=${busy}
+                  @click=${() =>
+                    void this.run(
+                      r.publicId,
+                      () => friendsStore.accept(r.publicId),
+                      "friends.request_accepted",
+                    )}
+                >
+                  ${translateText("friends.accept")}
+                </button>
+                <button
+                  class="ft-btn"
+                  ?disabled=${busy}
+                  @click=${() =>
+                    void this.run(
+                      r.publicId,
+                      () => friendsStore.decline(r.publicId),
+                      "friends.request_denied",
+                    )}
+                >
+                  ${translateText("friends.deny")}
+                </button>
+              `
+            : html`
+                <button
+                  class="ft-btn"
+                  ?disabled=${busy}
+                  @click=${() =>
+                    void this.run(
+                      r.publicId,
+                      () => friendsStore.withdraw(r.publicId),
+                      "friends.request_withdrawn",
+                    )}
+                >
+                  ${translateText("friends.withdraw")}
+                </button>
+              `
+        }
       </div>
     `;
   }
 
   private renderFriendsSection(): TemplateResult {
-    if (this.friendsTotal === 0) {
-      return html`
-        <div
-          class="bg-white/5 rounded-xl border border-white/10 p-12 flex flex-col items-center justify-center text-center"
-        >
-          <div class="text-4xl mb-3">👥</div>
-          <p class="text-white/60 text-sm">
-            ${translateText("friends.no_friends")}
-          </p>
-        </div>
-      `;
-    }
-    const hasMore = this.friends.length < this.friendsTotal;
+    const friends = this.snap.friends;
     return html`
-      <div class="bg-white/5 rounded-xl border border-white/10 p-6">
-        <h3 class="text-lg font-bold text-white mb-4 flex items-center gap-2">
-          <span class="text-blue-400">👥</span>
-          ${translateText("friends.your_friends")}
-          <span class="text-xs text-white/40 font-medium">
-            (${this.friendsTotal})
-          </span>
-        </h3>
-        <div class="space-y-2">
-          ${this.friends.map(
-            (f) => html`
-              <div
-                class="flex items-center gap-3 bg-white/5 rounded-lg border border-white/10 p-3"
-              >
-                <div class="flex-1 min-w-0">
-                  ${playerNameLink(this, f.username, f.publicId)}
-                  <div class="text-white/30 text-[10px] mt-0.5">
-                    ${translateText("friends.friends_since", {
-                      date: this.formatDate(f.createdAt),
-                    })}
-                  </div>
-                </div>
-                <button
-                  @click=${() => void this.handleRemove(f.publicId)}
-                  ?disabled=${this.actionPending}
-                  class="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-lg bg-red-500/20 text-red-400 border border-red-500/30 hover:bg-red-500/30 transition-all disabled:opacity-50 disabled:pointer-events-none shrink-0"
-                >
-                  ${translateText("friends.remove")}
-                </button>
-              </div>
-            `,
-          )}
-        </div>
+      <section class="ft-block">
+        <header class="ft-head">
+          <h3>
+            ${translateText("friends.your_friends")}
+            <span class="ft-count tabular-nums">${friends.length}</span>
+          </h3>
+          ${
+            friends.length > 0
+              ? html`<span class="ft-sub ft-online"
+                  >${translateText("friends.online_count", {
+                    count: onlineCount(this.snap),
+                  })}</span
+                >`
+              : nothing
+          }
+        </header>
         ${
-          hasMore
-            ? html`
-                <div class="flex justify-center mt-4">
-                  <button
-                    @click=${() => void this.loadMore()}
-                    ?disabled=${this.actionPending}
-                    class="px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-lg bg-white/10 text-white/80 border border-white/10 hover:bg-white/20 transition-all disabled:opacity-50 disabled:pointer-events-none"
-                  >
-                    ${translateText("friends.load_more")}
-                  </button>
+          friends.length === 0
+            ? html`<div class="ft-empty">
+                <div class="font-semibold text-white/80">
+                  ${translateText("friends.empty_title")}
                 </div>
-              `
-            : ""
+                <p>${translateText("friends.empty_hint")}</p>
+              </div>`
+            : html`<div class="ft-rows">
+                ${repeat(
+                  friends,
+                  (f) => f.publicId,
+                  (f) => html`
+                    <div class="ft-row is-${f.presence}">
+                      <span class="ft-dot" aria-hidden="true"></span>
+                      <div class="min-w-0 flex-1">
+                        ${playerNameLink(this, f.username, f.publicId)}
+                      </div>
+                      <span class="ft-status"
+                        >${translateText(STATUS_KEY[f.presence])}</span
+                      >
+                      <span class="ft-meta tabular-nums hidden sm:inline"
+                        >${translateText("friends.friends_since", {
+                          date: this.formatDate(f.since),
+                        })}</span
+                      >
+                      <button
+                        class="ft-btn ft-btn-danger"
+                        ?disabled=${this.busy.has(f.publicId)}
+                        @click=${() => void this.handleRemove(f)}
+                      >
+                        ${translateText("friends.remove")}
+                      </button>
+                    </div>
+                  `,
+                )}
+              </div>`
         }
-      </div>
+      </section>
     `;
   }
 }

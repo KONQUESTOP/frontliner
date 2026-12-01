@@ -57,8 +57,16 @@ import { edgeLog, edgePlaylist, newGameId } from "../game/runtime";
 /** Lobbies advertised per scheduled type: the one counting down + the next three (owner: 4 per mode, the homepage mode view shows all four). */
 export const QUEUED_LOBBIES_PER_TYPE = 4;
 /** Countdown a lobby gets when it reaches the front (ServerEnv.gameCreationRate). */
-export function lobbyCountdownMs(env: Pick<Env, "GAME_ENV">): number {
-  return env.GAME_ENV === "dev" ? 5_000 : 2 * 60 * 1000;
+export function lobbyCountdownMs(
+  env: Pick<Env, "GAME_ENV" | "DEV_LOBBY_COUNTDOWN_MS">,
+): number {
+  if (env.GAME_ENV !== "dev") return 2 * 60 * 1000;
+  // Local only (edge/.dev.vars): parties refuse a lobby that starts within
+  // PARTY_JOIN_MIN_LEAD_MS, so testing them needs more than the 5 s default.
+  const override = Number(env.DEV_LOBBY_COUNTDOWN_MS);
+  return Number.isInteger(override) && override >= 1_000 && override <= 600_000
+    ? override
+    : 5_000;
 }
 /**
  * The free plan's 100k DO requests a day; new public lobbies stop at 80%

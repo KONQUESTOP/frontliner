@@ -23,6 +23,10 @@ import {
 } from "@openfront/engine-api/Schemas";
 import { CloseCode, CloseReason } from "@openfront/shared/CloseCodes";
 import { GameEnv } from "@openfront/shared/configuration/Env";
+import type {
+  RegisterPartyParams,
+  RegisterPartyResult,
+} from "@openfront/shared/party/PartyContract";
 import { replacer } from "@openfront/shared/SharedUtil";
 import {
   type GameInfo,
@@ -346,6 +350,16 @@ export class GameRoom extends DurableObject<Env> implements GameRoomRpc {
     this.ctx.storage.sql.exec(`DELETE FROM turn_chunks`);
     this.setMeta(META_VERIFIER_EXPIRES, null);
     await this.scheduleAlarm();
+  }
+
+  /**
+   * The PartyRoom registers a party right before its members join this
+   * lobby: GameServer refuses lobbies the party can't play together in, holds
+   * its seats and pins it to one team at start.
+   */
+  async registerParty(p: RegisterPartyParams): Promise<RegisterPartyResult> {
+    if (!this.live()) return { ok: false, reason: "not_found" };
+    return this.gs!.registerParty(p.partyId, p.publicIds, Date.now());
   }
 
   /**

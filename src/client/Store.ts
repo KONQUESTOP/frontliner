@@ -48,7 +48,7 @@ import { skinSwatch } from "./battlepass/SkinSwatch";
 import { BaseModal } from "./components/BaseModal";
 import "./components/CapIcon";
 import "./components/PlutoniumIcon";
-import { modalHeader } from "./components/ui/ModalHeader";
+import { pageHead } from "./components/page/PageKit";
 import {
   fetchStoreRotation,
   isFrontlinerApi,
@@ -343,7 +343,7 @@ export class StoreModal extends BaseModal {
     if (!this.signedIn() || this.sandbox()) return nothing;
     return html`<div
       data-store-balance
-      class="flex items-center gap-3 rounded-full border border-white/10 bg-black/30 px-3 py-1.5 text-sm font-bold"
+      class="flex h-9 items-center gap-4 rounded-full border border-white/12 bg-[rgb(8_18_34/0.72)] px-4 backdrop-blur-md text-sm font-bold tabular-nums"
     >
       <span
         class="flex items-center gap-1.5 text-green-400"
@@ -364,11 +364,11 @@ export class StoreModal extends BaseModal {
 
   protected renderHeaderSlot() {
     return html`<div class="relative flex shrink-0 flex-col">
-      ${modalHeader({
+      ${pageHead({
         title: t("title"),
         onBack: () => this.close(),
-        ariaLabel: translateText("common.back"),
-        rightContent: html`<div class="flex items-center gap-3">
+        backLabel: translateText("common.back"),
+        actions: html`<div class="flex items-center gap-3">
           <ad-reward-button kind="caps"></ad-reward-button
           >${this.renderBalance()}
         </div>`,
@@ -377,7 +377,7 @@ export class StoreModal extends BaseModal {
         data-store-status
         role="status"
         aria-live="polite"
-        class="pointer-events-none fixed inset-x-0 bottom-6 z-[10000] mx-auto w-max max-w-[calc(100vw-32px)] rounded-full border border-emerald-400/50 bg-slate-900/95 px-4 py-2 text-center text-sm font-semibold text-white shadow-lg shadow-black/40 transition-opacity duration-200 ${
+        class="pointer-events-none fixed inset-x-0 bottom-6 z-[10000] mx-auto w-max max-w-[calc(100vw-32px)] rounded-full border border-emerald-400/50 bg-slate-950/95 px-4 py-2 text-center text-sm font-semibold text-white transition-opacity duration-200 ${
           this.statusMessage === "" ? "opacity-0" : "opacity-100"
         }"
       >
@@ -407,10 +407,10 @@ export class StoreModal extends BaseModal {
       })}
       ?disabled=${disabled}
       title=${short > 0 ? t("need_more", { amount: fmt(short), currency: currencyName(currency) }) : ""}
-      class="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg px-2 text-sm font-bold transition-colors disabled:cursor-not-allowed ${
+      class="flex h-9 w-full items-center justify-center gap-2 rounded-xl px-2 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed ${
         plutonium
-          ? "border border-emerald-400/60 bg-emerald-600 text-white shadow-sm shadow-emerald-900/50 hover:bg-emerald-500 disabled:border-emerald-400/30 disabled:bg-emerald-950/70 disabled:text-emerald-100/85 disabled:shadow-none"
-          : "border border-amber-400/60 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 disabled:border-amber-400/25 disabled:bg-amber-950/30 disabled:text-amber-100/75"
+          ? "border border-emerald-400/50 bg-emerald-500/15 text-emerald-100 hover:bg-emerald-500/25 disabled:border-emerald-400/20 disabled:bg-transparent disabled:text-emerald-100/60"
+          : "border border-amber-400/40 bg-transparent text-amber-200 hover:bg-amber-500/10 disabled:border-amber-400/15 disabled:text-amber-100/55"
       }"
       @click=${() => this.ask(offer, currency)}
     >
@@ -432,7 +432,7 @@ export class StoreModal extends BaseModal {
     const busy = this.buying?.skinId === offer.skinId;
     return html`<div
       data-store-confirm=${offer.skinId}
-      class="flex flex-col gap-2 rounded-lg border border-white/15 bg-black/40 p-2"
+      class="flex flex-col gap-2 rounded-xl border border-white/15 bg-black/30 p-2.5"
     >
       <p class="text-xs leading-snug text-white/80">
         ${t("confirm", {
@@ -452,7 +452,7 @@ export class StoreModal extends BaseModal {
           type="button"
           data-store-confirm-yes
           ?disabled=${busy}
-          class="min-h-9 flex-1 rounded-lg bg-sky-600 text-sm font-bold text-white transition-colors hover:bg-sky-500 disabled:opacity-60"
+          class="pg-btn pg-btn--primary pg-btn--sm flex-1"
           @click=${() => this.buy(offer, p.currency)}
         >
           ${busy ? t("buying") : t("confirm_yes")}
@@ -461,7 +461,7 @@ export class StoreModal extends BaseModal {
           type="button"
           data-store-confirm-no
           ?disabled=${busy}
-          class="min-h-9 flex-1 rounded-lg border border-white/20 text-sm font-bold text-white/80 transition-colors hover:bg-white/10 disabled:opacity-60"
+          class="pg-btn pg-btn--sm flex-1"
           @click=${() => (this.confirming = null)}
         >
           ${t("confirm_cancel")}
@@ -482,41 +482,52 @@ export class StoreModal extends BaseModal {
       data-store-offer=${offer.skinId}
       data-rarity=${offer.rarity}
       data-state=${owned ? "owned" : "for-sale"}
-      class="flex min-w-0 flex-col gap-2 rounded-xl border bg-white/5 p-2"
-      style="border-color:color-mix(in srgb, ${color} ${owned ? 30 : 60}%, transparent);${
-        top && !owned
-          ? `box-shadow:0 0 24px -8px color-mix(in srgb, ${color} 70%, transparent)`
-          : ""
-      }"
+      class="relative flex min-w-0 flex-col gap-2 overflow-hidden rounded-2xl border border-[var(--pg-edge)] bg-[rgb(14_28_50/0.5)] p-2.5 shadow-[inset_0_1px_0_rgb(255_255_255/0.06),0_14px_30px_-18px_rgb(0_0_0/0.7)] transition-[border-color,box-shadow] hover:border-[var(--pg-edge-2)] hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.08),0_0_24px_-8px_var(--pg-glow)]"
     >
-      <div class="relative aspect-[4/3] overflow-hidden rounded-lg">
+      <span
+        class="absolute inset-x-6 top-0 h-0.5 rounded-full"
+        style="background:${color};opacity:${owned ? 0.4 : top ? 1 : 0.75}"
+        aria-hidden="true"
+      ></span>
+      <div class="relative aspect-square overflow-hidden rounded-xl">
         ${skinSwatch(offer.skinId, { scale: 384 })}
-        <span
-          class="absolute left-1.5 top-1.5 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-black uppercase tracking-widest"
-          style="color:${color}"
-          >${rarityName(offer.rarity)}</span
-        >
         ${
           owned
             ? html`<span
                 data-store-owned
-                class="absolute inset-x-0 bottom-0 bg-emerald-600/90 py-1 text-center text-xs font-black uppercase tracking-widest text-white"
-                >✓ ${t("owned")}</span
+                class="pg-chip absolute right-2 top-2 border-emerald-300/50! bg-[rgb(6_24_18/0.85)]! text-emerald-200!"
+                ><svg
+                  viewBox="0 0 24 24"
+                  class="size-3"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.4"
+                  aria-hidden="true"
+                >
+                  <path d="M5 12.5l4.5 4.5L19 7.5" /></svg
+                >${t("owned")}</span
               >`
             : nothing
         }
       </div>
-      <p
-        class="truncate px-0.5 text-sm font-bold text-white"
-        title=${skinName(offer.skinId)}
-      >
-        ${skinName(offer.skinId)}
-      </p>
+      <div class="flex min-w-0 items-baseline justify-between gap-2 px-0.5">
+        <p
+          class="truncate text-sm font-semibold text-white"
+          title=${skinName(offer.skinId)}
+        >
+          ${skinName(offer.skinId)}
+        </p>
+        <span
+          class="shrink-0 text-[10px] font-bold uppercase tracking-[0.1em]"
+          style="color:${color}"
+          >${rarityName(offer.rarity)}</span
+        >
+      </div>
       ${
         owned
           ? html`<button
               type="button"
-              class="min-h-10 rounded-lg border border-white/15 text-sm font-bold text-white/70 transition-colors hover:bg-white/10"
+              class="pg-btn w-full"
               @click=${() => window.showPage?.("page-inventory")}
             >
               ${t("open_inventory")}
@@ -528,7 +539,9 @@ export class StoreModal extends BaseModal {
                 ${this.renderPriceButton(offer, "caps")}
                 ${
                   offer.caps === null
-                    ? html`<p class="text-center text-[11px] text-white/40">
+                    ? html`<p
+                        class="text-center text-[11px] leading-4 text-white/40"
+                      >
                         ${t("plutonium_only")}
                       </p>`
                     : nothing
@@ -540,7 +553,7 @@ export class StoreModal extends BaseModal {
           ? html`<p
               data-store-error
               role="alert"
-              class="rounded-md bg-red-500/15 px-2 py-1 text-xs leading-snug text-red-200"
+              class="rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1 text-xs leading-snug text-red-200"
             >
               ${error}
             </p>`
@@ -553,14 +566,11 @@ export class StoreModal extends BaseModal {
     const r = this.rotation;
     if (r === null) {
       if (this.loadState === "failed") {
-        return html`<div
-          data-store-failed
-          class="flex flex-col items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-6 text-center text-sm text-white/70"
-        >
-          <p>${t("load_failed")}</p>
+        return html`<div data-store-failed class="pg-empty">
+          <p class="pg-empty__title">${t("load_failed")}</p>
           <button
             type="button"
-            class="rounded-lg bg-sky-600 px-4 py-2 text-sm font-bold text-white hover:bg-sky-500"
+            class="pg-btn pg-btn--primary mt-2"
             @click=${() => void this.loadRotation()}
           >
             ${t("retry")}
@@ -569,30 +579,27 @@ export class StoreModal extends BaseModal {
       }
       return html`<div
         data-store-loading
-        class="grid grid-cols-2 gap-2.5 sm:grid-cols-3"
+        class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"
       >
         ${Array.from(
           { length: 6 },
           () =>
             html`<div
-              class="aspect-[3/4] animate-pulse rounded-xl bg-white/5"
+              class="aspect-[3/4] animate-pulse rounded-2xl border border-white/5 bg-white/[0.04]"
             ></div>`,
         )}
       </div>`;
     }
     const left = r.endsAt - this.now;
     return html`<section data-store-rotation class="flex flex-col gap-3">
-      <div class="flex flex-wrap items-end justify-between gap-2">
+      <div
+        class="flex flex-wrap items-end justify-between gap-2 border-b border-white/10 pb-2"
+      >
         <div>
-          <h2 class="text-base font-black uppercase tracking-widest text-white">
-            ${t("daily_title")}
-          </h2>
-          <p class="text-xs text-white/50">${t("daily_sub")}</p>
+          <h2 class="pg-section-title">${t("daily_title")}</h2>
+          <p class="mt-1 text-xs text-white/50">${t("daily_sub")}</p>
         </div>
-        <p
-          data-store-countdown
-          class="rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs font-bold tabular-nums text-white/80"
-        >
+        <p data-store-countdown class="pg-chip pg-chip--accent pg-num">
           ${
             left > 0
               ? t("refresh_in", { time: formatCountdown(left) })
@@ -600,7 +607,7 @@ export class StoreModal extends BaseModal {
           }
         </p>
       </div>
-      <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         ${r.offers.map((o) => this.renderOffer(o))}
       </div>
     </section>`;
@@ -625,12 +632,10 @@ export class StoreModal extends BaseModal {
       </li>`;
     return html`<section
       data-store-earn
-      class="grid gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-sm text-white/75 sm:grid-cols-2 sm:p-4"
+      class="pg-panel grid text-sm text-white/75 sm:grid-cols-2 [&>div]:p-4 sm:[&>div+div]:border-l [&>div+div]:border-white/10 max-sm:[&>div+div]:border-t"
     >
       <div class="flex flex-col gap-2">
-        <h3 class="text-xs font-black uppercase tracking-widest text-green-400">
-          ${t("earn_title")}
-        </h3>
+        <h3 class="pg-section-title text-emerald-300!">${t("earn_title")}</h3>
         <p class="text-xs text-white/55">${t("earn_body")}</p>
         <ul class="flex flex-col gap-1.5 text-xs">
           ${row(
@@ -665,14 +670,12 @@ export class StoreModal extends BaseModal {
         }
       </div>
       <div class="flex flex-col gap-2">
-        <h3 class="text-xs font-black uppercase tracking-widest text-white/70">
-          ${t("prices_title")}
-        </h3>
+        <h3 class="pg-section-title">${t("prices_title")}</h3>
         <ul class="grid grid-cols-2 gap-1.5 text-xs">
           ${(["common", "rare", "epic", "legendary"] as const).map(
             (r) =>
               html`<li
-                class="flex items-center justify-between gap-2 rounded-md bg-black/25 px-2 py-1"
+                class="flex items-center justify-between gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1"
               >
                 <span style="color:${rarityColor(r)}" class="font-bold"
                   >${rarityName(r)}</span
@@ -701,19 +704,19 @@ export class StoreModal extends BaseModal {
       : !this.signedIn()
         ? t("sign_in_hint")
         : null;
-    return html`<div data-store-body class="flex flex-col gap-5 p-3 sm:p-4">
+    return html`<div data-store-body class="pg-page flex flex-col gap-6">
       ${
         notice
           ? html`<p
               data-store-notice
-              class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/70"
+              class="pg-panel flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm text-white/70"
             >
               <span>${notice}</span>
               ${
                 !this.sandbox()
                   ? html`<button
                       type="button"
-                      class="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-bold text-white hover:bg-sky-500"
+                      class="pg-btn pg-btn--primary pg-btn--sm"
                       @click=${() => window.showPage?.("page-account")}
                     >
                       ${translateText("main.sign_in")}

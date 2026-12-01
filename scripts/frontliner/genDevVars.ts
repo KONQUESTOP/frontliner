@@ -41,6 +41,8 @@ const secret = () => randomBytes(32).toString("base64url");
 
 const vars: Record<string, string> = {
   GAME_ENV: "dev",
+  // Parties refuse lobbies starting within 5 s; give local lobbies 30 s.
+  DEV_LOBBY_COUNTDOWN_MS: "30000",
   DOMAIN: "localhost",
   // The browser talks to the vite dev server, which proxies /papi, /w0 and
   // /api to wrangler dev on :8787 (EDGE=1), so the public origin is :9000.

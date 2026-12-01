@@ -94,8 +94,8 @@ function renderCard(entry: PodiumEntry): TemplateResult {
 }
 
 /**
- * The top three as a podium: 2nd on the left, 1st raised in the centre, 3rd
- * on the right (DOM order stays 1-2-3 for screen readers).
+ * The top three as a slim strip of three cells, 1st to 3rd (a column on
+ * phones), above the full table.
  */
 export function renderPodium(entries: readonly PodiumEntry[]): TemplateResult {
   ensureLeaderboardStyles();
@@ -114,12 +114,12 @@ export function renderWinRateBar(rate: number): TemplateResult {
   const pct = Math.max(0, Math.min(1, rate)) * 100;
   const color =
     rate >= 0.6
-      ? "linear-gradient(90deg,#22c55e,#86efac)"
+      ? "#6ee7b7"
       : rate >= 0.5
-        ? "linear-gradient(90deg,#16a34a,#4ade80)"
+        ? "#34d399"
         : rate >= 0.4
-          ? "linear-gradient(90deg,#ca8a04,#facc15)"
-          : "linear-gradient(90deg,#b91c1c,#f87171)";
+          ? "#facc15"
+          : "#f87171";
   return html`<div class="lbr-bar" aria-hidden="true">
     <span style="width: ${pct}%; background: ${color}"></span>
   </div>`;

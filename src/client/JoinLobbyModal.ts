@@ -33,8 +33,8 @@ import "./components/InsufficientCurrencyDialog";
 import "./components/PlutoniumIcon";
 import { GameStartAlertController } from "./components/GameStartAlertController";
 import { hasMapDetails, renderMapDetails } from "./components/map/MapDetails";
+import { pageHead } from "./components/page/PageKit";
 import { inviteFriendsButton } from "./components/ui/InviteFriendsButton";
-import { DEFAULT_TITLE_CLASS, modalHeader } from "./components/ui/ModalHeader";
 import { fetchCosmetics, InsufficientCurrency } from "./Cosmetics";
 import { gamePortal } from "./GamePortal";
 import { SendSpectateEvent } from "./LobbyEvents";
@@ -147,10 +147,10 @@ export class JoinLobbyModal extends BaseModal {
 
   protected renderHeaderSlot() {
     if (!this.currentLobbyId) {
-      return modalHeader({
+      return pageHead({
         title: translateText("private_lobby.title"),
         onBack: () => this.closeAndLeave(),
-        ariaLabel: translateText("common.close"),
+        backLabel: translateText("common.close"),
       });
     }
     // Both affordances answer "get my friends into this lobby", so they sit
@@ -170,20 +170,16 @@ export class JoinLobbyModal extends BaseModal {
       ? html`<copy-button .lobbyId=${this.currentLobbyId}></copy-button>`
       : undefined;
     const invite = canShare ? inviteFriendsButton() : undefined;
-    return modalHeader({
-      // titleContent (not title) so boost and the bell can sit at the right edge of the
-      // title row via ml-auto, next to the copy/invite cluster.
-      titleContent: html`<span class="${DEFAULT_TITLE_CLASS}"
-          >${translateText("public_lobby.title")}</span
-        >
-        <div class="ml-auto flex items-center gap-2">
-          ${this.renderQueuePosition()}${this.renderBoost()}${this.gameStartAlert.renderBell()}
-        </div>`,
+    return pageHead({
+      // Boost and the bell sit with the copy/invite cluster at the right of
+      // the header.
+      title: translateText("public_lobby.title"),
       onBack: () => this.closeAndLeave(),
-      ariaLabel: translateText("common.close"),
-      rightContent: invite
-        ? html`<div class="flex items-center gap-2">${copy}${invite}</div>`
-        : copy,
+      backLabel: translateText("common.close"),
+      actions: html`<div class="flex flex-wrap items-center gap-2">
+        ${this.renderQueuePosition()}${this.renderBoost()}${this.gameStartAlert.renderBell()}
+        ${copy}${invite ?? ""}
+      </div>`,
     });
   }
 
@@ -341,17 +337,15 @@ export class JoinLobbyModal extends BaseModal {
       : "";
     return html`
       <div class="flex flex-col h-full">
-        <div class="flex-1 custom-scrollbar p-6 space-y-4 mr-1">
+        <div class="flex-1 custom-scrollbar pg-page space-y-4">
           ${
             this.isConnecting
               ? html`
-                  <div
-                    class="min-h-[240px] flex flex-col items-center justify-center gap-4"
-                  >
+                  <div class="flex items-center gap-3 py-6">
                     <div
-                      class="w-12 h-12 border-4 border-white/20 border-t-white rounded-full animate-spin"
+                      class="w-4 h-4 border-2 border-white/15 border-t-[var(--pg-accent)] rounded-full animate-spin"
                     ></div>
-                    <p class="text-center text-white/80 text-sm">
+                    <p class="text-white/70 text-sm">
                       ${translateText("public_lobby.connecting")}
                     </p>
                   </div>
@@ -388,24 +382,32 @@ export class JoinLobbyModal extends BaseModal {
 
         ${html`
           <div
-            class="p-6 lg:p-6 border-t border-white/10 bg-black/60 backdrop-blur-md shrink-0 sticky bottom-0 z-10"
+            class="px-4 py-3 sm:px-6 border-t border-white/10 bg-[rgb(7_11_20/0.92)] shrink-0 sticky bottom-0 z-10"
           >
             <div
-              class="w-full px-4 py-3 rounded-xl border border-white/10 bg-white/5 flex items-center justify-between gap-3"
+              class="w-full flex flex-wrap items-center justify-between gap-3"
             >
-              <div class="flex flex-col">
+              <div class="flex items-center gap-3">
                 <span
-                  class="text-[10px] font-bold uppercase tracking-widest text-white/40"
-                  >${translateText("public_lobby.status")}</span
-                >
-                <span class="text-sm font-bold text-white">${statusLabel}</span>
+                  class="size-2 rounded-full bg-[var(--pg-accent)] motion-safe:animate-pulse"
+                  aria-hidden="true"
+                ></span>
+                <div class="flex flex-col">
+                  <span
+                    class="text-[11px] font-semibold uppercase tracking-[0.08em] text-white/40"
+                    >${translateText("public_lobby.status")}</span
+                  >
+                  <span class="text-sm font-semibold text-white tabular-nums"
+                    >${statusLabel}</span
+                  >
+                </div>
               </div>
               ${this.renderSpectateToggle()}
               ${
                 maxPlayers > 0
                   ? html`
                       <div
-                        class="flex items-center gap-2 text-white/80 text-xs font-bold uppercase tracking-widest"
+                        class="flex items-center gap-2 text-white/80 text-sm font-semibold tabular-nums"
                       >
                         <span>${playerCount}/${maxPlayers}</span>
                         <svg
@@ -451,8 +453,8 @@ export class JoinLobbyModal extends BaseModal {
 
   private renderJoinForm() {
     return html`
-      <div class="custom-scrollbar p-6 space-y-4 mr-1">
-        <form @submit=${this.joinLobbyFromInput}>
+      <div class="custom-scrollbar pg-page space-y-6">
+        <form @submit=${this.joinLobbyFromInput} class="max-w-2xl">
           <div class="flex flex-col gap-3">
             <div class="flex gap-2">
               <input
@@ -460,7 +462,7 @@ export class JoinLobbyModal extends BaseModal {
                 id="lobbyIdInput"
                 placeholder=${translateText("private_lobby.enter_id")}
                 @keyup=${this.handleChange}
-                class="flex-1 px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all font-mono text-sm tracking-wider"
+                class="flex-1 h-11 px-4 bg-black/25 border border-white/12 rounded-[2px] text-white placeholder-white/35 focus:outline-none focus:border-[var(--pg-accent)] transition-colors font-mono text-sm tracking-wider"
               />
               <o-button
                 variant="ghost"
@@ -516,21 +518,21 @@ export class JoinLobbyModal extends BaseModal {
         ></div>
       </div>`;
     } else if (this.hostedLobbies.length === 0) {
-      content = html`<p class="text-sm text-white/50">
+      content = html`<p class="pg-empty py-4!">
         ${translateText("private_lobby.no_open_lobbies")}
       </p>`;
     } else {
-      content = html`<div class="flex flex-col gap-2">
+      content = html`<div
+        class="pg-panel flex flex-col divide-y divide-white/[0.06]"
+      >
         ${this.hostedLobbies.map((lobby) => this.renderHostedLobbyRow(lobby))}
       </div>`;
     }
     return html`
-      <div class="pt-2">
-        <div
-          class="text-[10px] font-bold uppercase tracking-widest text-white/40 mb-2"
-        >
+      <div>
+        <h2 class="pg-section-title mb-2">
           ${translateText("private_lobby.open_lobbies")}
-        </div>
+        </h2>
         ${content}
       </div>
     `;
@@ -577,12 +579,12 @@ export class JoinLobbyModal extends BaseModal {
       <button
         type="button"
         @click=${() => this.joinHostedLobby(lobby)}
-        class="w-full px-3 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 active:bg-white/15 transition-all flex items-center gap-3 text-left"
+        class="w-full px-3 py-2 bg-transparent hover:bg-white/[0.04] active:bg-white/[0.07] transition-colors flex items-center gap-3 text-left"
       >
         <img
           src=${thumbnailUrl}
           alt=${mapName}
-          class="w-12 h-12 rounded-lg object-cover border border-white/10 shrink-0"
+          class="w-12 h-12 rounded-[2px] object-cover border border-white/10 shrink-0"
           @error=${(e: Event) => {
             (e.target as HTMLImageElement).style.display = "none";
           }}

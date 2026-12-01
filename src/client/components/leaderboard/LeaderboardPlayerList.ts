@@ -36,6 +36,7 @@ import {
   formatRating,
   parseFfaTier,
 } from "../ffaRating/FfaTier";
+import { emptyState } from "../page/PageKit";
 import "../PlayerName";
 
 /**
@@ -828,12 +829,14 @@ export class LeaderboardPlayerList extends LitElement {
 
     return html`
       <tfoot class="sticky bottom-0 z-20">
-        <tr class="bg-blue-600 border-t border-blue-400/30 shadow-2xl">
-          <td class="py-3 ${entry.rank >= 1000 ? "px-1" : "px-4"} text-center">
+        <tr class="pg-pinned">
+          <td
+            class="py-2.5 ${entry.rank >= 1000 ? "px-1" : "px-4"} text-center"
+          >
             <div
-              class="min-w-10 h-10 mx-auto flex items-center justify-center rounded-lg font-bold font-mono ${
-                entry.rank >= 1000 ? "text-xs" : "text-lg"
-              } bg-white/20 text-white"
+              class="min-w-10 mx-auto flex items-center justify-center font-bold font-mono tabular-nums ${
+                entry.rank >= 1000 ? "text-xs" : "text-base"
+              } text-[var(--pg-accent)]"
             >
               ${entry.rank}
             </div>
@@ -841,7 +844,7 @@ export class LeaderboardPlayerList extends LitElement {
           <td class="py-3 px-2 sm:px-4">
             <div class="flex flex-col">
               <span
-                class="text-[10px] uppercase font-bold text-blue-200/80 leading-tight"
+                class="text-[10px] uppercase font-bold text-[var(--pg-accent)] leading-tight"
                 >${translateText("leaderboard_modal.your_ranking")}</span
               >
               <div class="flex items-center gap-2 min-w-0 mt-1">
@@ -860,9 +863,19 @@ export class LeaderboardPlayerList extends LitElement {
                         data-global-ffa-position
                         class="shrink-0 inline-flex items-center gap-1 text-sm font-semibold tabular-nums text-white"
                         title=${translateText("ffa_rating.global_position", { position: globalPosition })}
-                        ><span class="text-base leading-none" aria-hidden="true"
-                          >🌍</span
+                        ><svg
+                          viewBox="0 0 24 24"
+                          class="size-3.5 text-white/50"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.6"
+                          aria-hidden="true"
                         >
+                          <circle cx="12" cy="12" r="8.5" />
+                          <path
+                            d="M3.5 12h17M12 3.5c2.6 2.4 2.6 14.6 0 17M12 3.5c-2.6 2.4-2.6 14.6 0 17"
+                          />
+                        </svg>
                         #${globalPosition}</span
                       >`
                 }
@@ -881,7 +894,7 @@ export class LeaderboardPlayerList extends LitElement {
                 >${(entry.winRate * 100).toFixed(1)}%</span
               >
               <span
-                class="text-[10px] uppercase text-blue-200/80 font-bold tracking-wider"
+                class="text-[10px] uppercase text-[var(--pg-accent)] font-bold tracking-wider"
                 >${translateText("leaderboard_modal.ratio")}</span
               >
             </div>
@@ -900,13 +913,10 @@ export class LeaderboardPlayerList extends LitElement {
 
     return html`
       <tfoot class="sticky bottom-0 z-20">
-        <tr
-          data-ffa-calibrating-row
-          class="bg-blue-600 border-t border-blue-400/30 shadow-2xl"
-        >
+        <tr data-ffa-calibrating-row class="pg-pinned">
           <td class="py-3 px-2 sm:px-4 text-center">
             <div
-              class="w-10 h-10 mx-auto flex items-center justify-center rounded-lg font-bold font-mono text-lg bg-white/20 text-white"
+              class="w-10 mx-auto flex items-center justify-center font-bold font-mono text-base text-white/50"
             >
               —
             </div>
@@ -914,7 +924,7 @@ export class LeaderboardPlayerList extends LitElement {
           <td class="py-3 px-2 sm:px-4">
             <div class="flex flex-col">
               <span
-                class="text-[10px] uppercase font-bold text-blue-200/80 leading-tight"
+                class="text-[10px] uppercase font-bold text-[var(--pg-accent)] leading-tight"
                 >${translateText("leaderboard_modal.your_ranking")}</span
               >
               <player-name
@@ -938,7 +948,7 @@ export class LeaderboardPlayerList extends LitElement {
             <div class="inline-flex flex-col items-end">
               <span class="font-mono font-bold text-white">${ratio}</span>
               <span
-                class="text-[10px] uppercase text-blue-200/80 font-bold tracking-wider"
+                class="text-[10px] uppercase text-[var(--pg-accent)] font-bold tracking-wider"
                 >${translateText("leaderboard_modal.ratio")}</span
               >
             </div>
@@ -954,10 +964,10 @@ export class LeaderboardPlayerList extends LitElement {
   private renderHiddenRow(me: LadderRow) {
     return html`
       <tfoot class="sticky bottom-0 z-20">
-        <tr data-ffa-hidden-row class="bg-blue-600 border-t border-blue-400/30">
+        <tr data-ffa-hidden-row class="pg-pinned">
           <td class="py-3 px-2 sm:px-4 text-center">
             <div
-              class="w-10 h-10 mx-auto flex items-center justify-center rounded-lg font-bold font-mono text-lg bg-white/20 text-white"
+              class="w-10 mx-auto flex items-center justify-center font-bold font-mono text-base text-white/50"
             >
               —
             </div>
@@ -965,7 +975,7 @@ export class LeaderboardPlayerList extends LitElement {
           <td class="py-3 px-2 sm:px-4">
             <div class="flex flex-col">
               <span
-                class="text-[10px] uppercase font-bold text-blue-200/80 leading-tight"
+                class="text-[10px] uppercase font-bold text-[var(--pg-accent)] leading-tight"
                 >${translateText("leaderboard_modal.your_ranking")}</span
               >
               <player-name
@@ -989,13 +999,13 @@ export class LeaderboardPlayerList extends LitElement {
                 >${(me.winRate * 100).toFixed(1)}%</span
               >
               <span
-                class="text-[10px] uppercase text-blue-200/80 font-bold tracking-wider"
+                class="text-[10px] uppercase text-[var(--pg-accent)] font-bold tracking-wider"
                 >${translateText("leaderboard_modal.ratio")}</span
               >
             </div>
           </td>
         </tr>
-        <tr data-ffa-hidden-note class="bg-blue-700 shadow-2xl">
+        <tr data-ffa-hidden-note class="pg-pinned pg-pinned--note">
           <td colspan="5" class="py-2 px-4 text-xs text-blue-100">
             <!-- Below 34rem the table scrolls sideways: keep the note in view. -->
             <div class="sticky left-4 max-w-[calc(100vw-2rem)]">
@@ -1021,9 +1031,7 @@ export class LeaderboardPlayerList extends LitElement {
     const start = formatSeasonDate(startDate);
     const lastDay = timing?.daysLeft === 0;
 
-    const panel = lastDay
-      ? "border-orange-400/70 shadow-[0_0_24px_rgba(251,146,60,0.25)]"
-      : "border-aquarius/40 shadow-[0_0_24px_rgba(63,169,245,0.15)]";
+    const panel = lastDay ? "border-orange-400/45!" : "";
     const statusColor = lastDay ? "text-orange-400" : "text-aquarius";
     const status = lastDay
       ? translateText("ffa_rating.season_last_day")
@@ -1034,20 +1042,18 @@ export class LeaderboardPlayerList extends LitElement {
         : translateText("ffa_rating.season_in_progress");
 
     return html`
-      <div data-ffa-season class="shrink-0 px-2 py-2 sm:px-3 sm:pt-3">
-        <section
-          class="rounded-xl border bg-gradient-to-br from-deep-navy via-[#0b1830] to-[#132644] px-4 py-3 text-white sm:px-5 sm:py-4 ${panel}"
-        >
+      <div data-ffa-season class="shrink-0 px-4 pt-4 pb-2 sm:px-6">
+        <section class="pg-panel px-4 py-3 text-white ${panel}">
           <div
             class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1"
           >
             <h2
-              class="text-2xl font-black uppercase italic leading-none tracking-wide sm:text-4xl"
+              class="text-xl font-bold leading-tight tracking-tight sm:text-2xl"
             >
               ${translateText("ffa_rating.season", { n: number })}
             </h2>
             <span
-              class="text-base font-black uppercase tracking-wide tabular-nums sm:text-2xl ${statusColor}"
+              class="pg-mono text-xs font-bold uppercase tabular-nums sm:text-sm ${statusColor}"
               >${status}</span
             >
           </div>
@@ -1062,7 +1068,7 @@ export class LeaderboardPlayerList extends LitElement {
                 >`
           }
           <div
-            class="mt-3 flex items-center gap-3 text-xs font-bold tabular-nums sm:mt-4 sm:text-sm [@media(max-height:500px)]:hidden"
+            class="mt-3 flex items-center gap-3 text-xs font-semibold tabular-nums [@media(max-height:500px)]:hidden"
           >
             ${
               timing === null || end === null
@@ -1086,19 +1092,17 @@ export class LeaderboardPlayerList extends LitElement {
                     >
                     <div
                       aria-hidden="true"
-                      class="h-2 min-w-0 flex-1 rounded-full bg-white/10"
+                      class="h-0.5 min-w-0 flex-1 bg-white/10"
                     >
                       <div
                         data-ffa-season-progress
-                        class="relative h-full rounded-full ${
-                          lastDay
-                            ? "bg-orange-400 shadow-[0_0_10px_rgba(251,146,60,0.7)]"
-                            : "bg-aquarius shadow-[0_0_10px_rgba(63,169,245,0.6)]"
+                        class="relative h-full ${
+                          lastDay ? "bg-orange-400" : "bg-aquarius"
                         }"
                         style="width: ${Math.round(timing.progress * 100)}%"
                       >
                         <span
-                          class="absolute -right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full border-2 bg-white ${
+                          class="absolute -right-1 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full border-2 bg-white ${
                             lastDay
                               ? "border-orange-400 motion-safe:animate-pulse"
                               : "border-aquarius"
@@ -1142,7 +1146,7 @@ export class LeaderboardPlayerList extends LitElement {
     `;
     const selected = this.ffaRank!;
     return html`
-      <div class="shrink-0 px-2 sm:px-3 pb-2">
+      <div class="shrink-0 px-4 sm:px-6 pb-2">
         <div
           role="tablist"
           aria-label=${translateText("ffa_rating.rank_tabs")}
@@ -1162,8 +1166,8 @@ export class LeaderboardPlayerList extends LitElement {
                 title=${name}
                 class="flex flex-col items-center justify-center gap-1 min-w-0 py-1.5 sm:py-2 rounded-lg border transition-colors ${
                   active
-                    ? "border-blue-400 bg-blue-500/25 text-white"
-                    : "border-white/10 bg-white/5 text-white/50 opacity-70 hover:opacity-100 hover:bg-white/10"
+                    ? "border-[var(--pg-accent)] bg-[color-mix(in_srgb,var(--pg-accent)_14%,transparent)] text-white"
+                    : "border-white/10 bg-transparent text-white/50 opacity-70 hover:opacity-100 hover:bg-white/5"
                 }"
                 @click=${() => this.selectFfaRank(rank)}
                 @keydown=${(event: KeyboardEvent) =>
@@ -1187,8 +1191,8 @@ export class LeaderboardPlayerList extends LitElement {
             title=${translateText("ffa_rating.all_ranks")}
             class="col-span-8 justify-self-center mt-1 flex flex-col items-center justify-center gap-1 w-[calc((100%_-_14px)/8)] sm:w-[calc((100%_-_28px)/8)] py-1.5 sm:py-2 rounded-lg border transition-colors ${
               this.ffaAllRanks
-                ? "border-blue-400 bg-blue-500/25 text-white"
-                : "border-white/10 bg-white/5 text-white/50 opacity-70 hover:opacity-100 hover:bg-white/10"
+                ? "border-[var(--pg-accent)] bg-[color-mix(in_srgb,var(--pg-accent)_14%,transparent)] text-white"
+                : "border-white/10 bg-transparent text-white/50 opacity-70 hover:opacity-100 hover:bg-white/5"
             }"
             @click=${() => this.selectAllFfaRanks()}
             @keydown=${(event: KeyboardEvent) =>
@@ -1259,14 +1263,14 @@ export class LeaderboardPlayerList extends LitElement {
       <tr
         data-player-id=${player.playerId}
         data-current-user=${isCurrentUser ? "true" : "false"}
-        class="border-b border-white/5 hover:bg-white/[0.07] transition-colors group ${
-          isCurrentUser ? "bg-blue-500/15" : ""
+        class="border-b border-white/[0.06] hover:bg-white/[0.035] transition-colors group ${
+          isCurrentUser ? "pg-you" : ""
         }"
       >
-        <td class="py-2.5 px-2 sm:px-4 text-center">
+        <td class="py-2 px-2 sm:px-4 text-center">
           ${renderRankChip(displayRank)}
         </td>
-        <td class="py-3 px-2 sm:px-4">
+        <td class="py-2 px-2 sm:px-4">
           <div class="flex items-center gap-2 min-w-0">
             <player-name
               class="min-w-0 flex-1"
@@ -1275,8 +1279,8 @@ export class LeaderboardPlayerList extends LitElement {
               .verified=${!this.sample && player.verified === true}
               .nameClass=${
                 this.sample
-                  ? "font-bold text-white/90 truncate text-sm sm:text-base"
-                  : "font-bold text-white/90 truncate text-sm sm:text-base hover:underline hover:text-cyan-200"
+                  ? "font-semibold text-white/90 truncate text-sm"
+                  : "font-semibold text-white/90 truncate text-sm hover:underline hover:text-cyan-200"
               }
               .onNameClick=${this.sample ? null : () => this.openProfile(player.playerId)}
             ></player-name>
@@ -1287,25 +1291,35 @@ export class LeaderboardPlayerList extends LitElement {
                     data-global-ffa-position
                     class="shrink-0 inline-flex items-center gap-1 text-sm font-semibold tabular-nums text-white"
                     title=${translateText("ffa_rating.global_position", { position: globalPosition })}
-                    ><span class="text-base leading-none" aria-hidden="true"
-                      >🌍</span
+                    ><svg
+                      viewBox="0 0 24 24"
+                      class="size-3.5 text-white/50"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      aria-hidden="true"
                     >
+                      <circle cx="12" cy="12" r="8.5" />
+                      <path
+                        d="M3.5 12h17M12 3.5c2.6 2.4 2.6 14.6 0 17M12 3.5c-2.6 2.4-2.6 14.6 0 17"
+                      />
+                    </svg>
                     #${globalPosition}</span
                   >`
             }
           </div>
         </td>
-        <td class="py-3 px-2 sm:px-4 text-right">
+        <td class="py-2 px-2 sm:px-4 text-right">
           ${this.renderRatingCell(player, false)}
         </td>
-        <td class="py-3 px-2 sm:px-4 text-right">
+        <td class="py-2 px-2 sm:px-4 text-right">
           <span class="font-mono text-white font-medium">${player.games}</span>
         </td>
-        <td class="py-3 px-2 sm:px-4 text-right pr-4 sm:pr-6">
+        <td class="py-2 px-2 sm:px-4 text-right pr-4 sm:pr-6">
           <div class="inline-flex flex-col items-end gap-1">
             <span
-              class="font-mono font-bold ${
-                player.winRate >= 0.5 ? "text-green-400" : "text-red-400"
+              class="font-mono font-semibold tabular-nums ${
+                player.winRate >= 0.5 ? "text-emerald-300" : "text-rose-300"
               }"
               >${formatPercent(player.winRate)}</span
             >
@@ -1350,7 +1364,7 @@ export class LeaderboardPlayerList extends LitElement {
       return html`
         <div class="flex items-center justify-center py-4">
           <button
-            class="px-6 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-xl text-xs font-bold uppercase transition-all active:scale-95"
+            class="pg-btn pg-btn--sm"
             @click=${() => this.loadPlayerLeaderboard()}
           >
             ${translateText("leaderboard_modal.try_again")}
@@ -1376,13 +1390,11 @@ export class LeaderboardPlayerList extends LitElement {
 
   private renderLoading() {
     return html`
-      <div
-        class="flex flex-col items-center justify-center p-12 text-white h-full"
-      >
+      <div class="flex items-center gap-3 p-6 text-white/60">
         <div
-          class="w-12 h-12 border-4 border-blue-500/30 border-t-blue-500 rounded-full animate-spin mb-6"
+          class="w-4 h-4 border-2 border-white/15 border-t-[var(--pg-accent)] rounded-full animate-spin"
         ></div>
-        <p class="text-blue-200/80 text-sm font-bold tracking-widest uppercase">
+        <p class="text-xs font-semibold tracking-[0.1em] uppercase">
           ${translateText("common.loading")}
         </p>
       </div>
@@ -1391,36 +1403,18 @@ export class LeaderboardPlayerList extends LitElement {
 
   private renderError() {
     return html`
-      <div
-        class="flex flex-col items-center justify-center p-12 text-white h-full"
-      >
-        <div
-          class="bg-red-500/10 p-6 rounded-full mb-6 border border-red-500/20 shadow-lg shadow-red-500/10"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            class="h-12 w-12 text-red-500"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
+      <div class="p-4 sm:p-6">
+        <div class="pg-empty border-solid! border-red-400/30!">
+          <span class="pg-empty__title text-red-200!">
+            ${this.error ?? translateText("leaderboard_modal.error")}
+          </span>
+          <button
+            class="pg-btn pg-btn--sm mt-2"
+            @click=${() => this.loadPlayerLeaderboard(true)}
           >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="1.5"
-              d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-            />
-          </svg>
+            ${translateText("leaderboard_modal.try_again")}
+          </button>
         </div>
-        <p class="mb-8 text-center text-red-100/80 font-medium">
-          ${this.error ?? translateText("leaderboard_modal.error")}
-        </p>
-        <button
-          class="px-8 py-3 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-xl text-sm font-bold uppercase transition-all active:scale-95"
-          @click=${() => this.loadPlayerLeaderboard(true)}
-        >
-          ${translateText("leaderboard_modal.try_again")}
-        </button>
       </div>
     `;
   }
@@ -1429,31 +1423,11 @@ export class LeaderboardPlayerList extends LitElement {
   // just launched starts with no rows and fills as games are played.
   private renderNoData() {
     return html`
-      <div
-        class="flex flex-col items-center justify-center p-12 text-white/40 h-full"
-      >
-        <div class="bg-white/5 p-6 rounded-full mb-6 border border-white/5">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            class="h-16 w-16 text-white/20"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="1"
-              d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-            />
-          </svg>
-        </div>
-        <h3 class="text-xl font-bold text-white/60 mb-2">
-          ${translateText("leaderboard_modal.no_data_yet")}
-        </h3>
-        <p class="text-white/30 text-sm">
-          ${translateText("leaderboard_modal.ranked_no_stats")}
-        </p>
+      <div class="p-4 sm:p-6">
+        ${emptyState(
+          "leaderboard_modal.no_data_yet",
+          translateText("leaderboard_modal.ranked_no_stats"),
+        )}
       </div>
     `;
   }
@@ -1487,11 +1461,7 @@ export class LeaderboardPlayerList extends LitElement {
           this edge, and a dark hairline under a saturated blue row reads as a
           stray outline. The rows above it end on their own border-b.
         -->
-        <div
-          class="h-full border-x border-t border-white/5 bg-black/20 relative ${
-            ratingLive ? "flex flex-col" : ""
-          }"
-        >
+        <div class="h-full relative ${ratingLive ? "flex flex-col" : ""}">
           ${ratingLive ? this.renderSeasonLabel() : nothing}
           ${
             ratingLive && (this.ffaRank !== null || this.ffaAllRanks)
@@ -1506,14 +1476,14 @@ export class LeaderboardPlayerList extends LitElement {
           >
             ${
               this.sample
-                ? html`<div class="flex justify-center pt-4 px-4">
+                ? html`<div class="flex pt-4 px-4 sm:px-6">
                     ${renderSamplePill()}
                   </div>`
                 : nothing
             }
             ${
               podium.length === 3
-                ? html`<div class="pb-4">
+                ? html`<div class="pb-3">
                     ${renderPodium(podium.map((row) => this.podiumEntry(row)))}
                   </div>`
                 : nothing
@@ -1532,26 +1502,26 @@ export class LeaderboardPlayerList extends LitElement {
               </colgroup>
               <thead class="sticky top-0 z-10">
                 <tr
-                  class="text-white/40 text-[10px] uppercase tracking-wider border-b border-white/5 bg-[#1e2433]"
+                  class="text-white/40 text-[11px] uppercase tracking-[0.08em] border-b border-white/10 bg-[rgb(9_14_24/0.96)]"
                 >
-                  <th class="py-4 px-2 sm:px-4 text-center font-bold">
+                  <th class="py-2.5 px-2 sm:px-4 text-center font-semibold">
                     ${translateText("leaderboard_modal.rank")}
                   </th>
-                  <th class="py-4 px-2 sm:px-4 text-left font-bold">
+                  <th class="py-2.5 px-2 sm:px-4 text-left font-semibold">
                     ${translateText("leaderboard_modal.player")}
                   </th>
-                  <th class="py-4 px-2 sm:px-4 text-right font-bold">
+                  <th class="py-2.5 px-2 sm:px-4 text-right font-semibold">
                     ${translateText(
                       ratingLive
                         ? "ffa_rating.rating"
                         : "leaderboard_modal.elo",
                     )}
                   </th>
-                  <th class="py-4 px-2 sm:px-4 text-right font-bold">
+                  <th class="py-2.5 px-2 sm:px-4 text-right font-semibold">
                     ${translateText("leaderboard_modal.games")}
                   </th>
                   <th
-                    class="py-4 px-2 sm:px-4 text-right font-bold pr-3 sm:pr-6"
+                    class="py-2.5 px-2 sm:px-4 text-right font-semibold pr-3 sm:pr-6"
                   >
                     ${translateText("leaderboard_rework.win_rate")}
                   </th>

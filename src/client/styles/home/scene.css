@@ -1,0 +1,1062 @@
+/* The front page as one game-lobby scene (PlayPage.ts): the squad centre
+   stage on glowing platforms (PartyPanel.ts), the party strip down the left,
+   the play cluster bottom right and the lobby drawer (GameModeSelector.ts),
+   all under the nav bar lying over the scene's top edge (DesktopNavBar.ts,
+   styles/home/navhud.css). On desktop the scene is fixed to the viewport, so
+   the page never scrolls; on phones it is a column under the mobile top bar
+   with the play cluster as a bar along the bottom.
+
+   Unlayered, like hud.css, so it beats the Tailwind utilities on the shared
+   pieces. Motion (the floor's drift, the spotlight's breathing, PLAY's shine)
+   plays on the high effects tier only; <html data-fx="low"> and
+   prefers-reduced-motion keep it still. */
+
+/* ---- The scene ---------------------------------------------------------- */
+
+.play-scene {
+  --scene-top: 76px;
+  --scene-side: 24px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  /* Room for the fixed play bar along the bottom (phones, about 256px with
+     the mode tiles) plus the beta badge that sits on top of it, so the party
+     panel and the friends sheet can scroll clear of both. */
+  padding-bottom: calc(310px + env(safe-area-inset-bottom));
+}
+.play-scene.hidden {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .play-scene {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    justify-content: center;
+    padding: var(--scene-top) var(--scene-side) 56px;
+    overflow: hidden;
+  }
+}
+@media (min-width: 1024px) and (max-height: 800px) {
+  .play-scene {
+    --scene-top: 62px;
+    padding-bottom: 44px;
+  }
+}
+
+/* The spotlight over the stage, with two soft beams from above. */
+.scene-light {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: min(1400px, 140%);
+  height: 100%;
+  translate: -50% 0;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      34% 30% at 50% 60%,
+      rgb(56 189 248 / 0.2),
+      rgb(56 189 248 / 0.06) 55%,
+      transparent 75%
+    ),
+    radial-gradient(22% 60% at 38% 0%, rgb(125 211 252 / 0.1), transparent 70%),
+    radial-gradient(22% 60% at 62% 0%, rgb(167 139 250 / 0.09), transparent 70%);
+  animation: scene-breathe 6s ease-in-out infinite;
+}
+@keyframes scene-breathe {
+  50% {
+    opacity: 0.75;
+  }
+}
+
+/* The floor: a neon grid running back to a glowing horizon. */
+.scene-floor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 58%;
+  overflow: hidden;
+  pointer-events: none;
+  perspective: 420px;
+  mask-image: linear-gradient(180deg, transparent, #000 30%);
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 30%);
+}
+.scene-floor::before {
+  /* The horizon line. */
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 12%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(56 189 248 / 0.7),
+    transparent
+  );
+  box-shadow: 0 0 18px 2px rgb(56 189 248 / 0.35);
+}
+.scene-floor > span {
+  position: absolute;
+  left: -50%;
+  right: -50%;
+  top: 12%;
+  height: 160%;
+  transform-origin: 50% 0;
+  transform: rotateX(72deg);
+  background:
+    linear-gradient(rgb(56 189 248 / 0.3) 1px, transparent 1px) 0 0 / 100% 46px,
+    linear-gradient(90deg, rgb(56 189 248 / 0.24) 1px, transparent 1px) 50% 0 /
+      62px 100%;
+  mask-image: radial-gradient(60% 70% at 50% 0%, #000 25%, transparent 75%);
+  -webkit-mask-image: radial-gradient(
+    60% 70% at 50% 0%,
+    #000 25%,
+    transparent 75%
+  );
+  animation: scene-floor 5s linear infinite;
+}
+@keyframes scene-floor {
+  to {
+    background-position:
+      0 46px,
+      50% 0;
+  }
+}
+
+/* The frame: corner marks round the viewport, under the nav bar. */
+.scene-frame {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .scene-frame {
+    display: block;
+    position: absolute;
+    inset: calc(var(--scene-top) - 6px) 10px 10px;
+    pointer-events: none;
+  }
+  .scene-frame > span {
+    position: absolute;
+    width: 34px;
+    height: 34px;
+    border: 0 solid rgb(56 189 248 / 0.55);
+    filter: drop-shadow(0 0 4px rgb(56 189 248 / 0.6));
+  }
+  .scene-frame > span:nth-child(1) {
+    top: 0;
+    left: 0;
+    border-width: 2px 0 0 2px;
+  }
+  .scene-frame > span:nth-child(2) {
+    top: 0;
+    right: 0;
+    border-width: 2px 2px 0 0;
+  }
+  .scene-frame > span:nth-child(3) {
+    bottom: 0;
+    left: 0;
+    border-width: 0 0 2px 2px;
+  }
+  .scene-frame > span:nth-child(4) {
+    bottom: 0;
+    right: 0;
+    border-width: 0 2px 2px 0;
+  }
+}
+
+/* ---- Centre stage: the squad and your name ------------------------------ */
+
+/* A 4-column grid: your land in column 2 (larger, in front), the other
+   members and the invite pads in 1, 3 and 4; your name in the row under
+   column 2. Not positioned: the party strip and the play cluster are placed
+   against the scene, not the stage. */
+.scene-stage {
+  --you: clamp(190px, 34vh, 320px);
+  --f: clamp(122px, 19.5vh, 196px);
+  display: grid;
+  grid-template-columns: var(--f) var(--you) var(--f) var(--f);
+  grid-template-rows: auto auto;
+  column-gap: clamp(6px, 1.4vw, 22px);
+  justify-content: center;
+  align-items: end;
+  margin: 0 auto;
+}
+@media (min-width: 1024px) {
+  .scene-stage {
+    /* The band between the left column (284 px) and the locker (320 px),
+       with 18 px of air on each side: the squad shrinks to fit it. */
+    --band: calc(100vw - 2 * var(--scene-side) - 284px - 320px - 36px);
+    --f: min(clamp(122px, 19.5vh, 196px), calc((var(--band) - 66px) / 4.7));
+    --you: min(clamp(190px, 34vh, 320px), calc(var(--f) * 1.7));
+    /* Up a little from the centre, clear of the play cluster. */
+    margin: 0 calc(320px + 18px) 7vh calc(284px + 18px);
+  }
+}
+@media (max-width: 1023px) {
+  .scene-stage {
+    --you: min(36vw, 150px);
+    --f: min(19vw, 78px);
+    column-gap: 4px;
+    margin-top: 26px;
+    padding: 0 4px;
+  }
+}
+.scene-stage .party-slot {
+  --land-w: var(--f);
+  grid-row: 1;
+  z-index: 1;
+}
+.scene-stage .party-slot.is-local {
+  --land-w: var(--you);
+  z-index: 3;
+}
+.scene-stage .party-land {
+  max-width: none;
+  margin-bottom: 2px;
+  aspect-ratio: 1 / 0.8;
+}
+/* Big lands stand closer to their platforms than the small ones did. */
+.scene-stage .party-land-figure {
+  inset: 0 0 13% 0;
+}
+.scene-stage .party-land-pedestal {
+  translate: 0 4%;
+}
+.scene-stage .party-slot.is-local .party-land-pedestal {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--slot-color) 80%, #fff),
+    0 0 46px 6px color-mix(in srgb, var(--slot-color) 60%, transparent),
+    inset 0 0 26px color-mix(in srgb, var(--slot-color) 70%, transparent);
+}
+.scene-stage .party-nameplate {
+  font-size: clamp(12px, 1.6vh, 15px);
+}
+
+/* ---- Each member's land as a 3D piece (PartyLand.ts) --------------------- */
+
+/* A thick slab of the member's coast, drawn on a canvas (LandSlab.ts)
+   through the slab element's CSS 3D lean (set by PartyLand.ts), so it swings
+   in perspective when you tilt your land; the slab element keeps the top
+   face's plane for the sheen and the bomb effects. Lit from the upper left.
+   The rules repeat `.scene-stage .party-land` to outrank the flat look in
+   styles.css ("Party screen"). */
+.scene-stage .party-land .party-land-figure {
+  filter: drop-shadow(
+    0 0 calc(var(--land-w, 150px) * 0.07)
+      color-mix(in srgb, var(--slot-color) 30%, transparent)
+  );
+}
+/* The lean and the tilt are set inline (PartyLand.ts apply()), shared with
+   the canvas: no CSS transform, transition or hover change here, and the
+   glow is on the figure. */
+.scene-stage .party-land .party-land-slab,
+.scene-stage .party-slot.is-local:hover .party-land .party-land-slab {
+  inset: 2% 5% 0;
+  transition: none;
+  filter: none;
+}
+.scene-stage .party-land.is-interactive .party-land-figure:focus-visible {
+  filter: drop-shadow(0 0 2px #fff)
+    drop-shadow(0 0 12px color-mix(in srgb, var(--slot-color) 80%, transparent));
+}
+.scene-stage
+  .party-land.is-interactive
+  .party-land-figure:focus-visible
+  .party-land-slab {
+  filter: none;
+}
+
+/* The solid (LandSlab.ts): a canvas under the slab's plane, larger than the
+   figure so the walls and the tilt never clip. */
+.scene-stage .party-land .party-land-canvas {
+  position: absolute;
+  left: -20%;
+  top: -25%;
+  width: 140%;
+  height: 160%;
+  pointer-events: none;
+}
+
+/* The contact shadow: the land's own outline, squashed flat on the platform
+   and blurred, breathing with the float. */
+.scene-stage .party-land .party-land-shadow {
+  left: 12%;
+  right: 12%;
+  bottom: 1%;
+  height: 20%;
+  background: none;
+  filter: blur(calc(var(--land-w, 150px) * 0.025));
+}
+.scene-stage .party-land .party-land-shadow > span {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 2 8 / 0.8);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+/* Phones: the drag hint stays on one line under the land (wrapped, it
+   climbed over the land's lower half). */
+@media (max-width: 1023px) {
+  .scene-stage .party-land-hint {
+    max-width: none;
+    white-space: nowrap;
+    letter-spacing: 0.02em;
+  }
+}
+
+/* Your land while the locker previews an item on it (hover / hold). */
+.scene-stage .party-land-preview-tag {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 4;
+  translate: -50% 0;
+  padding: 1px 7px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #fde68a;
+  border: 1px solid rgb(253 230 138 / 0.5);
+  background: rgb(26 18 4 / 0.8);
+  pointer-events: none;
+}
+
+/* Your name plate, under your land. */
+.scene-identity {
+  grid-row: 2;
+  grid-column: 2;
+  justify-self: center;
+  width: clamp(330px, 28vw, 420px);
+  margin-top: 12px;
+  overflow: visible;
+  z-index: 4;
+  --hud-c: 12px;
+}
+.scene-identity > .hud-name-clip {
+  clip-path: polygon(
+    var(--hud-c) 0,
+    100% 0,
+    100% calc(100% - var(--hud-c)),
+    calc(100% - var(--hud-c)) 100%,
+    0 100%,
+    0 var(--hud-c)
+  );
+}
+.scene-identity > .hud-fill {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: linear-gradient(180deg, rgb(8 20 40 / 0.55), rgb(4 11 22 / 0.78));
+}
+@media (max-width: 1023px) {
+  .scene-identity {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    width: auto;
+    margin: 10px 12px 0;
+  }
+}
+
+/* Fill `backwards`, not `both`: once the entrance animation ends, a filled
+   transform would stay on the slot and make it a containing block for
+   anything fixed inside it. */
+.scene-stage .party-slot.is-filled {
+  animation-fill-mode: backwards;
+}
+
+/* Signed out: the invite pads are one sign-in prompt. */
+.party-slot.is-signin {
+  align-self: center;
+  justify-self: start;
+}
+.party-signin-pad {
+  --hud-c: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px 12px 12px;
+  color: rgb(255 255 255 / 0.85);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: left;
+  border: 1px dashed rgb(125 211 252 / 0.5);
+  background: rgb(4 12 26 / 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition:
+    border-color 150ms ease,
+    background 150ms ease;
+}
+.party-signin-pad .party-slot-plus {
+  position: static;
+  margin: 0;
+  flex-shrink: 0;
+}
+.party-signin-pad:hover,
+.party-signin-pad:focus-visible {
+  outline: none;
+  border-color: rgb(125 211 252 / 0.9);
+  background: rgb(14 40 70 / 0.6);
+}
+@media (max-width: 1023px) {
+  .party-signin-pad {
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 6px;
+    font-size: 10px;
+    text-align: center;
+  }
+}
+
+/* ---- The left column: party strip, then Friends ------------------------- */
+
+.scene-left {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 5;
+}
+.scene-party {
+  --hud-c: 14px;
+  flex: none;
+}
+.scene-friends {
+  display: block;
+  min-width: 0;
+}
+@media (min-width: 1024px) {
+  .scene-left {
+    position: absolute;
+    left: var(--scene-side);
+    top: calc(var(--scene-top) + 14px);
+    bottom: 40px;
+    width: 284px;
+    /* The column's empty space below the panels lets clicks through. */
+    pointer-events: none;
+  }
+  .scene-left > * {
+    pointer-events: auto;
+  }
+  .scene-party {
+    max-height: 60%;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .scene-friends {
+    flex: 0 1 auto;
+    min-height: 180px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .scene-friends:empty {
+    display: none;
+  }
+}
+@media (max-width: 1023px) {
+  .scene-left {
+    grid-row: 4;
+    grid-column: 1 / -1;
+    margin: 14px 8px 0;
+  }
+}
+
+/* ---- The play cluster (bottom right) ------------------------------------ */
+
+.scene-play {
+  position: absolute;
+  right: var(--scene-side);
+  bottom: 28px;
+  z-index: 20;
+  display: flex;
+  width: 384px;
+  flex-direction: column;
+  gap: 8px;
+}
+@media (min-width: 1024px) and (max-height: 800px) {
+  .scene-play {
+    bottom: 20px;
+    width: 352px;
+    gap: 6px;
+  }
+}
+@media (max-width: 1023px) {
+  .scene-play {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    z-index: 30;
+    gap: 6px;
+    padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
+    background: linear-gradient(
+      180deg,
+      rgb(3 10 22 / 0.78),
+      rgb(3 8 18 / 0.96)
+    );
+    border-top: 1px solid rgb(56 189 248 / 0.3);
+    box-shadow: 0 -12px 30px rgb(0 0 0 / 0.45);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .scene-play .scene-quiet {
+    justify-content: center;
+  }
+}
+
+.scene-quiet .hud-link {
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.9);
+}
+
+/* The modes: a segmented picker. */
+.scene-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.scene-mode {
+  --hud-c: 8px;
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 60px;
+  padding: 6px 4px 5px;
+  color: rgb(255 255 255 / 0.7);
+  background: linear-gradient(
+    180deg,
+    rgb(12 26 46 / 0.78),
+    rgb(4 11 22 / 0.88)
+  );
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  clip-path: polygon(
+    var(--hud-c) 0,
+    100% 0,
+    100% calc(100% - var(--hud-c)),
+    calc(100% - var(--hud-c)) 100%,
+    0 100%,
+    0 var(--hud-c)
+  );
+  transition:
+    color 150ms ease,
+    background 150ms ease,
+    box-shadow 150ms ease;
+}
+.scene-mode:hover:not(:disabled),
+.scene-mode:focus-visible {
+  outline: none;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgb(var(--hud) / 0.6);
+}
+.scene-mode.is-selected {
+  color: #fff;
+  background:
+    linear-gradient(180deg, rgb(var(--hud) / 0.32), rgb(var(--hud) / 0.08)),
+    linear-gradient(180deg, rgb(12 26 46 / 0.85), rgb(4 11 22 / 0.92));
+  box-shadow:
+    inset 0 0 0 1px rgb(var(--hud) / 0.95),
+    inset 0 -3px 0 rgb(var(--hud)),
+    inset 0 0 18px rgb(var(--hud) / 0.3);
+}
+.scene-mode:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.scene-mode-icon svg {
+  width: 22px;
+  height: 22px;
+  filter: drop-shadow(0 0 6px currentColor);
+}
+.scene-mode-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.scene-mode-count {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  padding: 0 4px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  color: rgb(255 255 255 / 0.85);
+  background: rgb(0 0 0 / 0.55);
+  border: 1px solid rgb(255 255 255 / 0.12);
+}
+.scene-mode-lock {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  color: #fcd34d;
+}
+.scene-mode-lock svg {
+  width: 12px;
+  height: 12px;
+}
+@media (max-width: 1023px) {
+  .scene-mode {
+    height: 50px;
+  }
+  .scene-mode-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+  .scene-mode-title {
+    font-size: 10.5px;
+  }
+}
+
+/* The picked mode's next lobby, and the way into its drawer. */
+.scene-next {
+  display: flex;
+  min-height: 24px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 2px;
+  font-size: 11px;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.9);
+}
+.scene-next-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+}
+.scene-next-item b {
+  font-size: 13px;
+  color: #fff;
+}
+.scene-lobbies-btn {
+  margin-left: auto;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px 3px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgb(var(--hud));
+  border: 1px solid rgb(var(--hud) / 0.5);
+  background: rgb(var(--hud) / 0.1);
+  transition: background 150ms ease;
+}
+.scene-lobbies-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.scene-lobbies-btn:hover,
+.scene-lobbies-btn:focus-visible {
+  outline: none;
+  color: #fff;
+  background: rgb(var(--hud) / 0.28);
+}
+.scene-lobbies-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* PLAY. */
+.scene-play-btn {
+  --hud-c: 16px;
+  position: relative;
+  display: flex;
+  height: 78px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: #1a1000;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.35), transparent 50%),
+    linear-gradient(180deg, #fde047, #f59e0b);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.45),
+    inset 0 -4px 0 rgb(146 64 14 / 0.45);
+  clip-path: polygon(
+    var(--hud-c) 0,
+    100% 0,
+    100% calc(100% - var(--hud-c)),
+    calc(100% - var(--hud-c)) 100%,
+    0 100%,
+    0 var(--hud-c)
+  );
+  filter: drop-shadow(0 0 18px rgb(250 204 21 / 0.45));
+  transition:
+    filter 150ms ease,
+    transform 120ms ease;
+}
+.scene-play-btn:hover:not(:disabled),
+.scene-play-btn:focus-visible {
+  outline: none;
+  filter: drop-shadow(0 0 26px rgb(250 204 21 / 0.7)) brightness(1.06);
+}
+.scene-play-btn:active:not(:disabled) {
+  transform: translateY(2px);
+}
+.scene-play-btn:disabled {
+  cursor: not-allowed;
+  color: rgb(255 255 255 / 0.55);
+  background: linear-gradient(
+    180deg,
+    rgb(51 65 85 / 0.9),
+    rgb(15 23 42 / 0.95)
+  );
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  filter: none;
+}
+.scene-play-btn.is-blocked {
+  opacity: 0.6;
+}
+/* Solo: a big second call to action under PLAY (no bots online yet, so a
+   game against nations and tribes is the quickest way in). */
+.scene-solo-btn {
+  position: relative;
+  display: flex;
+  width: 100%;
+  margin-top: 10px;
+  height: 56px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: #e0f7ff;
+  background: linear-gradient(
+    180deg,
+    rgb(56 189 248 / 0.28),
+    rgb(14 116 144 / 0.32)
+  );
+  border: 1px solid rgb(125 211 252 / 0.7);
+  clip-path: polygon(
+    0 0,
+    calc(100% - 12px) 0,
+    100% 12px,
+    100% 100%,
+    12px 100%,
+    0 calc(100% - 12px)
+  );
+  box-shadow: inset 0 0 22px rgb(56 189 248 / 0.25);
+  transition:
+    filter 0.15s,
+    transform 0.1s;
+}
+.scene-solo-btn:hover:not(:disabled),
+.scene-solo-btn:focus-visible {
+  outline: none;
+  filter: drop-shadow(0 0 18px rgb(56 189 248 / 0.6)) brightness(1.15);
+}
+.scene-solo-btn:active:not(:disabled) {
+  transform: translateY(2px);
+}
+.scene-solo-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.scene-solo-label {
+  font-size: 22px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+.scene-solo-sub {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgb(186 230 253 / 0.8);
+}
+@media (max-width: 1023px) {
+  .scene-solo-btn {
+    height: 48px;
+    margin-top: 8px;
+  }
+  .scene-solo-label {
+    font-size: 18px;
+  }
+}
+.scene-play-label {
+  font-size: 34px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.scene-play-mode {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+/* A band of light that crosses PLAY every few seconds. */
+.scene-play-glow {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 35%,
+    rgb(255 255 255 / 0.55) 48%,
+    transparent 60%
+  );
+  transform: translateX(-120%);
+  animation: scene-shine 4.5s ease-in-out infinite;
+}
+.scene-play-btn:disabled .scene-play-glow {
+  display: none;
+}
+@keyframes scene-shine {
+  0%,
+  60% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+@media (min-width: 1024px) and (max-height: 800px) {
+  .scene-play-btn {
+    height: 66px;
+  }
+  .scene-play-label {
+    font-size: 30px;
+  }
+}
+@media (max-width: 1023px) {
+  .scene-play-btn {
+    height: 58px;
+  }
+  .scene-play-label {
+    font-size: 26px;
+  }
+  .scene-play-mode {
+    margin-top: 2px;
+    font-size: 9.5px;
+  }
+}
+
+.scene-play-reason {
+  padding: 0 2px;
+  font-size: 11.5px;
+  line-height: 15px;
+  font-weight: 600;
+  color: #fcd34d;
+  text-align: center;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.9);
+}
+
+/* ---- The lobby drawer ---------------------------------------------------- */
+
+.scene-drawer-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgb(2 6 14 / 0.55);
+  animation: scene-fade 200ms ease-out;
+}
+.scene-drawer {
+  position: absolute;
+  top: calc(var(--scene-top) + 8px);
+  right: var(--scene-side);
+  z-index: 41;
+  max-height: calc(100% - var(--scene-top) - 32px);
+  width: min(800px, calc(100% - 2 * var(--scene-side) - 300px));
+  overflow-y: auto;
+  padding: 16px;
+  border: 1px solid rgb(56 189 248 / 0.35);
+  background:
+    radial-gradient(120% 40% at 50% 0%, rgb(56 189 248 / 0.12), transparent),
+    linear-gradient(180deg, rgb(8 18 34 / 0.94), rgb(3 9 18 / 0.97));
+  box-shadow:
+    0 20px 60px rgb(0 0 0 / 0.6),
+    0 0 30px rgb(56 189 248 / 0.12);
+  scrollbar-width: thin;
+  animation: scene-drawer-in 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes scene-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(40px);
+  }
+}
+@keyframes scene-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (max-width: 1023px) {
+  .scene-drawer-scrim {
+    position: fixed;
+    z-index: 55;
+  }
+  .scene-drawer {
+    position: fixed;
+    inset: 0;
+    z-index: 56;
+    width: auto;
+    max-height: none;
+    border: 0;
+    padding: calc(12px + env(safe-area-inset-top)) 12px
+      calc(16px + env(safe-area-inset-bottom));
+  }
+}
+
+/* ---- Around the scene ------------------------------------------------------ */
+
+/* The footer (the language flag) floats bottom centre over the scene on
+   desktop, letting clicks through elsewhere; it hides under the drawer. */
+@media (min-width: 1024px) {
+  body:not(.page-open):not(.in-game) page-footer > footer {
+    position: fixed;
+    left: 50%;
+    bottom: 4px;
+    z-index: 15;
+    width: auto;
+    padding: 0;
+    translate: -50% 0;
+    pointer-events: none;
+    zoom: 0.8;
+  }
+  body:not(.page-open):not(.in-game) page-footer lang-selector {
+    position: static;
+    translate: none;
+    transform: none;
+  }
+  body:not(.page-open):not(.in-game) page-footer :is(lang-selector, a) {
+    pointer-events: auto;
+  }
+  body.home-drawer-open:not(.page-open):not(.in-game) page-footer {
+    visibility: hidden;
+  }
+}
+/* The beta badge steps aside while the lobby drawer is open. (The drawer's
+   flag outlives a trip to another page or a game, hence the :not()s.) */
+body.home-drawer-open:not(.page-open):not(.in-game) #beta-badge {
+  visibility: hidden;
+}
+/* Phones: the beta badge rides above the play bar. */
+@media (max-width: 1023px) {
+  body:not(.page-open) #beta-badge {
+    bottom: 250px;
+  }
+}
+
+/* ---- Still on low effects and with reduced motion ------------------------ */
+
+html[data-fx="low"] .scene-light,
+html[data-fx="low"] .scene-floor > span,
+html[data-fx="low"] .scene-play-glow {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene-light,
+  .scene-floor > span,
+  .scene-play-glow,
+  .scene-drawer,
+  .scene-drawer-scrim {
+    animation: none;
+  }
+  .scene-play-btn,
+  .scene-mode {
+    transition: none;
+  }
+}
+
+/* ---- The nav as the scene's top bar -------------------------------------- */
+
+/* DesktopNavBar's three floating panels become one slim glass bar lying
+   over the scene's top edge: brand (logo, BETA, the AGPL lines) left, the
+   page tabs centre, the utility cluster right. Same elements and events;
+   paint and spacing only. */
+@media (min-width: 1024px) {
+  .navhud {
+    align-items: center;
+    padding: 4px 14px;
+  }
+  .navhud::before {
+    inset: 0;
+    background: linear-gradient(
+      180deg,
+      rgb(3 10 22 / 0.9),
+      rgb(3 10 22 / 0.66)
+    );
+    border-bottom: 1px solid rgb(var(--hud) / 0.26);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 0.32);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .navhud::after {
+    content: "";
+    position: absolute;
+    left: 18%;
+    right: 18%;
+    bottom: -1px;
+    height: 1px;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgb(var(--hud) / 0.95),
+      transparent
+    );
+    box-shadow: 0 0 10px rgb(var(--hud) / 0.7);
+  }
+  .navhud .navhud-panel > :is(.hud-fill, .hud-ring, .hud-brackets) {
+    display: none;
+  }
+  .navhud .navhud-panel {
+    align-self: center;
+  }
+  /* Brand: logo over BETA, the licence lines beside them. */
+  .navhud-brand > div {
+    display: grid;
+    grid-template-rows: auto auto;
+    grid-auto-flow: column;
+    column-gap: 14px;
+    align-items: center;
+    justify-items: start;
+    padding: 2px 0;
+  }
+  .navhud-brand > div > .h-7 {
+    height: 24px;
+  }
+  .navhud-brand .navhud-version.navhud-beta {
+    margin-top: 1px;
+    font-size: 11px;
+  }
+  .navhud-brand > div > :is([data-i18n="main.copyright"], .navhud-src) {
+    padding-left: 12px;
+    border-left: 1px solid rgb(var(--hud) / 0.3);
+  }
+  .navhud-tab {
+    height: 46px;
+  }
+  .navhud-tab.active::after {
+    bottom: -4px;
+  }
+}

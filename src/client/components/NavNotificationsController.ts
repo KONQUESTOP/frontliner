@@ -3,6 +3,7 @@ import { ReactiveController, ReactiveControllerHost } from "lit";
 import { responseHasLinkedIdentity } from "../AccountIdentity";
 import { getCosmeticsHash } from "../Cosmetics";
 import { crazyGamesSDK } from "../CrazyGamesSDK";
+import { friendsStore } from "../friends/FriendsStore";
 import {
   fetchFriendRequests,
   FRIEND_REQUESTS_UPDATED_EVENT,
@@ -10,6 +11,7 @@ import {
   nextFriendRequestsSeq,
   publishFriendRequests,
 } from "../FriendsApi";
+import { isFrontlinerApi } from "../FrontlinerFlag";
 import { latestUserMeResponse } from "../NavAccountButton";
 import {
   signupApi,
@@ -22,6 +24,14 @@ import { getGamesPlayed } from "../Utils";
 const HELP_SEEN_KEY = "helpSeen";
 const STORE_SEEN_HASH_KEY = "storeSeenHash";
 const FRIEND_REQUEST_POLL_MS = 60_000;
+
+/**
+ * On the Frontliner edge nothing here polls: friend requests are pushed
+ * through the inbox into FriendsStore, which publishes them
+ * (publishFriendRequests) like the OpenFront poller does; tournament invites
+ * refresh on focus, on visibility and when the menu comes back.
+ */
+const PUSHED = isFrontlinerApi();
 
 /**
  * Shared notification state for the nav.
@@ -119,6 +129,17 @@ class NavNotificationsStore {
       signupsAvailable() && responseHasLinkedIdentity(response);
     void this.refreshTournamentInvites();
 
+    if (PUSHED) {
+      this.friendRequestsEnabled =
+        response !== false && response.player.publicId !== "";
+      friendsStore.start();
+      // The store may have published before this nav subscribed.
+      if (this.friendRequestsEnabled && friendsStore.snapshot().loaded) {
+        this.setFriendRequests(friendsStore.legacyRequests().incoming);
+      }
+      return;
+    }
+
     if (responseHasLinkedIdentity(response)) {
       this.startFriendRequestPolling(generation);
       return;
@@ -174,16 +195,32 @@ class NavNotificationsStore {
   };
 
   private handleMenuRestored = (): void => {
+    if (PUSHED) {
+      this.friendRequestPollingPaused = false;
+      void this.refreshTournamentInvites();
+      return;
+    }
     if (!this.friendRequestPollingPaused) return;
     this.friendRequestPollingPaused = false;
     if (this.friendRequestsEnabled) this.beginFriendRequestPolling();
   };
 
   private handleVisibilityChange = (): void => {
-    if (!document.hidden) void this.refreshFriendRequests();
+    if (document.hidden) return;
+    if (PUSHED) {
+      if (!this.friendRequestPollingPaused)
+        void this.refreshTournamentInvites();
+      return;
+    }
+    void this.refreshFriendRequests();
   };
 
   private handleFocus = (): void => {
+    if (PUSHED) {
+      if (!this.friendRequestPollingPaused)
+        void this.refreshTournamentInvites();
+      return;
+    }
     void this.refreshFriendRequests();
     void this.refreshTournamentInvites();
   };
@@ -234,6 +271,11 @@ class NavNotificationsStore {
   }
 
   async refreshFriendRequests(): Promise<void> {
+    if (PUSHED) {
+      // Pushed: a refresh is the overview (throttled by the store).
+      if (this.friendRequestsEnabled) await friendsStore.refresh();
+      return;
+    }
     if (
       !this.friendRequestsEnabled ||
       this.friendRequestPollingPaused ||

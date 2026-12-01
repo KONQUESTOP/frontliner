@@ -1,20 +1,27 @@
 import { UserMeResponse } from "@openfront/shared/ApiSchemas";
-import { html } from "lit";
+import { rankedBlock } from "@openfront/shared/party/PartyRules";
+import { html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { responseHasLinkedIdentity } from "../AccountIdentity";
 import { getUserMe } from "../Api";
 import { userAuth } from "../Auth";
+import { pageHead } from "../components/page/PageKit";
 import { gamePortal } from "../GamePortal";
 import type { MatchmakingMode } from "../Matchmaking";
+import { partyClient } from "../party/PartyClient";
 import "../ranked/RankedProgression";
-import { translateText } from "../Utils";
+import {
+  PARTY_CHANGED_EVENT,
+  partyState,
+  type PartyView,
+} from "../party/PartyState";
+import { showToast, translateText } from "../Utils";
 import { BaseModal } from "./BaseModal";
 import {
   trustLockIcon,
   trustRequiredDialog,
   viewerIsTrusted,
 } from "./LobbyCard";
-import { modalHeader } from "./ui/ModalHeader";
 
 @customElement("ranked-modal")
 export class RankedModal extends BaseModal {
@@ -31,6 +38,8 @@ export class RankedModal extends BaseModal {
   // Portal players authenticate through the SDK, not a linked
   // Discord/Google/email account, so track that separately for ranked.
   @state() private portalSignedIn = false;
+  /** The player's party, or null when solo: some queues are closed to it. */
+  @state() private party: PartyView | null = null;
 
   // Eligible to see/play ranked: a linked account or a signed-in portal one.
   private isRankedEligible(): boolean {
@@ -50,6 +59,8 @@ export class RankedModal extends BaseModal {
       "userMeResponse",
       this.handleUserMeResponse as EventListener,
     );
+    this.party = partyState();
+    document.addEventListener(PARTY_CHANGED_EVENT, this.onPartyChanged);
   }
 
   disconnectedCallback() {
@@ -57,7 +68,27 @@ export class RankedModal extends BaseModal {
       "userMeResponse",
       this.handleUserMeResponse as EventListener,
     );
+    document.removeEventListener(PARTY_CHANGED_EVENT, this.onPartyChanged);
     super.disconnectedCallback();
+  }
+
+  private onPartyChanged = (e: Event) => {
+    this.party = (e as CustomEvent<PartyView | null>).detail ?? null;
+  };
+
+  /**
+   * Why the player's party can't start this queue (translated), or null.
+   * A party of two plays Ranked 2v2 together, but only the leader starts
+   * it: the party room queues both members at once.
+   */
+  private partyReason(mode: MatchmakingMode): string | null {
+    const size = this.party?.size ?? 1;
+    const block = rankedBlock(mode, size);
+    if (block !== null) return translateText(block.key, block.params);
+    if (mode === "2v2" && size === 2 && this.party?.isLeader !== true) {
+      return translateText("party.leader_picks");
+    }
+    return null;
   }
 
   private handleUserMeResponse = (
@@ -115,17 +146,17 @@ export class RankedModal extends BaseModal {
   }
 
   protected renderHeaderSlot() {
-    return modalHeader({
+    return pageHead({
       title: translateText("mode_selector.ranked_title"),
       onBack: () => this.close(),
-      ariaLabel: translateText("common.back"),
+      backLabel: translateText("common.back"),
     });
   }
 
   protected renderBody() {
     return html`
-      <div class="custom-scrollbar p-6">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div class="custom-scrollbar pg-page">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           ${this.renderCard(
             translateText("mode_selector.ranked_1v1_title"),
             this.errorMessage ??
@@ -133,6 +164,8 @@ export class RankedModal extends BaseModal {
                 ? translateText("matchmaking_modal.elo", { elo: this.elo })
                 : translateText("mode_selector.ranked_title")),
             () => this.handleRanked("1v1"),
+            false,
+            this.partyReason("1v1"),
           )}
           ${this.renderCard(
             translateText("mode_selector.ranked_2v2_title"),
@@ -141,16 +174,19 @@ export class RankedModal extends BaseModal {
                 ? translateText("matchmaking_modal.elo", { elo: this.elo2v2 })
                 : translateText("mode_selector.ranked_title")),
             () => this.handleRanked("2v2"),
+            false,
+            this.partyReason("2v2"),
           )}
           ${this.renderCard(
             translateText("mode_selector.ranked_clanwars_title"),
             this.errorMessage ??
               translateText("mode_selector.ranked_clanwars_subtitle"),
             () => this.handleRanked("clanwars"),
-            true,
+            false,
+            this.partyReason("clanwars"),
           )}
         </div>
-        <p class="mt-6 text-xs text-white/60 leading-relaxed text-center">
+        <p class="mt-4 text-xs text-white/55 leading-relaxed max-w-3xl">
           ${translateText("mode_selector.ranked_pairing_note")}
         </p>
         <ranked-progression
@@ -174,6 +210,7 @@ export class RankedModal extends BaseModal {
     subtitle: string,
     onClick: () => void,
     wide = false,
+    partyReason: string | null = null,
   ) {
     // Ranked admits trusted accounts only: a green open lock when the
     // player's account is trusted, a red closed one otherwise.
@@ -182,27 +219,52 @@ export class RankedModal extends BaseModal {
           tooltipTitle: translateText(
             "mode_selector.ranked_trust_tooltip_title",
           ),
+          position: "top-3 right-3",
         })
       : "";
+    // A queue tile: mode name, the player's rating, and a rectangular Play
+    // button along the bottom. The whole tile is the button.
     return html`
       <button
         @click=${onClick}
-        class="${
-          wide ? "sm:col-span-2 " : ""
-        }relative flex flex-col w-full min-h-28 sm:min-h-32 rounded-2xl bg-malibu-blue border-0 transition-all duration-200 hover:bg-aquarius hover:scale-[1.03] hover:shadow-[var(--shadow-action-card-hover)] active:bg-malibu-blue/80 active:scale-[0.98] p-6 items-center justify-center gap-3"
+        ?disabled=${partyReason !== null}
+        aria-disabled=${partyReason !== null}
+        data-party-locked=${partyReason !== null ? "" : nothing}
+        class="${wide ? "sm:col-span-3 " : ""}${
+          partyReason !== null
+            ? "opacity-50 cursor-not-allowed pointer-events-none "
+            : ""
+        }group relative flex flex-col w-full min-h-32 sm:min-h-40 text-left pg-panel px-4 pt-4 pb-4 gap-1 transition-colors hover:bg-white/[0.04] hover:border-white/20"
       >
-        <div class="flex flex-col items-center gap-1 text-center">
-          <h3
-            class="text-lg sm:text-xl font-bold text-white uppercase tracking-widest leading-tight"
+        <h3 class="text-2xl font-bold text-white leading-tight tracking-tight">
+          ${title}
+        </h3>
+        <p
+          class="text-[13px] text-white/60 whitespace-pre-line leading-snug tabular-nums"
+        >
+          ${subtitle}
+        </p>
+        ${
+          partyReason !== null
+            ? html`<p
+                class="mt-1 text-xs font-semibold text-amber-200 leading-tight"
+              >
+                ${partyReason}
+              </p>`
+            : nothing
+        }
+        <span
+          class="pg-btn pg-btn--primary mt-auto w-full justify-between pointer-events-none"
+          aria-hidden="true"
+          >${translateText("main.play")}<svg
+            viewBox="0 0 24 24"
+            class="size-4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
           >
-            ${title}
-          </h3>
-          <p
-            class="text-xs text-white/80 uppercase tracking-wider whitespace-pre-line leading-tight"
-          >
-            ${subtitle}
-          </p>
-        </div>
+            <path d="M5 12h14M13 6l6 6-6 6" /></svg
+        ></span>
         ${lock}
       </button>
     `;
@@ -214,6 +276,11 @@ export class RankedModal extends BaseModal {
   }
 
   private async handleRanked(mode: MatchmakingMode) {
+    const partyReason = this.partyReason(mode);
+    if (partyReason !== null) {
+      showToast(partyReason, "red");
+      return;
+    }
     // Ranked admits trusted accounts only; the popup says how to get there
     // (sign in first when signed out). Unknown tier: the service decides.
     if (this.trustKnown() && !viewerIsTrusted(this.userMeResponse)) {
@@ -225,6 +292,16 @@ export class RankedModal extends BaseModal {
       // Inside CrazyGames their sign-in opens; elsewhere our account page.
       if (gamePortal.isOnGamePortal()) void gamePortal.showAuthPrompt();
       else window.showPage?.("page-account");
+      return;
+    }
+
+    // A party of two queues together: the leader asks the party room, which
+    // checks both accounts and registers the pair, then broadcasts `go` so
+    // every member (the leader too) opens the queue with the party id.
+    if (mode === "2v2" && (this.party?.size ?? 1) === 2) {
+      partyClient.go({ kind: "ranked2v2" });
+      showToast(translateText("party.queueing_2v2"), "green");
+      this.close();
       return;
     }
 

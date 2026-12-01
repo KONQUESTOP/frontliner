@@ -232,12 +232,6 @@
         "--mobile-logo-image-url",
         `url("<%- mobileLogoImageUrl %>")`,
       );
-      // Set here, not in a style="url(...)" attribute: Vite's production
-      // build URL-decodes inline style urls and chokes on the EJS tag.
-      document.documentElement.style.setProperty(
-        "--aerial-image-url",
-        `url("<%- aerialImageUrl %>")`,
-      );
     </script>
 
     <script>
@@ -343,14 +337,10 @@
       })();
     </script>
     <div id="hex-grid" class="fixed inset-0 -z-50 pointer-events-none">
-      <!-- Front-page backdrop (styles.css, "Front-page backdrop"): the world
-           seen from a plane, drifting slowly, with clouds passing under. -->
-      <div
-        id="background-layer"
-        class="fl-backdrop-earth"
-        style="background-image: var(--aerial-image-url)"
-      ></div>
-      <div class="fl-backdrop-clouds" aria-hidden="true"></div>
+      <!-- Front-page backdrop (styles.css, "Front-page backdrop"): a living
+           war map, islands and fleets on a dark ocean
+           (src/client/home/HomeBackdrop.ts), under a shade and a vignette. -->
+      <home-backdrop aria-hidden="true"></home-backdrop>
       <div class="fl-backdrop-shade" aria-hidden="true"></div>
       <div class="fl-backdrop-vignette" aria-hidden="true"></div>
       <div

@@ -612,7 +612,7 @@ export class TournamentMatches extends LitElement {
     .match {
       border: 1px solid var(--line);
       background: var(--card);
-      border-radius: 14px;
+      border-radius: 2px;
       padding: 12px 14px;
       display: grid;
       gap: 10px;
@@ -647,7 +647,7 @@ export class TournamentMatches extends LitElement {
       letter-spacing: 0.08em;
       text-transform: uppercase;
       padding: 3px 8px;
-      border-radius: 999px;
+      border-radius: 2px;
       background: rgb(255 255 255 / 0.08);
     }
     .pill.live {
@@ -683,7 +683,7 @@ export class TournamentMatches extends LitElement {
       font-size: 11px;
       font-weight: 700;
       padding: 2px 7px;
-      border-radius: 6px;
+      border-radius: 2px;
       border: 1px solid rgb(250 204 21 / 0.4);
       color: #fde68a;
     }
@@ -739,7 +739,7 @@ export class TournamentMatches extends LitElement {
     .btn {
       border: 1px solid rgb(255 255 255 / 0.16);
       background: rgb(255 255 255 / 0.06);
-      border-radius: 10px;
+      border-radius: 2px;
       padding: 7px 12px;
       font-size: 13px;
       font-weight: 700;

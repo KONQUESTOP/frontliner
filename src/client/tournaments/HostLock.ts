@@ -209,7 +209,7 @@ export class HostPanelLock extends LitElement {
       color: inherit;
       cursor: pointer;
       padding: 6px 12px;
-      border-radius: 10px;
+      border-radius: 2px;
       border: 1px solid rgb(255 255 255 / 0.18);
       background: rgb(255 255 255 / 0.06);
     }
@@ -233,7 +233,7 @@ export class HostPanelLock extends LitElement {
       color: inherit;
       width: min(240px, 60vw);
       padding: 6px 10px;
-      border-radius: 10px;
+      border-radius: 2px;
       border: 1px solid rgb(255 255 255 / 0.2);
       background: rgb(0 0 0 / 0.35);
     }

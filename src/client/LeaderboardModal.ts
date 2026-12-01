@@ -9,7 +9,7 @@ import type {
   LeaderboardPlayerList,
   PlayerLadder,
 } from "./components/leaderboard/LeaderboardPlayerList";
-import { modalHeader } from "./components/ui/ModalHeader";
+import { pageHead } from "./components/page/PageKit";
 import { translateText } from "./Utils";
 
 const TAB_KEYS = ["players", "players2v2", "playersFfa", "clans"] as const;
@@ -132,30 +132,22 @@ export class LeaderboardModal extends BaseModal {
     if (this.clanDateRange) {
       const start = new Date(this.clanDateRange.start).toLocaleDateString();
       const end = new Date(this.clanDateRange.end).toLocaleDateString();
-      dateRange = html`<span
-        class="text-sm font-normal text-white/40 ml-2 wrap-break-words"
-        >(${start} - ${end})</span
-      >`;
+      dateRange = html`<span class="pg-num">${start} – ${end}</span>`;
     }
     const refreshTime = html`<span
-      class="text-sm font-normal text-white/40 ml-2 wrap-break-words italic"
-      >(${translateText("leaderboard_modal.refresh_time")})</span
+      >${translateText("leaderboard_modal.refresh_time")}</span
     >`;
 
-    return modalHeader({
-      titleContent: html`
-        <div class="flex flex-wrap items-center gap-2">
-          <span
-            class="text-white text-xl sm:text-2xl font-bold uppercase tracking-widest"
-          >
-            ${translateText("leaderboard_modal.title")}
-          </span>
-          ${this.activeTab === "clans" ? dateRange : ""}
-          ${this.rankedTypeFor(this.activeTab) !== null ? refreshTime : ""}
-        </div>
-      `,
+    return pageHead({
+      title: translateText("leaderboard_modal.title"),
+      meta:
+        this.activeTab === "clans"
+          ? dateRange
+          : this.rankedTypeFor(this.activeTab) !== null
+            ? refreshTime
+            : undefined,
       onBack: () => this.close(),
-      ariaLabel: translateText("common.close"),
+      backLabel: translateText("common.close"),
     });
   }
 

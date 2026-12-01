@@ -42,18 +42,18 @@ import type { CreatorChangedDetail } from "./components/CreatorCodePanel";
 import { ffaSummaryFromMe } from "./components/ffaRating/FfaRatingSummary";
 import "./components/baseComponents/stats/DiscordUserHeader";
 import "./components/baseComponents/stats/PlayerGameHistoryView";
-import type { RewardsChangedDetail } from "./components/RewardsPanel";
+import { pageHead } from "./components/page/PageKit";
 import "./components/baseComponents/stats/PlayerStatsTable";
 import "./components/baseComponents/stats/PlayerStatsTree";
 import "./components/baseComponents/stats/SteamUserHeader";
 import "./components/CopyButton";
 import "./components/CreatorCodePanel";
-import { appleButton, appleGlyph } from "./components/ui/AppleButton";
+import type { RewardsChangedDetail } from "./components/RewardsPanel";
 import "./components/CurrencyDisplay";
 import "./components/Difficulties";
-import { googleLinkButton } from "./components/ui/GoogleLinkButton";
+import { appleButton, appleGlyph } from "./components/ui/AppleButton";
 import "./components/FriendsList";
-import { modalHeader } from "./components/ui/ModalHeader";
+import { googleLinkButton } from "./components/ui/GoogleLinkButton";
 import "./components/ProfileCard";
 import "./components/ProfileProgression";
 import "./components/RewardsPanel";
@@ -208,12 +208,12 @@ export class AccountModal extends BaseModal {
   protected renderHeaderSlot() {
     const isLoggedIn = !!this.userMeResponse?.user;
     const publicId = this.userMeResponse?.player?.publicId ?? "";
-    return modalHeader({
+    return pageHead({
       title: translateText("account_modal.title"),
       onBack: () => this.close(),
-      ariaLabel: translateText("common.back"),
+      backLabel: translateText("common.back"),
       // Not on Poki: the profile link leads players off Poki.
-      rightContent:
+      actions:
         isLoggedIn &&
         !this.isLoadingUser &&
         publicId &&
@@ -287,7 +287,7 @@ export class AccountModal extends BaseModal {
     }
     return html`
       <div class="custom-scrollbar mr-1">
-        <div class="p-6">${this.renderTab(tab)}</div>
+        <div class="pg-page">${this.renderTab(tab)}</div>
       </div>
     `;
   }
@@ -315,7 +315,7 @@ export class AccountModal extends BaseModal {
         .value=${this.email}
         @input=${this.handleEmailInput}
         placeholder=${translateText("account_modal.email_placeholder")}
-        class="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-white/20 focus:outline-none focus:ring-2 focus:ring-malibu-blue/50 focus:border-malibu-blue/50 transition-all font-medium hover:bg-white/10"
+        class="w-full h-11 px-4 bg-black/25 border border-white/12 rounded-[2px] text-white placeholder-white/30 focus:outline-none focus:border-[var(--pg-accent)] transition-colors font-medium hover:border-white/25"
       />
       <o-button
         variant="primary"
@@ -364,14 +364,14 @@ export class AccountModal extends BaseModal {
           class="grid gap-6 md:grid-cols-2 md:items-start"
         >
           <div class="flex flex-col gap-6">
-            <div class="bg-white/5 rounded-xl border border-white/10 p-6">
-              <div class="flex flex-col items-center gap-4">
-                <div
-                  class="text-xs text-white/40 uppercase tracking-widest font-bold border-b border-white/5 pb-2 px-8"
-                >
-                  ${translateText("account_modal.connected_as")}
+            <div class="pg-panel">
+              <div class="flex flex-col items-stretch">
+                <div class="pg-panel__head">
+                  <h2 class="pg-section-title">
+                    ${translateText("account_modal.connected_as")}
+                  </h2>
                 </div>
-                <div class="flex items-center gap-8 justify-center flex-wrap">
+                <div class="flex items-start gap-6 flex-wrap p-4">
                   <discord-user-header
                     .data=${this.userMeResponse?.user?.discord ?? null}
                   ></discord-user-header>
@@ -726,13 +726,12 @@ export class AccountModal extends BaseModal {
     void this.refreshUserMe().then(() => this.requestUpdate());
   };
 
-  private renderEmptyState(icon: string, message: string): TemplateResult {
+  // The icon argument is kept for the callers; the page design system shows
+  // no emoji icons, so only the message renders.
+  private renderEmptyState(_icon: string, message: string): TemplateResult {
     return html`
-      <div
-        class="bg-white/5 rounded-xl border border-white/10 p-12 flex flex-col items-center justify-center text-center"
-      >
-        <div class="text-4xl mb-3">${icon}</div>
-        <p class="text-white/60 text-sm">${message}</p>
+      <div class="pg-empty">
+        <p class="pg-empty__title">${message}</p>
       </div>
     `;
   }
@@ -860,15 +859,15 @@ export class AccountModal extends BaseModal {
     const me = this.userMeResponse?.user;
     if (me?.discord) {
       return html`
-        <div class="flex flex-col items-center gap-3 w-full">
+        <div class="flex flex-col items-start gap-3 w-full">
           ${this.renderCurrency()} ${this.renderGoogleLink()}
           ${this.renderAppleLink()} ${this.renderSteamLink()}
         </div>
       `;
     } else if (me?.google) {
       return html`
-        <div class="flex flex-col items-center gap-3 w-full">
-          <div class="text-white text-lg font-medium">
+        <div class="flex flex-col items-start gap-3 w-full">
+          <div class="text-white text-base font-semibold">
             ${translateText("account_modal.linked_account", {
               account_name: me.google.email,
             })}
@@ -879,8 +878,8 @@ export class AccountModal extends BaseModal {
       `;
     } else if (me?.email) {
       return html`
-        <div class="flex flex-col items-center gap-3 w-full">
-          <div class="text-white text-lg font-medium">
+        <div class="flex flex-col items-start gap-3 w-full">
+          <div class="text-white text-base font-semibold">
             ${translateText("account_modal.linked_account", {
               account_name: me.email,
             })}
@@ -894,7 +893,7 @@ export class AccountModal extends BaseModal {
       // often Apple's private relay, which means nothing to the player, so it
       // is not shown.
       return html`
-        <div class="flex flex-col items-center gap-3 w-full">
+        <div class="flex flex-col items-start gap-3 w-full">
           <div class="text-white text-lg font-medium">
             ${translateText("account_modal.signed_in_with_apple")}
           </div>
@@ -907,7 +906,7 @@ export class AccountModal extends BaseModal {
       // identity or unlinking Steam itself, so no Discord/Google CTA here —
       // just the currency balance and (session) logout.
       return html`
-        <div class="flex flex-col items-center gap-3 w-full">
+        <div class="flex flex-col items-start gap-3 w-full">
           ${this.renderCurrency()}
         </div>
       `;
@@ -1126,29 +1125,27 @@ export class AccountModal extends BaseModal {
     this.loadFrontlinerProviders();
     const providers = this.frontlinerProviders;
     return html`
-      <div class="flex items-center justify-center p-6 min-h-full">
-        <div
-          class="w-full max-w-md bg-white/5 rounded-2xl border border-white/10 p-8"
-        >
-          <div class="text-center mb-8">
-            <p class="text-white/50 text-sm font-medium">
+      <div class="pg-page">
+        <div class="w-full max-w-md pg-panel p-6">
+          <div class="mb-5">
+            <p class="text-white/70 text-sm font-medium">
               ${translateText("account_modal.sign_in_desc")}
             </p>
           </div>
           ${this.renderLoginError()}
-          <div class="space-y-6" data-login-providers>
+          <div class="space-y-3" data-login-providers>
             ${
               providers === null
-                ? html`<div class="flex justify-center p-4">
+                ? html`<div class="flex p-2">
                     <div
-                      class="w-8 h-8 border-4 border-cyan-400/30 border-t-cyan-300 rounded-full animate-spin"
+                      class="w-4 h-4 border-2 border-white/15 border-t-[var(--pg-accent)] rounded-full animate-spin"
                     ></div>
                   </div>`
                 : nothing
             }
             ${
               providers?.length === 0
-                ? html`<p class="text-white/50 text-sm text-center">
+                ? html`<p class="text-white/50 text-sm">
                     ${translateText("account_modal.no_login_providers")}
                   </p>`
                 : nothing
@@ -1158,7 +1155,7 @@ export class AccountModal extends BaseModal {
                 ? html`<button
                     data-login="discord"
                     @click="${this.handleDiscordLogin}"
-                    class="w-full px-6 py-4 text-white bg-[#5865F2] hover:bg-[#4752C4] border border-transparent rounded-xl focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#5865F2] transition-colors duration-200 flex items-center justify-center gap-3 shadow-lg hover:shadow-[#5865F2]/20"
+                    class="w-full h-12 px-5 text-white bg-[#5865F2] hover:bg-[#4752C4] border border-transparent rounded-[2px] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#5865F2] transition-colors duration-200 flex items-center justify-center gap-3"
                   >
                     <img
                       src=${assetUrl("images/DiscordLogo.svg")}
@@ -1176,7 +1173,7 @@ export class AccountModal extends BaseModal {
                 ? html`<button
                     data-login="google"
                     @click="${this.handleGoogleLogin}"
-                    class="w-full px-6 py-4 text-[#1f1f1f] bg-white hover:bg-[#f7f8f8] border border-[#dadce0] rounded-xl focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#4285F4] transition-colors duration-200 flex items-center justify-center gap-3 shadow-lg"
+                    class="w-full h-12 px-5 text-[#1f1f1f] bg-white hover:bg-[#f7f8f8] border border-[#dadce0] rounded-[2px] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#4285F4] transition-colors duration-200 flex items-center justify-center gap-3"
                   >
                     <img
                       src=${assetUrl("images/GoogleLogo.svg")}

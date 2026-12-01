@@ -1,8 +1,9 @@
 // GET /users/@me, built from D1 in one batch of reads (§5.1). The GameRoom
-// calls it in-process at join (§4.5), so it must stay cheap: 11 indexed
+// calls it in-process at join (§4.5), so it must stay cheap: 12 indexed
 // SELECTs, one round trip.
 
 import type { UserMeResponse } from "@openfront/shared/ApiSchemas";
+import { FRIENDS_MAX } from "@openfront/shared/friends/FriendsSchemas";
 import { SEASONS, skinFlare } from "@openfront/shared/FrontlinerCatalog";
 import { ownedExtraFlares } from "@openfront/shared/FrontlinerCosmetics";
 import {
@@ -54,6 +55,7 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
     seasons,
     verifications,
     welcomes,
+    friendRows,
   ] = await db.batch([
     q(`SELECT * FROM users WHERE id = ?`, userId),
     q(`SELECT * FROM identities WHERE user_id = ? ORDER BY linked_at`, userId),
@@ -92,6 +94,14 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
     q(`SELECT * FROM account_verification WHERE user_id = ?`, userId),
     q(
       `SELECT d_caps, at FROM ledger WHERE user_id = ? AND reason = '${LedgerReason.WelcomeBonus}' AND ref = '${WELCOME_BONUS_REF}'`,
+      userId,
+    ),
+    // Accepted friends' publicIds (routes/friends.ts): they feed
+    // gameStartInfo.players[].friends, which biases team assignment.
+    q(
+      `SELECT u.public_id FROM friendships f
+         JOIN users u ON u.id = f.friend_id AND u.deleted_at IS NULL
+        WHERE f.user_id = ? ORDER BY f.created_at LIMIT ${FRIENDS_MAX}`,
       userId,
     ),
   ]);
@@ -213,7 +223,9 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
         name: r.name,
         createdAt: iso(r.created_at),
       })),
-      friends: [],
+      friends: (friendRows.results as { public_id: string }[]).map(
+        (f) => f.public_id,
+      ),
       subscription: null,
       frontliner: {
         season: season.id,

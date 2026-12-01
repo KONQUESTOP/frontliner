@@ -4,6 +4,10 @@
 @import "./styles/hud/utilities.css";
 @import "./styles/home/hud.css";
 @import "./styles/home/navhud.css";
+@import "./styles/home/scene.css";
+@import "./styles/home/locker.css";
+@import "./styles/home/friends.css";
+@import "./styles/pages/pages.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant hover (&:hover);
@@ -1026,78 +1030,12 @@ unit-display .tutorial-highlight::after {
   opacity: 1;
 }
 
-/* Front-page backdrop: the layers inside #hex-grid (index.html). The world
-   from a plane: the aerial map drifts steadily, clouds pass under faster, and
-   a navy shade keeps the menu readable on top. */
+/* Front-page backdrop: the layers inside #hex-grid (index.html). The living
+   war map (<home-backdrop>) under a navy shade and a vignette that keep the
+   menu readable on top. */
 #hex-grid {
   background: #04070f;
   overflow: hidden;
-}
-
-.fl-backdrop-earth {
-  position: absolute;
-  inset: -8%;
-  background-size: cover;
-  background-position: 40% 40%;
-  filter: saturate(1.1) brightness(0.8);
-  animation: fl-flyover 30s ease-in-out infinite alternate;
-  will-change: transform;
-}
-
-@keyframes fl-flyover {
-  0% {
-    transform: scale(1.25) translate3d(4%, 3%, 0);
-  }
-  100% {
-    transform: scale(1.4) translate3d(-5%, -3%, 0);
-  }
-}
-
-/* Soft clouds well below the plane, drifting across faster than the ground. */
-.fl-backdrop-clouds {
-  position: absolute;
-  inset: -30%;
-  background:
-    radial-gradient(
-      18% 9% at 20% 30%,
-      rgb(255 255 255 / 0.35),
-      transparent 70%
-    ),
-    radial-gradient(
-      14% 7% at 26% 34%,
-      rgb(255 255 255 / 0.25),
-      transparent 70%
-    ),
-    radial-gradient(
-      22% 10% at 70% 60%,
-      rgb(255 255 255 / 0.3),
-      transparent 70%
-    ),
-    radial-gradient(
-      12% 6% at 62% 56%,
-      rgb(255 255 255 / 0.22),
-      transparent 70%
-    ),
-    radial-gradient(
-      16% 8% at 45% 85%,
-      rgb(255 255 255 / 0.25),
-      transparent 70%
-    ),
-    radial-gradient(10% 5% at 85% 20%, rgb(255 255 255 / 0.2), transparent 70%);
-  filter: blur(18px);
-  /* Alternating rather than looping: a looping drift would snap back to
-     its start every cycle, which shows at this speed. */
-  animation: fl-clouds 25s ease-in-out infinite alternate;
-  will-change: transform;
-}
-
-@keyframes fl-clouds {
-  0% {
-    transform: translate3d(12%, 6%, 0);
-  }
-  100% {
-    transform: translate3d(-12%, -6%, 0);
-  }
 }
 
 /* Darkens the map toward the top and bottom, where the nav and footer sit. */
@@ -1107,12 +1045,12 @@ unit-display .tutorial-highlight::after {
   background:
     linear-gradient(
       180deg,
-      rgb(4 7 15 / 0.75) 0%,
-      rgb(4 7 15 / 0.35) 30%,
-      rgb(4 7 15 / 0.35) 70%,
-      rgb(4 7 15 / 0.8) 100%
+      rgb(4 7 15 / 0.7) 0%,
+      rgb(4 7 15 / 0.22) 30%,
+      rgb(4 7 15 / 0.22) 70%,
+      rgb(4 7 15 / 0.75) 100%
     ),
-    rgb(8 20 45 / 0.25);
+    rgb(8 20 45 / 0.15);
 }
 
 .fl-backdrop-vignette {
@@ -1125,10 +1063,977 @@ unit-display .tutorial-highlight::after {
   );
 }
 
+/* The living war map (<home-backdrop>, src/client/home/HomeBackdrop.ts): a
+   2D canvas of ocean, islands and fleets (border glow drawn in the same
+   canvas), under the shade. Calmer and darker in the
+   middle, where the squad stands. */
+home-backdrop {
+  position: absolute;
+  inset: 0;
+  display: block;
+  pointer-events: none;
+}
+home-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 34% 40% at 50% 56%,
+    rgb(3 7 16 / 0.6),
+    rgb(3 7 16 / 0.25) 60%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+.home-backdrop-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0.95;
+}
+
+/* ---- Party screen ------------------------------------------------------
+   <party-panel> (src/client/party/PartyPanel.ts), the squad on the
+   front-page scene (layout: styles/home/scene.css), <party-land> (PartyLand.ts) for each member, and the invite toast
+   (PartyInviteToast.ts). The members stand on glowing pedestals as tilted,
+   extruded slabs of land wearing their skins, gently bobbing over a neon
+   floor grid. Motion plays on the high effects tier only;
+   <html data-fx="low"> and prefers-reduced-motion keep everything still. */
+
+.party-title-pip {
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  background: rgb(var(--hud));
+  box-shadow:
+    0 0 8px rgb(var(--hud) / 0.9),
+    0 0 2px #fff;
+}
+
+.party-slot {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 6px;
+}
+.party-slot.is-filled {
+  animation: party-slot-in 650ms cubic-bezier(0.22, 1.4, 0.36, 1) both;
+}
+@keyframes party-slot-in {
+  from {
+    opacity: 0;
+    transform: translateY(-26px) scale(0.7);
+  }
+  60% {
+    opacity: 1;
+  }
+}
+
+.party-slot-figure {
+  position: relative;
+  width: 100%;
+}
+
+/* ---- One piece of land (<party-land>) --------------------------------- */
+
+party-land {
+  display: block;
+  width: 100%;
+}
+.party-land {
+  position: relative;
+  width: 100%;
+  max-width: 150px;
+  margin: 0 auto 8px;
+  aspect-ratio: 1 / 0.92;
+}
+
+.party-land-pedestal {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: 0;
+  aspect-ratio: 1;
+  transform: perspective(calc(var(--land-w, 150px) * 1.75)) rotateX(74deg);
+  transform-origin: 50% 100%;
+  transform-style: preserve-3d;
+  border-radius: 50%;
+  translate: 0 10%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--slot-color) 55%, transparent) 0%,
+    color-mix(in srgb, var(--slot-color) 18%, transparent) 45%,
+    transparent 70%
+  );
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--slot-color) 70%, transparent),
+    0 0 26px 2px color-mix(in srgb, var(--slot-color) 55%, transparent),
+    inset 0 0 20px color-mix(in srgb, var(--slot-color) 60%, transparent);
+  pointer-events: none;
+}
+.party-land-pedestal > span {
+  position: absolute;
+  inset: 9%;
+  border-radius: 50%;
+  border: 2px dashed color-mix(in srgb, var(--slot-color) 80%, #fff);
+  opacity: 0.7;
+  animation: party-spin 14s linear infinite;
+}
+@keyframes party-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.party-land-shadow {
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: 3%;
+  height: 12%;
+  border-radius: 50%;
+  background: radial-gradient(rgb(0 0 0 / 0.65), transparent 70%);
+  filter: blur(2px);
+  animation: party-shadow 3.6s ease-in-out infinite;
+  animation-delay: calc(var(--slot-i, 0) * -0.9s);
+}
+
+.party-land-figure {
+  position: absolute;
+  inset: 0 0 20% 0;
+  animation: party-bob 3.6s ease-in-out infinite;
+  animation-delay: calc(var(--slot-i, 0) * -0.9s);
+}
+@keyframes party-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+@keyframes party-shadow {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(0.82);
+    opacity: 0.7;
+  }
+}
+
+/* The slab, tilted back as if standing on the floor, with a neon glow. */
+.party-land-slab {
+  --rx: 34deg;
+  --zoom: 1;
+  position: absolute;
+  inset: 6% 4% 4%;
+  /* --tilt-x / --tilt-y: the drag tilt of your own land (PartyLand.ts). */
+  transform: perspective(calc(var(--land-w, 150px) * 3.5))
+    rotateX(calc(var(--rx) + var(--tilt-x, 0deg))) rotateY(var(--tilt-y, 0deg))
+    scale(var(--zoom));
+  transform-origin: 50% 85%;
+  filter: drop-shadow(
+      0 0 10px color-mix(in srgb, var(--slot-color) 55%, transparent)
+    )
+    drop-shadow(0 6px 6px rgb(0 0 0 / 0.5));
+  transition:
+    transform 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 350ms ease;
+}
+.party-slot.is-local:hover .party-land-slab,
+.party-slot-empty:hover .party-land-slab {
+  --rx: 22deg;
+  --zoom: 1.05;
+}
+/* While dragged, the slab follows the pointer frame by frame. */
+.party-land.is-tilting .party-land-slab {
+  transition: filter 350ms ease;
+}
+
+/* ---- Your own land: drag to tilt, tap to drop a bomb --------------------- */
+
+.party-land.is-interactive .party-land-figure {
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.party-land.is-interactive.is-tilting .party-land-figure {
+  cursor: grabbing;
+}
+.party-land.is-interactive .party-land-figure:focus-visible .party-land-slab {
+  filter: drop-shadow(0 0 2px #fff)
+    drop-shadow(0 0 12px color-mix(in srgb, var(--slot-color) 80%, transparent));
+}
+/* The bomb falls in this layer (upright, over the leaning slab). */
+.party-land-sky {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 3;
+}
+.party-land-bomb {
+  position: absolute;
+  width: clamp(14px, 9%, 30px);
+  aspect-ratio: 0.5;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  filter: drop-shadow(0 0 5px rgb(255 200 120 / 0.7));
+  opacity: 0;
+}
+.party-land-bomb::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 85%;
+  width: 3px;
+  height: 220%;
+  transform: translateX(-50%);
+  background: linear-gradient(to top, rgb(255 230 200 / 0.7), transparent);
+  filter: blur(1.5px);
+  border-radius: 3px;
+}
+/* Inside the slab: the flash and the crater, cut to the coast. */
+.party-land-scar {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+.party-land-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  mix-blend-mode: screen;
+}
+.party-land-crater,
+.party-land-fireball,
+.party-land-blast-canvas {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.party-land-crater {
+  opacity: 0;
+}
+/* Inside the slab too (it leans with the land), but not cut to the coast:
+   the shockwave rolls out over the water. */
+.party-land-blast {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+.party-land-fireball {
+  opacity: 0;
+  mix-blend-mode: screen;
+}
+.party-land-blast-canvas {
+  border-radius: 0;
+}
+
+/* The one-time "drag to tilt" hint under your land. */
+.party-land-hint {
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  z-index: 4;
+  translate: -50% 0;
+  padding: 2px 8px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  white-space: nowrap;
+  color: rgb(224 242 254 / 0.9);
+  border: 1px solid rgb(125 211 252 / 0.4);
+  background: rgb(4 12 26 / 0.75);
+  pointer-events: none;
+  animation: party-hint 2.4s ease-in-out infinite;
+}
+@media (max-width: 1023px) {
+  .party-land-hint {
+    max-width: 140%;
+    padding: 1px 5px;
+    font-size: 8px;
+    line-height: 11px;
+    letter-spacing: 0.05em;
+    text-align: center;
+    white-space: normal;
+  }
+}
+@keyframes party-hint {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Your equipped crown, floating over your land (beside the leader crown). */
+.party-cosmetic-crown {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  z-index: 2;
+  width: clamp(26px, 15%, 44px);
+  height: auto;
+  translate: -50% 0;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.65))
+    drop-shadow(0 0 8px rgb(255 255 255 / 0.25));
+  animation: party-bob 3.6s ease-in-out infinite;
+}
+.party-cosmetic-crown.beside-leader {
+  translate: 30% 0;
+}
+.party-crown.has-cosmetic {
+  translate: -110% 0;
+}
+
+/* Add friend, under another member's name (<add-friend-chip>). */
+.party-add-friend {
+  display: flex;
+  justify-content: center;
+  max-width: 100%;
+  margin-top: 3px;
+}
+.party-add-friend:empty {
+  display: none;
+}
+
+.party-land-layer,
+.party-land-top,
+.party-land-swap {
+  position: absolute;
+  inset: 0;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+/* The slab's sides: the coast repeated a step lower each layer, darker. */
+.party-land-layer {
+  background: color-mix(in srgb, var(--slot-color) 34%, #01040b);
+  transform: translateY(calc(var(--k) * var(--land-w, 150px) * 0.0115));
+}
+.party-land-layer:first-child {
+  background: #01040b;
+  filter: blur(0.5px);
+}
+.party-land-top {
+  overflow: hidden;
+}
+/* A slow band of light over the land. */
+.party-land-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 35%,
+    rgb(255 255 255 / 0.28) 48%,
+    transparent 60%
+  );
+  background-size: 260% 100%;
+  background-position: 160% 0;
+  mix-blend-mode: soft-light;
+  animation: party-sheen 7s ease-in-out infinite;
+  animation-delay: calc(var(--slot-i, 0) * -1.6s);
+}
+@keyframes party-sheen {
+  0%,
+  55% {
+    background-position: 160% 0;
+  }
+  100% {
+    background-position: -60% 0;
+  }
+}
+.party-land-coast {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.party-land-coast path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--slot-color) 60%, #fff);
+  stroke-width: 1.6px;
+  stroke-linejoin: round;
+}
+/* Skin change: a white flash over the land. */
+.party-land-swap {
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+.party-land-swap.run {
+  animation: party-swap 700ms ease-out;
+}
+@keyframes party-swap {
+  0% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* An empty slot: the coast as a dashed hologram. */
+.party-land.is-empty .party-land-slab {
+  filter: drop-shadow(
+    0 0 6px color-mix(in srgb, var(--slot-color) 35%, transparent)
+  );
+}
+.party-land.is-empty .party-land-coast path {
+  fill: color-mix(in srgb, var(--slot-color) 8%, transparent);
+  stroke: color-mix(in srgb, var(--slot-color) 65%, transparent);
+  stroke-dasharray: 5 5;
+  animation: party-dash 18s linear infinite;
+}
+.party-land.is-empty .party-land-pedestal {
+  opacity: 0.45;
+}
+.party-land.is-empty .party-land-shadow {
+  display: none;
+}
+@keyframes party-dash {
+  to {
+    stroke-dashoffset: -400;
+  }
+}
+
+.party-land.is-offline .party-land-figure {
+  filter: grayscale(0.85) brightness(0.55);
+  animation-play-state: paused;
+}
+.party-land.is-offline .party-land-pedestal {
+  opacity: 0.35;
+}
+
+.party-crown {
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  color: #fbbf24;
+  filter: drop-shadow(0 0 6px rgb(251 191 36 / 0.85))
+    drop-shadow(0 1px 1px rgb(0 0 0 / 0.8));
+  animation: party-bob 3.6s ease-in-out infinite;
+  animation-delay: calc(var(--slot-i, 0) * -0.9s);
+  z-index: 2;
+}
+.party-crown svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* ---- Names, tags and the small controls under a member ---------------- */
+
+.party-nameplate {
+  position: relative;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 1px 8px 2px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  text-shadow: var(--text-shadow-hud-rim);
+  display: flex;
+  min-width: 0;
+}
+.party-nameplate::after {
+  content: "";
+  position: absolute;
+  left: 20%;
+  right: 20%;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--slot-color, rgb(var(--hud)));
+  box-shadow: 0 0 6px var(--slot-color, rgb(var(--hud)));
+}
+.party-nameplate.is-empty {
+  font-size: 10px;
+  font-weight: 700;
+  color: rgb(255 255 255 / 0.55);
+}
+.party-nameplate.is-empty::after {
+  opacity: 0.35;
+}
+.party-name {
+  min-width: 0;
+}
+@media (max-width: 639px) {
+  .party-nameplate {
+    font-size: 11.5px;
+    padding: 1px 3px 2px;
+  }
+}
+
+.party-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 3px;
+  min-height: 16px;
+  margin-top: 3px;
+}
+.party-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 5px;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  background: rgb(0 0 0 / 0.45);
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 14px;
+  color: rgb(255 255 255 / 0.55);
+  white-space: nowrap;
+}
+.party-tag svg {
+  width: 9px;
+  height: 9px;
+}
+.party-tag.is-you {
+  color: #04070f;
+  border-color: transparent;
+  background: var(--slot-color, rgb(var(--hud)));
+}
+.party-tag.is-ready {
+  color: #6ee7b7;
+  border-color: rgb(52 211 153 / 0.5);
+  background: rgb(6 78 59 / 0.5);
+}
+.party-tag.is-leader {
+  color: #fcd34d;
+  border-color: rgb(251 191 36 / 0.45);
+  background: rgb(120 53 15 / 0.45);
+}
+.party-tag.is-offline {
+  color: rgb(255 255 255 / 0.4);
+}
+
+.party-slot-empty {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  opacity: 0.6;
+  transition: opacity 200ms ease;
+  cursor: pointer;
+}
+.party-slot-empty:hover,
+.party-slot-empty:focus-visible {
+  opacity: 1;
+  outline: none;
+}
+.party-slot-empty:disabled {
+  cursor: progress;
+}
+.party-slot-plus {
+  position: absolute;
+  top: 34%;
+  left: 50%;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: color-mix(in srgb, var(--slot-color, #60a5fa) 30%, #04070f);
+  border: 1px solid color-mix(in srgb, var(--slot-color, #60a5fa) 80%, #fff);
+  animation: party-plus 2.4s ease-in-out infinite;
+}
+.party-slot-empty .party-slot-plus {
+  --slot-color: inherit;
+}
+.party-slot-plus svg {
+  width: 16px;
+  height: 16px;
+}
+@keyframes party-plus {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(125 211 252 / 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgb(125 211 252 / 0);
+  }
+}
+
+.party-member-menu-btn {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  z-index: 3;
+  width: 24px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  color: rgb(255 255 255 / 0.75);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(4 10 22 / 0.75);
+  border-radius: 4px;
+}
+.party-member-menu-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.party-member-menu-btn:hover,
+.party-member-menu-btn[aria-expanded="true"] {
+  color: #fff;
+  border-color: rgb(var(--hud) / 0.7);
+}
+.party-member-menu {
+  position: absolute;
+  top: 24px;
+  right: 0;
+  z-index: 40;
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid rgb(var(--hud) / 0.45);
+  background: rgb(6 14 28 / 0.96);
+  box-shadow:
+    0 10px 26px rgb(0 0 0 / 0.55),
+    0 0 18px rgb(var(--hud) / 0.18);
+  animation: var(--animate-hud-rise);
+}
+.party-member-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  color: rgb(255 255 255 / 0.85);
+  border-radius: 3px;
+}
+.party-member-menu button svg {
+  width: 14px;
+  height: 14px;
+}
+.party-member-menu button:hover,
+.party-member-menu button:focus-visible {
+  outline: none;
+  color: #fff;
+  background: rgb(var(--hud) / 0.18);
+}
+.party-member-menu button.is-danger:hover {
+  background: rgb(239 68 68 / 0.22);
+  color: #fecaca;
+}
+
+/* ---- Buttons and inputs ------------------------------------------------ */
+
+.party-btn {
+  --hud-c: 8px;
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: rgb(255 255 255 / 0.9);
+  background: linear-gradient(180deg, rgb(20 38 64 / 0.9), rgb(6 14 28 / 0.95));
+  box-shadow: inset 0 0 0 1px rgb(var(--hud, 34 168 240) / 0.45);
+  clip-path: polygon(
+    var(--hud-c) 0,
+    100% 0,
+    100% calc(100% - var(--hud-c)),
+    calc(100% - var(--hud-c)) 100%,
+    0 100%,
+    0 var(--hud-c)
+  );
+  transition:
+    filter 150ms ease,
+    transform 150ms ease,
+    background 150ms ease;
+}
+.party-btn svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.party-btn:hover:not(:disabled),
+.party-btn:focus-visible {
+  outline: none;
+  filter: brightness(1.2);
+}
+.party-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.party-btn:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+.party-btn-primary {
+  color: #03121f;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.25), transparent 55%),
+    linear-gradient(90deg, #38bdf8, #22d3ee);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.25),
+    0 0 18px rgb(34 211 238 / 0.35);
+}
+.party-btn-go {
+  color: #022c22;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.25), transparent 55%),
+    linear-gradient(90deg, #34d399, #a3e635);
+}
+.party-btn-ready {
+  color: #6ee7b7;
+  background: rgb(6 78 59 / 0.55);
+  box-shadow: inset 0 0 0 1px rgb(52 211 153 / 0.6);
+}
+
+.party-icon-btn {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: rgb(255 255 255 / 0.75);
+  border: 1px solid rgb(255 255 255 / 0.12);
+  background: rgb(4 10 22 / 0.6);
+  transition:
+    color 150ms ease,
+    border-color 150ms ease,
+    background 150ms ease;
+}
+.party-icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.party-icon-btn:hover,
+.party-icon-btn:focus-visible {
+  outline: none;
+  color: #fff;
+  border-color: rgb(var(--hud) / 0.7);
+  background: rgb(var(--hud) / 0.15);
+}
+.party-icon-btn-danger:hover,
+.party-icon-btn-danger:focus-visible {
+  border-color: rgb(248 113 113 / 0.7);
+  background: rgb(239 68 68 / 0.16);
+  color: #fecaca;
+}
+
+.party-input {
+  height: 38px;
+  padding: 0 12px;
+  font-size: 14px;
+  color: #fff;
+  background: rgb(2 8 18 / 0.7);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-right: 0;
+  outline: none;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+.party-input::placeholder {
+  color: rgb(255 255 255 / 0.35);
+}
+.party-input:focus {
+  border-color: rgb(var(--hud) / 0.8);
+  box-shadow: inset 0 0 12px rgb(var(--hud) / 0.2);
+}
+.party-invite .party-btn {
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--hud-c)),
+    calc(100% - var(--hud-c)) 100%,
+    0 100%
+  );
+}
+
+.party-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid rgb(var(--hud) / 0.5);
+  background: rgb(var(--hud) / 0.12);
+  transition: background 150ms ease;
+}
+.party-chip:hover,
+.party-chip:focus-visible {
+  outline: none;
+  background: rgb(var(--hud) / 0.3);
+}
+
+.party-feedback {
+  font-size: 12px;
+  line-height: 16px;
+  color: #fcd34d;
+  animation: var(--animate-hud-rise);
+}
+.party-feedback.is-ok {
+  color: #6ee7b7;
+}
+.party-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: rgb(186 230 253 / 0.75);
+}
+.party-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 6px #38bdf8;
+  animation: party-blink 1.6s ease-in-out infinite;
+}
+@keyframes party-blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+.party-reconnecting {
+  animation: party-blink 1.6s ease-in-out infinite;
+}
+.party-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: party-spin 0.8s linear infinite;
+}
+
+/* ---- Invite toast ------------------------------------------------------ */
+
+.party-invite-card {
+  --hud-c: 12px;
+  animation: party-toast-in 420ms cubic-bezier(0.22, 1.3, 0.36, 1) both;
+  box-shadow: 0 0 22px color-mix(in srgb, var(--party-accent) 30%, transparent);
+}
+@keyframes party-toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(40px) scale(0.96);
+  }
+}
+.party-invite-avatar::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid var(--party-accent);
+  animation: party-ping 1.8s ease-out infinite;
+}
+@keyframes party-ping {
+  from {
+    opacity: 0.9;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
+.party-invite-timer {
+  width: 100%;
+  background: var(--party-accent);
+  box-shadow: 0 0 6px var(--party-accent);
+  transform-origin: left;
+  animation-name: party-timer;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+@keyframes party-timer {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* Still on low effects and with reduced motion (the invite timer keeps
+   running: it tells the time left, it isn't decoration). */
+html[data-fx="low"] .party-land-figure,
+html[data-fx="low"] .party-land-shadow,
+html[data-fx="low"] .party-land-pedestal > span,
+html[data-fx="low"] .party-land-sheen,
+html[data-fx="low"] .party-crown,
+html[data-fx="low"] .party-cosmetic-crown,
+html[data-fx="low"] .party-land-hint,
+html[data-fx="low"] .party-slot-plus,
+html[data-fx="low"] .party-invite-avatar::after,
+html[data-fx="low"] .party-land.is-empty .party-land-coast path {
+  animation: none;
+}
 @media (prefers-reduced-motion: reduce) {
-  .fl-backdrop-earth,
-  .fl-backdrop-clouds {
+  .party-land-figure,
+  .party-land-shadow,
+  .party-land-pedestal > span,
+  .party-land-sheen,
+  .party-crown,
+  .party-cosmetic-crown,
+  .party-land-hint,
+  .party-slot-plus,
+  .party-invite-avatar::after,
+  .party-land.is-empty .party-land-coast path,
+  .party-slot.is-filled,
+  .party-land-swap.run,
+  .party-invite-card,
+  .party-status-dot,
+  .party-reconnecting,
+  .party-feedback,
+  .party-member-menu {
     animation: none;
+  }
+  .party-land-slab,
+  .party-btn {
+    transition: none;
   }
 }
 

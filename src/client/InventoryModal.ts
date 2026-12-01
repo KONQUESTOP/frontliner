@@ -10,13 +10,9 @@ import {
   type CatalogExtra,
   catalogExtra,
   type ExtraKind,
-  extraFlare,
   extrasOfKind,
-  extraUnlocked,
 } from "@openfront/shared/FrontlinerCosmetics";
-import { EFFECT_SLOTS } from "@openfront/shared/FrontlinerEffects";
-import { RANKED_COMMON_SKINS } from "@openfront/shared/FrontlinerRewards";
-import { isStoreSkin } from "@openfront/shared/FrontlinerStore";
+import { partyLandOrNull } from "@openfront/shared/party/PartySchemas";
 import type { TemplateResult } from "lit";
 import { html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
@@ -27,14 +23,25 @@ import { TEST_STATE_CHANGED, testState } from "./battlepass/TestState";
 import "./components/baseComponents/Button";
 import { BaseModal } from "./components/BaseModal";
 import { modalHeader } from "./components/ui/ModalHeader";
-import { isFrontlinerApi } from "./FrontlinerFlag";
 import "./inventory/IslandPreview";
 import type { BombKind } from "./inventory/IslandPreview";
 import {
-  DEFAULT_TERRITORY,
-  TERRITORY_SHAPES,
-  territoryShape,
-} from "./inventory/TerritoryShapes";
+  equipExtra,
+  extraEquipped,
+  extraSourceLine,
+  extraUnlockedFor,
+  readLandChoice,
+  skinSourceLine,
+  skinSources,
+  writeLandChoice,
+} from "./inventory/Loadout";
+import {
+  equippedSkinId,
+  equipSkin,
+  skinSandbox,
+  skinUnlocked,
+} from "./inventory/OwnedSkins";
+import { TERRITORY_SHAPES, territoryShape } from "./inventory/TerritoryShapes";
 import { lastUserMeResponse } from "./UserMeBroadcast";
 import {
   CROWN_KEY,
@@ -71,57 +78,6 @@ const TAB_KIND: Record<Exclude<Tab, "skins">, ExtraKind> = {
   effects: "effect",
 };
 
-/**
- * Before effects were drawn in game the Inventory kept the choice under its
- * own key, which the game never read. Moved once into the bomb slots
- * (UserSettings EFFECTS_KEY, what the game sends at join).
- */
-const LEGACY_EFFECT_KEY = "frontliner.effect";
-
-function migrateLegacyEffect(settings: UserSettings): void {
-  try {
-    const id = localStorage.getItem(LEGACY_EFFECT_KEY);
-    if (id === null) return;
-    localStorage.removeItem(LEGACY_EFFECT_KEY);
-    if (
-      settings.getSelectedEffectName("atom") === null &&
-      catalogExtra("effect", id) !== undefined
-    ) {
-      setEffectSlots(settings, id);
-    }
-  } catch {
-    // Storage blocked: nothing was kept to move.
-  }
-}
-
-/** One effect fills every bomb slot (atom, hydrogen, MIRV warheads). */
-function setEffectSlots(settings: UserSettings, id: string | null): void {
-  const map = { ...settings.getSelectedEffects() };
-  for (const slot of EFFECT_SLOTS) {
-    if (id === null) delete map[slot];
-    else map[slot] = id;
-  }
-  settings.setSelectedEffects(map);
-}
-
-const TERRITORY_KEY = "settings.inventoryTerritory";
-
-function readTerritory(): string {
-  try {
-    return territoryShape(localStorage.getItem(TERRITORY_KEY)).id;
-  } catch {
-    return DEFAULT_TERRITORY;
-  }
-}
-
-function writeTerritory(id: string): void {
-  try {
-    localStorage.setItem(TERRITORY_KEY, id);
-  } catch {
-    // No storage: the choice lasts until the page closes.
-  }
-}
-
 /** The name typed on the home page (UsernameInput), if any. */
 function storedName(): string | null {
   try {
@@ -157,56 +113,7 @@ interface Focus {
   key: string;
 }
 
-/** Every way to get a skin, one short entry each. */
-export function skinSources(id: string): string[] {
-  const s = catalogSkin(id);
-  if (!s) return [];
-  if (s.exclusive) return [t("src_beta_exclusive")];
-  const store = isStoreSkin(id) ? [t("src_store")] : [];
-  if (s.rarity === "legendary")
-    return [
-      t("src_pass_level", { level: 100 }),
-      t("src_rare_crate_bonus"),
-      ...store,
-    ];
-  if (s.rarity === "epic")
-    return [
-      t("src_ranked_level", { level: 100 }),
-      t("src_common_crate_bonus"),
-      ...store,
-    ];
-  const parts: string[] = [];
-  if (s.cratePool === "common") parts.push(t("src_common_crate"));
-  if (s.cratePool === "rare") parts.push(t("src_rare_crate"));
-  const rankedIndex = (RANKED_COMMON_SKINS as readonly string[]).indexOf(id);
-  if (rankedIndex >= 0)
-    parts.push(t("src_ranked_level", { level: (rankedIndex + 1) * 10 }));
-  return [...parts, ...store];
-}
-
-/** How a skin is obtained, in one short line. */
-export function skinSourceLine(id: string): string {
-  return skinSources(id).join(" · ");
-}
-
-/** How a prototype flag, crown or effect is obtained, in one short line. */
-export function extraSourceLine(e: CatalogExtra): string {
-  const s = e.source;
-  switch (s.type) {
-    case "free":
-      return t("src_free");
-    case "pass":
-      return s.premium
-        ? t("src_pass_level", { level: s.level })
-        : t("src_free_pass_level", { level: s.level });
-    case "ranked":
-      return t("src_ranked_level", { level: s.level });
-    case "soon":
-      return t("src_soon");
-    case "exclusive":
-      return t("src_beta_exclusive");
-  }
-}
+export { extraSourceLine, skinSourceLine, skinSources };
 
 const LOCK_ICON = html`<svg
   viewBox="0 0 16 16"
@@ -256,7 +163,7 @@ export class InventoryModal extends BaseModal {
   @state() private dropKind: BombKind = "atom";
   @state() private dropEffect: string | null = null;
   /** The piece of land the island shows (this device's choice). */
-  @state() private territory: string = readTerritory();
+  @state() private territory: string = territoryShape(readLandChoice()).id;
   private statusTimer: ReturnType<typeof setTimeout> | null = null;
 
   protected modalConfig() {
@@ -303,59 +210,29 @@ export class InventoryModal extends BaseModal {
 
   /** Dev build without the API: the Battle pass sandbox decides. */
   private sandbox(): boolean {
-    return !isFrontlinerApi();
-  }
-
-  private flares(): readonly string[] {
-    return this.userMe === false ? [] : (this.userMe.player.flares ?? []);
+    return skinSandbox();
   }
 
   private skinUnlocked(id: string): boolean {
-    if (this.sandbox()) return testState.owned.has(id);
-    const flares = this.flares();
-    return flares.includes("skin:*") || flares.includes(`skin:${id}`);
+    return skinUnlocked(id, this.userMe);
   }
 
   private extraIsUnlocked(e: CatalogExtra): boolean {
-    if (e.source.type === "free") return true;
-    if (this.sandbox()) {
-      return extraUnlocked(e, {
-        passLevel: testState.level,
-        passPremium: testState.hasPremium,
-        rankedLevel: 0,
-        ownedSkins: [...testState.owned.keys()],
-      });
-    }
-    return this.flares().includes(extraFlare(e));
+    return extraUnlockedFor(e, this.userMe, this.sandbox());
   }
 
   // ---- Equipped ----------------------------------------------------------
 
   private equippedSkin(): string | null {
-    const id = this.userSettings.getSelectedSkinName();
-    return catalogSkin(id) ? id : null;
+    return equippedSkinId();
   }
 
   private extraEquipped(kind: ExtraKind): string | null {
-    if (kind === "flag") {
-      const flag = this.userSettings.getFlag();
-      return flag?.startsWith("flag:") ? flag.slice("flag:".length) : null;
-    }
-    if (kind === "crown") return this.userSettings.getSelectedCrownName();
-    migrateLegacyEffect(this.userSettings);
-    const id = this.userSettings.getSelectedEffectName("atom");
-    return catalogExtra("effect", id) ? id : null;
+    return extraEquipped(kind, this.userSettings);
   }
 
   private extraEquip(kind: ExtraKind, id: string | null): void {
-    if (kind === "flag") {
-      if (id === null) this.userSettings.clearFlag(true);
-      else this.userSettings.setFlag(`flag:${id}`);
-    } else if (kind === "crown") {
-      this.userSettings.setSelectedCrownName(id ?? undefined);
-    } else {
-      setEffectSlots(this.userSettings, id);
-    }
+    equipExtra(kind, id, this.userSettings);
   }
 
   // ---- Cards -------------------------------------------------------------
@@ -376,7 +253,7 @@ export class InventoryModal extends BaseModal {
       equipped: catalogSkin(equipped) === undefined,
       source: [],
       art: this.noneArt,
-      equip: () => this.userSettings.setSelectedPatternName(undefined),
+      equip: () => equipSkin(null),
     };
     return [
       none,
@@ -389,7 +266,7 @@ export class InventoryModal extends BaseModal {
         source: skinSources(s.id),
         art: (locked) => skinSwatch(s.id, { scale: 512, locked, border: 2 }),
         ownLock: true,
-        equip: () => this.userSettings.setSelectedPatternName(`skin:${s.id}`),
+        equip: () => equipSkin(s.id),
       })),
     ];
   }
@@ -812,7 +689,7 @@ export class InventoryModal extends BaseModal {
             }"
             @click=${() => {
               this.territory = s.id;
-              writeTerritory(s.id);
+              writeLandChoice(partyLandOrNull(s.id));
             }}
           >
             ${t(`territory_${s.id}`)}

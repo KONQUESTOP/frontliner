@@ -22,8 +22,8 @@ import "./components/GraphicsPresetSelector";
 import "./components/GraphicsPresetTools";
 import "./components/GraphicsSettingsModal";
 import type { GraphicsSettingsModal } from "./components/GraphicsSettingsModal";
+import { pageHead } from "./components/page/PageKit";
 import { hudOpacitySetting } from "./components/ui/HudOpacitySetting";
-import { modalHeader } from "./components/ui/ModalHeader";
 import {
   desktopDisplay,
   DISPLAY_SETTLE_TIMEOUT_MS,
@@ -897,11 +897,10 @@ export class UserSettingModal extends BaseModal {
   }
 
   protected renderHeaderSlot() {
-    return modalHeader({
+    return pageHead({
       title: translateText("user_setting.title"),
       onBack: () => this.close(),
-      ariaLabel: translateText("common.back"),
-      showDivider: true,
+      backLabel: translateText("common.back"),
     });
   }
 

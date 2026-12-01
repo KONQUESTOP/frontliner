@@ -767,8 +767,8 @@ export class ClanDetailView extends LitElement {
 
   private renderDescriptionCard(clan: ClanInfo) {
     return html`
-      <div class="bg-white/5 rounded-xl border border-white/10 p-5">
-        <p class="text-white/70 text-sm">
+      <div class="pg-panel px-4 py-3">
+        <p class="text-white/75 text-sm">
           ${clan.description || translateText("clan_modal.no_description")}
         </p>
       </div>
@@ -941,7 +941,7 @@ export class ClanDetailView extends LitElement {
       buttons.push(html`
         <button
           @click=${() => window.showPage?.("page-account")}
-          class="w-full px-4 py-3 text-sm font-bold text-white uppercase tracking-wider bg-malibu-blue hover:bg-aquarius active:bg-malibu-blue/80 rounded-xl transition-all"
+          class="pg-btn pg-btn--primary w-full h-10"
         >
           ${translateText("clan_modal.sign_in_to_join")}
         </button>
@@ -960,7 +960,7 @@ export class ClanDetailView extends LitElement {
         <button
           @click=${() => this.handleJoin()}
           ?disabled=${this.actionPending}
-          class="w-full px-4 py-3 text-sm font-bold text-white uppercase tracking-wider bg-malibu-blue hover:bg-aquarius active:bg-malibu-blue/80 rounded-xl transition-all disabled:opacity-50 disabled:pointer-events-none"
+          class="pg-btn pg-btn--primary w-full h-10 disabled:opacity-50 disabled:pointer-events-none"
         >
           ${translateText("clan_modal.join_clan")}
         </button>
@@ -993,7 +993,7 @@ export class ClanDetailView extends LitElement {
         <button
           data-action="boost"
           @click=${() => (this.boostOpen = true)}
-          class="w-full px-4 py-3 text-sm font-bold text-white uppercase tracking-wider bg-malibu-blue hover:bg-aquarius active:bg-malibu-blue/80 rounded-xl transition-all"
+          class="pg-btn pg-btn--primary w-full h-10"
         >
           ${translateText("clan_modal.boost")}
         </button>

@@ -40,7 +40,7 @@ const browseFilterOptions: { value: ClanBrowseFilter; labelKey: string }[] = [
 ];
 
 const selectClass =
-  "w-full h-full min-h-10 appearance-none pl-3 pr-9 bg-white/5 border border-white/10 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-malibu-blue/50 focus:border-malibu-blue/50 transition-all font-medium hover:bg-white/10 text-sm";
+  "w-full h-full min-h-9 appearance-none pl-3 pr-9 bg-black/25 border border-white/12 rounded-[2px] text-white focus:outline-none focus:border-[var(--pg-accent)] transition-colors font-medium hover:border-white/25 text-sm";
 
 @customElement("clan-browse-view")
 export class ClanBrowseView extends LitElement {
@@ -185,12 +185,12 @@ export class ClanBrowseView extends LitElement {
               type="text"
               .value=${this.searchQuery}
               @input=${(e: Event) => this.onSearchInput(e)}
-              class="w-full pl-10 pr-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-white/20 focus:outline-none focus:ring-2 focus:ring-malibu-blue/50 focus:border-malibu-blue/50 transition-all font-medium hover:bg-white/10 text-sm"
+              class="w-full h-9 pl-9 pr-4 bg-black/25 border border-white/12 rounded-[2px] text-white placeholder-white/30 focus:outline-none focus:border-[var(--pg-accent)] transition-colors font-medium hover:border-white/25 text-sm"
               placeholder="${translateText("clan_modal.search_placeholder")}"
             />
             <svg
               xmlns="http://www.w3.org/2000/svg"
-              class="w-4 h-4 text-white/30 absolute left-3 top-1/2 -translate-y-1/2"
+              class="w-4 h-4 text-white/35 absolute left-3 top-1/2 -translate-y-1/2"
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"
@@ -268,11 +268,9 @@ export class ClanBrowseView extends LitElement {
           boostedBlock.length > 0
             ? html`<section
                 data-boosted-block
-                class="space-y-3 rounded-2xl border border-malibu-blue/50 bg-malibu-blue/5 shadow-malibu-blue p-3"
+                class="pg-panel divide-y divide-white/[0.06]"
               >
-                <h3
-                  class="text-[10px] font-bold text-aquarius uppercase tracking-wider px-1"
-                >
+                <h3 class="pg-section-title px-3 py-2 text-[var(--pg-accent)]!">
                   ${translateText("clan_modal.boosted_clans")}
                 </h3>
                 ${boostedBlock.map(
@@ -287,10 +285,26 @@ export class ClanBrowseView extends LitElement {
             : ""
         }
 
-        <div class="space-y-3">
+        <div
+          class="pg-panel divide-y divide-white/[0.06]"
+          role="list"
+          aria-label=${translateText("clan_modal.browse")}
+        >
+          <div
+            class="hidden sm:grid grid-cols-[5.5rem_minmax(0,1fr)_7rem_minmax(0,9rem)_auto] gap-x-3 items-center h-[34px] px-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-white/40"
+            aria-hidden="true"
+          >
+            <span>${translateText("leaderboard_modal.clan")}</span>
+            <span></span>
+            <span class="text-right"
+              >${translateText("clan_modal.members")}</span
+            >
+            <span></span>
+            <span></span>
+          </div>
           ${
             filtered.length === 0 && this.browseData
-              ? html`<p class="text-white/40 text-sm text-center py-8">
+              ? html`<p class="text-white/45 text-sm px-3 py-6">
                   ${translateText("clan_modal.no_results")}
                 </p>`
               : filtered.map(
@@ -307,14 +321,14 @@ export class ClanBrowseView extends LitElement {
         ${
           totalPages > 1
             ? html`
-                <div class="flex items-center justify-center gap-2 pt-2">
+                <div class="flex items-center justify-end gap-2 pt-1">
                   <button
                     @click=${() => {
                       this.browsePage = Math.max(1, this.browsePage - 1);
                       void this.loadBrowse();
                     }}
                     ?disabled=${this.browsePage <= 1}
-                    class="px-2 py-1 text-xs font-bold rounded-lg transition-all ${
+                    class="pg-btn pg-btn--sm pg-btn--ghost ${
                       this.browsePage <= 1
                         ? "text-white/20 cursor-not-allowed"
                         : "text-white/60 hover:text-white hover:bg-white/10"
@@ -322,7 +336,7 @@ export class ClanBrowseView extends LitElement {
                   >
                     &lt;
                   </button>
-                  <span class="text-xs text-white/50 font-medium">
+                  <span class="text-xs text-white/50 font-medium tabular-nums">
                     ${this.browsePage} / ${totalPages}
                   </span>
                   <button
@@ -334,7 +348,7 @@ export class ClanBrowseView extends LitElement {
                       void this.loadBrowse();
                     }}
                     ?disabled=${this.browsePage >= totalPages}
-                    class="px-2 py-1 text-xs font-bold rounded-lg transition-all ${
+                    class="pg-btn pg-btn--sm pg-btn--ghost ${
                       this.browsePage >= totalPages
                         ? "text-white/20 cursor-not-allowed"
                         : "text-white/60 hover:text-white hover:bg-white/10"

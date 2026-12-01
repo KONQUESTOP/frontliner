@@ -85,13 +85,9 @@ export function renderRoleIcon(role: string): TemplateResult {
 
 export function renderStat(label: string, value: string): TemplateResult {
   return html`
-    <div class="bg-white/5 rounded-xl border border-white/10 p-4 text-center">
-      <div
-        class="text-[10px] font-bold text-white/40 uppercase tracking-wider mb-1"
-      >
-        ${label}
-      </div>
-      <div class="text-white font-bold text-sm truncate">${value}</div>
+    <div class="pg-panel px-4 py-3">
+      <div class="pg-stat__label">${label}</div>
+      <div class="pg-stat__value text-lg! leading-6!">${value}</div>
     </div>
   `;
 }

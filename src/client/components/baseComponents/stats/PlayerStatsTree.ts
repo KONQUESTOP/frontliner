@@ -109,13 +109,13 @@ export class PlayerStatsTreeView extends LitElement {
           : translateText("player_stats_tree.solo");
   }
 
-  // A full-width filter row styled like the game-history tab: a pill container
-  // wrapping tab-style buttons that grow to fill the row.
+  // A compact segmented filter: hairline frame, square corners, sized to its
+  // labels (the page design system in styles/pages/pages.css).
   private renderFilterRow(buttons: TemplateResult[]): TemplateResult {
     return html`
       <div
         role="tablist"
-        class="flex flex-wrap gap-1 p-1 bg-white/5 border border-white/10 rounded-xl"
+        class="inline-flex max-w-full flex-wrap border border-white/10 rounded-[2px] bg-black/20"
       >
         ${buttons}
       </div>
@@ -135,10 +135,10 @@ export class PlayerStatsTreeView extends LitElement {
         aria-selected=${isActive}
         title=${title ?? nothing}
         @click=${onSelect}
-        class="grow basis-20 px-3 py-1.5 text-xs font-bold uppercase tracking-wider whitespace-nowrap rounded-lg transition-colors ${
+        class="h-8 px-3 text-xs font-semibold uppercase tracking-wider whitespace-nowrap border-b-2 transition-colors ${
           isActive
-            ? "bg-malibu-blue/20 text-aquarius border border-malibu-blue/30"
-            : "text-white/50 hover:text-white hover:bg-white/5 border border-transparent"
+            ? "bg-white/[0.07] text-white border-[var(--pg-accent,#38bdf8)]"
+            : "text-white/50 hover:text-white hover:bg-white/5 border-transparent"
         }"
       >
         ${label}
@@ -488,21 +488,25 @@ export class PlayerStatsTreeView extends LitElement {
       <div class="flex flex-col gap-4">
         <!-- Filters: a type row, then a context-dependent second row (ranked
              type / mode / difficulty), styled like the game-history tab. -->
-        <div class="space-y-2">
-          ${this.renderFilterRow([
-            this.renderFilterTab(
-              this.labelForType(ALL_SELECTION),
-              this.selectedType === ALL_SELECTION,
-              () => this.setGameType(ALL_SELECTION),
-            ),
-            ...types.map((t) =>
-              this.renderFilterTab(
-                this.labelForType(t),
-                this.selectedType === t,
-                () => this.setGameType(t),
-              ),
-            ),
-          ])}
+        <div class="flex flex-col items-start gap-2">
+          ${
+            types.length === 0
+              ? nothing
+              : this.renderFilterRow([
+                  this.renderFilterTab(
+                    this.labelForType(ALL_SELECTION),
+                    this.selectedType === ALL_SELECTION,
+                    () => this.setGameType(ALL_SELECTION),
+                  ),
+                  ...types.map((t) =>
+                    this.renderFilterTab(
+                      this.labelForType(t),
+                      this.selectedType === t,
+                      () => this.setGameType(t),
+                    ),
+                  ),
+                ])
+          }
           ${
             this.selectedType === "Ranked" && rankedTypes.length
               ? this.renderFilterRow([
@@ -580,7 +584,7 @@ export class PlayerStatsTreeView extends LitElement {
               `
             : html`
                 <div
-                  class="py-12 text-center text-white/30 italic border border-white/5 rounded-xl bg-white/5"
+                  class="px-4 py-6 text-sm text-white/45 border border-dashed border-white/10 rounded-[2px]"
                 >
                   ${translateText("player_stats_tree.no_stats")}
                 </div>

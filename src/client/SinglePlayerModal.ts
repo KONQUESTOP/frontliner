@@ -27,12 +27,12 @@ import { BaseModal } from "./components/BaseModal";
 import "./components/GameConfigSettings";
 import "./components/LobbyPresetControls";
 import { MEDAL_ORDER, medalIcon } from "./components/map/Medals";
+import { pageHead } from "./components/page/PageKit";
+import "./components/ToggleInputCard";
 import {
   type LoadSavedGameDetail,
   savedGameIdFrom,
 } from "./components/SavedGamesPanel";
-import "./components/ToggleInputCard";
-import { modalHeader } from "./components/ui/ModalHeader";
 import { getPlayerCosmetics, prewarmCosmetics } from "./Cosmetics";
 import { gamePortal } from "./GamePortal";
 import { GameStartingModal } from "./GameStartingModal";
@@ -383,11 +383,11 @@ export class SinglePlayerModal extends BaseModal {
 
   protected renderHeaderSlot() {
     const signedIn = responseHasLinkedIdentity(this.userMeResponse);
-    return modalHeader({
+    return pageHead({
       title: translateText("main.solo") || "Solo",
       onBack: () => this.close(),
-      ariaLabel: translateText("common.back"),
-      rightContent: html`<div class="flex flex-wrap items-center gap-2">
+      backLabel: translateText("common.back"),
+      actions: html`<div class="flex flex-wrap items-center gap-2">
           <lobby-preset-controls
             .presets=${this.lobbyPresets}
             .selectedName=${this.selectedPresetName}
@@ -557,7 +557,7 @@ export class SinglePlayerModal extends BaseModal {
     return html`
       <div class="flex flex-col h-full">
         <div
-          class="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-6 pt-4 pb-6 mr-1 mx-auto w-full max-w-5xl"
+          class="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-4 sm:px-6 pt-4 pb-6 w-full max-w-6xl"
         >
           <saved-games-panel
             class="block mb-6"

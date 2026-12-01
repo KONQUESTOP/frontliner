@@ -9,9 +9,12 @@ import { clientIp, error, ipLimitKey, json, Router } from "./http";
 import { register as admin } from "./routes/admin";
 import { register as auth } from "./routes/auth";
 import { register as clans } from "./routes/clans";
+import { register as dev } from "./routes/dev";
 import { register as economy } from "./routes/economy";
+import { register as friends } from "./routes/friends";
 import { register as game } from "./routes/game";
 import { register as lobby } from "./routes/lobby";
+import { register as party } from "./routes/party";
 import { register as profile } from "./routes/profile";
 import { register as stats } from "./routes/stats";
 import { register as tournaments } from "./routes/tournaments";
@@ -20,11 +23,15 @@ import { register as verifier } from "./routes/verifier";
 export { GameRoom } from "./game/GameRoom";
 export { LobbyDirectory } from "./lobby/LobbyDirectory";
 export { Matchmaking } from "./lobby/Matchmaking";
+export { PartyRoom } from "./party/PartyRoom";
+export { UserInbox } from "./party/UserInbox";
 
 /** All routes, mounted once per isolate. Order: specific modules first. */
 export const router = new Router();
 for (const mount of [
   auth,
+  // Before profile: the /papi/friends* paths are new (round 2).
+  friends,
   profile,
   economy,
   stats,
@@ -32,6 +39,8 @@ for (const mount of [
   verifier,
   clans,
   tournaments,
+  party,
+  dev,
   lobby,
   game,
 ]) {

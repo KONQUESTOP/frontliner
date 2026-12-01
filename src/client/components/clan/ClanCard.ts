@@ -34,90 +34,94 @@ export class ClanCard extends LitElement {
   }
 
   private renderBadge() {
-    const base =
-      "text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0";
+    // Status chips: hairline, one colour each, no fill.
+    const base = "pg-chip shrink-0";
     if (this.clanRole) {
       const colors =
         this.clanRole === "leader"
-          ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
-          : "bg-malibu-blue/15 text-aquarius border border-malibu-blue/30";
+          ? "text-amber-300! border-amber-300/40!"
+          : "text-sky-300! border-sky-300/40!";
       return html`<span class="${base} ${colors}"
         >${translateClanRole(this.clanRole)}</span
       >`;
     }
     if (this.pending) {
-      return html`<span
-        class="${base} bg-amber-500/20 text-amber-400 border border-amber-500/30"
+      return html`<span class="${base} text-amber-300! border-amber-300/40!"
         >${translateText("clan_modal.request_pending")}</span
       >`;
     }
     if (this.clan.isOpen) {
-      return html`<span
-        class="${base} bg-green-500/20 text-green-400 border border-green-500/30"
+      return html`<span class="${base} text-emerald-300! border-emerald-300/35!"
         >${translateText("clan_modal.open")}</span
       >`;
     }
-    return html`<span
-      class="${base} bg-red-500/20 text-red-400 border border-red-500/30"
+    return html`<span class="${base} text-rose-300! border-rose-300/35!"
       >${translateText("clan_modal.invite_only")}</span
     >`;
   }
 
   render() {
     const clan = this.clan;
+    // One dense row of the clan table: tag | name | members | treasury |
+    // status. Stacked in a hairline list by the browse view and My clans.
     return html`
       <button
         @click=${() => this.onClick()}
-        class="w-full text-left bg-white/5 hover:bg-white/10 rounded-xl border border-white/10 hover:border-white/20 p-4 transition-all cursor-pointer group"
+        class="clan-row w-full text-left grid grid-cols-[4.5rem_minmax(0,1fr)_auto] sm:grid-cols-[5.5rem_minmax(0,1fr)_7rem_minmax(0,9rem)_auto] items-center gap-x-3 gap-y-1 min-h-12 px-3 py-2 bg-transparent hover:bg-white/[0.04] transition-colors cursor-pointer group"
       >
-        <div class="flex items-center gap-4">
-          <div
-            class="w-12 h-12 rounded-xl bg-gradient-to-br ${
-              clan.isOpen
-                ? "from-malibu-blue/20 to-aquarius/20"
-                : "from-amber-500/20 to-orange-500/20"
-            } flex items-center justify-center border border-white/10 shrink-0"
-          >
-            <span class="text-white font-bold text-sm">${clan.tag}</span>
-          </div>
-          <div class="flex-1 min-w-0">
-            <span class="text-white font-bold truncate block"
+        <span
+          class="pg-chip pg-chip--accent pg-mono justify-center w-full overflow-hidden normal-case"
+          title=${clan.tag}
+          >${clan.tag}</span
+        >
+        <span class="min-w-0">
+          <span class="flex items-center gap-2 min-w-0">
+            <span class="text-white font-semibold text-sm truncate"
               >${clan.name}</span
             >
-            <div
-              class="flex items-center flex-wrap gap-x-4 gap-y-1 mt-1 text-xs text-white/40"
-            >
-              <span
-                >${translateText("clan_modal.member_count", {
-                  count: clan.memberCount ?? 0,
-                })}</span
-              >
-              <!-- Balances ride along on the clan payload — no extra request.
-                   Renders nothing when the API reported neither. -->
-              <currency-display
-                compact
-                .hard=${clan.hardBalance ?? null}
-                .soft=${clan.softBalance ?? null}
-              ></currency-display>
-            </div>
-          </div>
-          ${
-            this.clan.boosted
-              ? html`<span
-                  data-boosted
-                  class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0 bg-malibu-blue/15 text-aquarius border border-malibu-blue/40 shadow-malibu-blue-pill"
-                  >${translateText("clan_modal.boosted")}</span
-                >`
-              : ""
-          }
+            ${
+              this.clan.boosted
+                ? html`<span
+                    data-boosted
+                    class="pg-chip shrink-0 text-[var(--pg-accent)]! border-[color-mix(in_srgb,var(--pg-accent)_45%,transparent)]!"
+                    >${translateText("clan_modal.boosted")}</span
+                  >`
+                : ""
+            }
+          </span>
+          <span
+            class="sm:hidden flex items-center flex-wrap gap-x-3 text-xs text-white/45 tabular-nums"
+          >
+            ${translateText("clan_modal.member_count", {
+              count: clan.memberCount ?? 0,
+            })}
+          </span>
+        </span>
+        <span
+          class="hidden sm:block text-right text-sm text-white/70 tabular-nums"
+          >${translateText("clan_modal.member_count", {
+            count: clan.memberCount ?? 0,
+          })}</span
+        >
+        <!-- Balances ride along on the clan payload — no extra request.
+             Renders nothing when the API reported neither. -->
+        <span class="hidden sm:flex justify-end text-xs text-white/60 min-w-0">
+          <currency-display
+            compact
+            .hard=${clan.hardBalance ?? null}
+            .soft=${clan.softBalance ?? null}
+          ></currency-display>
+        </span>
+        <span class="flex items-center justify-end gap-2">
           ${this.renderBadge()}
           <svg
             xmlns="http://www.w3.org/2000/svg"
-            class="w-5 h-5 text-white/20 group-hover:text-white/50 transition-colors shrink-0"
+            class="w-4 h-4 text-white/20 group-hover:text-white/60 transition-colors shrink-0"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
             stroke-width="2"
+            aria-hidden="true"
           >
             <path
               stroke-linecap="round"
@@ -125,7 +129,7 @@ export class ClanCard extends LitElement {
               d="M9 5l7 7-7 7"
             />
           </svg>
-        </div>
+        </span>
       </button>
     `;
   }

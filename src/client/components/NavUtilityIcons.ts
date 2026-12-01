@@ -87,8 +87,15 @@ export class NavUtilityIcons extends LitElement {
 
     const rect = trigger.getBoundingClientRect();
     panel.style.top = `${rect.bottom + 8}px`;
-    panel.style.right = `${Math.max(8, window.innerWidth - rect.right)}px`;
     render(this.renderNotificationsMenu(), panel);
+    // Right-aligned under the bell, but never past the left edge: on a phone
+    // the bell sits mid-bar and a 22rem panel would hang off-screen.
+    const width = panel.getBoundingClientRect().width;
+    const right = Math.min(
+      Math.max(8, window.innerWidth - rect.right),
+      Math.max(8, window.innerWidth - width - 8),
+    );
+    panel.style.right = `${right}px`;
     if (createdPanel) {
       panel.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     }
@@ -244,23 +251,28 @@ export class NavUtilityIcons extends LitElement {
       <div
         role="menu"
         aria-label=${translateText("notifications.title")}
-        class="w-[min(22rem,calc(100vw-1rem))] rounded-xl border border-white/10 bg-zinc-900 shadow-xl overflow-hidden"
+        class="pg-popover w-[min(22rem,calc(100vw-1rem))] overflow-hidden"
       >
-        <div
-          class="px-4 py-3 border-b border-white/10 text-sm font-bold text-white"
-        >
-          ${translateText("notifications.title")}
+        <div class="pg-popover__head">
+          <span>${translateText("notifications.title")}</span>
+          ${
+            friendRequests.length + tournamentInvites.length > 0
+              ? html`<span class="pg-num text-white/70"
+                  >${friendRequests.length + tournamentInvites.length}</span
+                >`
+              : ""
+          }
         </div>
         <div class="max-h-[min(28rem,calc(100vh-8rem))] overflow-y-auto">
           ${friendRequests.map(
             (request) => html`
               <button
                 role="menuitem"
-                class="w-full px-4 py-3 flex items-start gap-3 text-left hover:bg-white/10 transition-colors border-b border-white/5 last:border-b-0"
+                class="pg-popover__row"
                 @click=${this.openFriendRequests}
               >
                 <span
-                  class="mt-0.5 flex items-center justify-center w-8 h-8 rounded-full bg-blue-500/15 text-blue-300 shrink-0"
+                  class="mt-0.5 flex items-center justify-center w-7 h-7 rounded-[2px] border border-sky-300/30 text-sky-300 shrink-0"
                   aria-hidden="true"
                 >
                   <svg
@@ -280,7 +292,9 @@ export class NavUtilityIcons extends LitElement {
                   </svg>
                 </span>
                 <span class="min-w-0 flex-1">
-                  <span class="block text-xs text-white/50">
+                  <span
+                    class="block text-[11px] font-semibold uppercase tracking-[0.08em] text-white/45"
+                  >
                     ${translateText("notifications.friend_request")}
                   </span>
                   <span class="block truncate text-sm font-semibold text-white">
@@ -293,7 +307,9 @@ export class NavUtilityIcons extends LitElement {
                         : request.publicId
                     }
                   </span>
-                  <span class="block mt-1 text-[10px] text-white/35">
+                  <span
+                    class="block mt-0.5 text-[11px] text-white/40 tabular-nums"
+                  >
                     ${this.formatRequestDate(request.createdAt)}
                   </span>
                 </span>
@@ -305,11 +321,11 @@ export class NavUtilityIcons extends LitElement {
               <button
                 role="menuitem"
                 data-tournament-invite-notice
-                class="w-full px-4 py-3 flex items-start gap-3 text-left hover:bg-white/10 transition-colors border-b border-white/5 last:border-b-0"
+                class="pg-popover__row"
                 @click=${this.openTournamentInvites}
               >
                 <span
-                  class="mt-0.5 flex items-center justify-center w-8 h-8 rounded-full bg-amber-500/15 text-amber-300 shrink-0"
+                  class="mt-0.5 flex items-center justify-center w-7 h-7 rounded-[2px] border border-amber-300/30 text-amber-300 shrink-0"
                   aria-hidden="true"
                 >
                   <svg
@@ -327,13 +343,15 @@ export class NavUtilityIcons extends LitElement {
                   </svg>
                 </span>
                 <span class="min-w-0 flex-1">
-                  <span class="block text-xs text-white/50">
+                  <span
+                    class="block text-[11px] font-semibold uppercase tracking-[0.08em] text-white/45"
+                  >
                     ${translateText("notifications.tournament_invite")}
                   </span>
                   <span class="block truncate text-sm font-semibold text-white">
                     ${invite.teamName} [${invite.teamTag}]
                   </span>
-                  <span class="block mt-1 text-[10px] text-white/35">
+                  <span class="block mt-0.5 text-[11px] text-white/40">
                     ${invite.tournamentName}
                   </span>
                 </span>
@@ -343,7 +361,7 @@ export class NavUtilityIcons extends LitElement {
           ${
             friendRequests.length === 0 && tournamentInvites.length === 0
               ? html`
-                  <p class="px-4 py-6 text-center text-sm text-white/50">
+                  <p class="px-[14px] py-5 text-sm text-white/50">
                     ${translateText("notifications.empty")}
                   </p>
                 `

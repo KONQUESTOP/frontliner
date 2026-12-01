@@ -199,18 +199,12 @@ export class OModal extends LitElement {
   }
 
   private renderTabs() {
-    // One row that scrolls sideways when the tabs don't fit, instead of
-    // wrapping onto a second row. The auto margins on the first and last tab
-    // centre the row when it fits, and unlike justify-center they never push
-    // a tab off the left edge out of reach. Below sm the tabs are compact
-    // (smaller, less tracked, less padded labels, still 40px tall) so five
-    // fit across a 360px phone; the scroll is left for narrower screens and
-    // longer rows.
+    // One left-aligned row of underline tabs (styles/pages/pages.css,
+    // .pg-tabs) that scrolls sideways when the tabs don't fit, instead of
+    // wrapping onto a second row. The accent bar takes the page's
+    // --pg-accent.
     return html`
-      <div
-        role="tablist"
-        class="flex flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>button:first-of-type]:ms-auto [&>button:last-of-type]:me-auto border-b border-white/10 px-2 sm:px-4 lg:px-6 sm:gap-1 shrink-0"
-      >
+      <div role="tablist" class="pg-tabs">
         ${this.tabs.map((tab) => {
           const active = this.activeTab === tab.key;
           return html`
@@ -219,19 +213,10 @@ export class OModal extends LitElement {
               role="tab"
               data-key=${tab.key}
               aria-selected=${active}
-              class="shrink-0 whitespace-nowrap min-h-10 px-2 py-3 text-[11px] leading-4 tracking-wide sm:px-4 sm:text-sm sm:leading-5 sm:tracking-wider font-bold uppercase transition-all relative cursor-pointer ${
-                active ? "text-aquarius" : "text-white/40 hover:text-white/70"
-              }"
+              class="pg-tab"
               @click=${() => this.handleTabClick(tab.key)}
             >
               ${tab.label}
-              ${
-                active
-                  ? html`<div
-                      class="absolute bottom-0 left-0 right-0 h-0.5 bg-malibu-blue"
-                    ></div>`
-                  : ""
-              }
             </button>
           `;
         })}
@@ -258,28 +243,24 @@ export class OModal extends LitElement {
         ? "relative flex flex-col w-full h-full max-w-[400px] min-w-0"
         : this.fitContent
           ? "relative flex flex-col w-[calc(100%-2rem)] max-h-[calc(100%-2rem)]"
-          : `relative flex flex-col w-full h-full lg:w-[90%] lg:h-auto lg:min-w-[400px] lg:max-w-[900px] lg:m-8 lg:rounded-lg lg:max-h-[calc(100vh-4rem)] ${
+          : `relative flex flex-col w-full h-full lg:w-[90%] lg:h-auto lg:min-w-[400px] lg:max-w-[900px] lg:m-8 lg:rounded-[2px] lg:max-h-[calc(100vh-4rem)] ${
               this.alwaysMaximized ? "h-auto" : ""
             }`;
     const wrapperStyle =
       !this.inline && this.maxWidth ? `max-width: ${this.maxWidth};` : "";
 
     const hasTabs = this.tabs.length > 0;
-    // An inline page on a compact screen fills it edge to edge (see the `compact`
-    // variant in styles.css), so it drops its frame there. Plain `compact:`,
-    // not `in-[.page-open]:` as in MainLayout: this renders in a shadow root,
-    // which body.page-open can't reach, and an inline modal only shows while
-    // its page is open anyway.
+    // Pages and dialogs share the glass surface of the page design system
+    // (styles/pages/pages.css, .pg-shell): hairline border, 2px corners and
+    // the page's accent along the top. An inline page on a compact screen
+    // fills it edge to edge (.pg-shell--inline drops its frame there).
     const sectionClass = this.sidePanel
       ? "graphics-panel-surface relative flex-1 min-h-0 flex flex-col text-white rounded-lg border overflow-hidden"
-      : `relative flex-1 min-h-0 flex flex-col text-white bg-black/70 backdrop-blur-xl lg:rounded-2xl lg:border border-white/10 overflow-hidden ${
-          this.inline ? "compact:rounded-none! compact:border-0!" : ""
-        } ${this.fitContent ? "rounded-2xl border" : ""} ${
-          // On compact screens body.page-open drops its bottom padding so the
-          // page reaches the bottom of the screen; keep the content above the
-          // home indicator.
-          this.inline ? "compact:pb-[env(safe-area-inset-bottom)]" : ""
-        }`;
+      : this.inline
+        ? "pg-shell pg-shell--inline"
+        : `pg-shell pg-dialog ${
+            this.fitContent ? "" : "max-lg:rounded-none! max-lg:border-0!"
+          }`;
 
     return html`
       <aside
@@ -306,7 +287,7 @@ export class OModal extends LitElement {
           ${
             !this.hideHeader && this.title
               ? html`<div
-                  class="px-[1.4rem] py-[1rem] text-2xl font-bold text-white"
+                  class="px-6 py-4 text-2xl font-bold tracking-tight text-white"
                 >
                   ${this.title}
                 </div>`
@@ -335,7 +316,7 @@ export class OModal extends LitElement {
                       this.inline
                         ? "compact:bottom-[calc(1rem+env(safe-area-inset-bottom))]"
                         : ""
-                    } right-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 border border-white/20 text-white shadow-lg backdrop-blur-md transition-all hover:bg-white/20 active:scale-95 cursor-pointer"
+                    } right-4 z-20 flex h-9 w-9 items-center justify-center rounded-[2px] bg-[rgb(7_11_20/0.9)] border border-white/15 text-white backdrop-blur-md transition-colors hover:bg-white/10 cursor-pointer"
                     @click=${this.scrollToTop}
                   >
                     <svg

@@ -345,11 +345,6 @@ export default defineConfig(({ mode }) => {
       assetManifest,
       cdnBase,
     ),
-    aerialImageUrl: buildAssetUrl(
-      "images/AerialWorld.jpg",
-      assetManifest,
-      cdnBase,
-    ),
   };
 
   // Vite's HTML transform replaces the source <script src="/src/client/Main.ts">
@@ -668,7 +663,7 @@ function edgeDevProxy(
 ): Record<string, ProxyOptions> {
   const ws = target.replace(/^http/, "ws");
   return {
-    "/papi": { target, changeOrigin: false },
+    "/papi": { target, ws: true, changeOrigin: false },
     "/api": { target, changeOrigin: false },
     "/lobbies": { target: ws, ws: true, changeOrigin: false },
     "/w0": {

@@ -14,7 +14,7 @@ import { getPlayToken } from "./Auth";
 import { BaseModal } from "./components/BaseModal";
 import "./components/Difficulties";
 import { GameStartAlertController } from "./components/GameStartAlertController";
-import { DEFAULT_TITLE_CLASS, modalHeader } from "./components/ui/ModalHeader";
+import { pageHead } from "./components/page/PageKit";
 import { gamePortal } from "./GamePortal";
 import type { JoinLobbyEvent } from "./Main";
 import {
@@ -36,6 +36,8 @@ type MatchmakingJoin = {
   type: "join";
   jwt: string;
   clanTag?: string;
+  // A premade Ranked 2v2 party, registered with the queue by the party room.
+  party?: string;
 };
 
 @customElement("matchmaking-modal")
@@ -53,6 +55,15 @@ export class MatchmakingModal extends BaseModal {
   // Which queue to join; set by Main from the open-matchmaking event
   // before the modal opens.
   public mode: MatchmakingMode = "1v1";
+  // The party this player queues with (Ranked 2v2 premade), set by Main
+  // from the open-matchmaking event alongside `mode`. Kept across requeue().
+  public partyId: string | undefined = undefined;
+  // Closing because a party member left the queue: don't echo it back.
+  private closingForParty = false;
+  // This open queues with a party; cleared on close. onClose runs on every
+  // close() (and on disconnect) whether or not the modal was open, so the
+  // party is told about a departure only while this is set.
+  private partyQueueActive = false;
   @state() private connected = false;
   @state() private socket: WebSocket | null = null;
   @state() private gameID: string | null = null;
@@ -80,6 +91,34 @@ export class MatchmakingModal extends BaseModal {
     return this;
   }
 
+  connectedCallback(): void {
+    super.connectedCallback();
+    document.addEventListener("party-cancel", this.onPartyCancel);
+  }
+
+  // Another member closed their queue: the party can't be matched without
+  // them, so this one leaves too.
+  private onPartyCancel = () => {
+    if (!this.isModalOpen || !this.partyQueueActive) return;
+    // Already matched: the game goes ahead for everyone.
+    if (this.gameID !== null || this.pendingMatchJoin) return;
+    this.closingForParty = true;
+    try {
+      this.close();
+    } finally {
+      this.closingForParty = false;
+    }
+    window.dispatchEvent(
+      new CustomEvent("show-message", {
+        detail: {
+          message: translateText("party.queue_cancelled"),
+          color: "red",
+          duration: 5000,
+        },
+      }),
+    );
+  };
+
   protected renderHeaderSlot() {
     const title = translateText(
       this.mode === "2v2"
@@ -88,18 +127,18 @@ export class MatchmakingModal extends BaseModal {
           ? "matchmaking_modal.title_clanwars"
           : "matchmaking_modal.title",
     );
-    return modalHeader({
-      titleContent: html`<span class="${DEFAULT_TITLE_CLASS}">${title}</span>
-        ${this.gameStartAlert.renderBell()}`,
+    return pageHead({
+      title,
+      actions: this.gameStartAlert.renderBell(),
       onBack: () => this.close(),
-      ariaLabel: translateText("common.back"),
+      backLabel: translateText("common.back"),
     });
   }
 
   protected renderBody() {
     // Clan wars rates the clan, so show who the player is playing for instead.
     const eloDisplay = html`
-      <p class="text-center mt-2 mb-4 text-white/60">
+      <p class="text-sm font-semibold text-white tabular-nums">
         ${
           this.mode === "clanwars"
             ? translateText("matchmaking_modal.clanwars_clan", {
@@ -109,11 +148,39 @@ export class MatchmakingModal extends BaseModal {
         }
       </p>
     `;
+    // The queue as a status panel: who you queue as, then the live state.
     return html`
-      <div class="flex flex-col items-center justify-center gap-6 p-6">
-        ${eloDisplay} ${this.renderInner()}
+      <div class="pg-page">
+        <section class="pg-panel max-w-2xl">
+          <div class="px-5 py-3 border-b border-white/10">${eloDisplay}</div>
+          <div class="flex flex-col gap-3 px-5 py-5">${this.renderInner()}</div>
+        </section>
       </div>
     `;
+  }
+
+  /** One live status line with a thin scanning bar under it. */
+  private statusLine(text: string, tone: "accent" | "amber" | "dim") {
+    const color =
+      tone === "accent"
+        ? "var(--pg-accent)"
+        : tone === "amber"
+          ? "#facc15"
+          : "rgb(231 237 245 / 0.6)";
+    return html`<div class="flex flex-col gap-2" role="status">
+      <p
+        class="flex items-center gap-2 text-sm font-semibold"
+        style="color:${color}"
+      >
+        <span
+          class="size-2 rounded-full motion-safe:animate-pulse"
+          style="background:${color}"
+          aria-hidden="true"
+        ></span>
+        ${text}
+      </p>
+      <div class="pg-scanbar" style="--scan:${color}" aria-hidden="true"></div>
+    </div>`;
   }
 
   private renderInner() {
@@ -124,19 +191,14 @@ export class MatchmakingModal extends BaseModal {
       // Ranked is gated on verification: show which checks are missing.
       const verification = verificationOf(lastUserMeResponse()?.response);
       return html`
-        <div
-          data-matchmaking-not-verified
-          class="flex flex-col items-center gap-4 text-center"
-        >
+        <div data-matchmaking-not-verified class="flex flex-col gap-3">
           <p class="text-white font-bold">
             ${translateText("matchmaking_modal.not_trusted")}
           </p>
           <p class="text-sm text-white/60">${translateText(info)}</p>
           ${
             verification !== null && !gamePortal.isOnGamePortal()
-              ? html`<div class="text-left">
-                  ${renderVerificationChecklist(verification)}
-                </div>`
+              ? html`<div>${renderVerificationChecklist(verification)}</div>`
               : ""
           }
         </div>
@@ -144,7 +206,7 @@ export class MatchmakingModal extends BaseModal {
     }
     if (this.limitReached) {
       return html`
-        <div class="flex flex-col items-center gap-4 text-center">
+        <div class="flex flex-col items-start gap-3">
           <p class="text-white font-bold">
             ${translateText("matchmaking_modal.limit_reached")}
           </p>
@@ -160,7 +222,7 @@ export class MatchmakingModal extends BaseModal {
               ? ""
               : html`<button
                   @click=${this.openSubscriptions}
-                  class="px-6 py-3 bg-purple-600 hover:bg-purple-500 text-white font-bold uppercase tracking-wider rounded-xl transition-colors"
+                  class="pg-btn pg-btn--primary"
                 >
                   ${translateText("matchmaking_modal.limit_upsell")}
                 </button>`
@@ -169,25 +231,26 @@ export class MatchmakingModal extends BaseModal {
       `;
     }
     if (!this.connected) {
-      return this.renderLoadingSpinner(
+      return this.statusLine(
         translateText("matchmaking_modal.connecting"),
-        "blue",
+        "dim",
       );
     }
     if (this.gameID === null) {
       return html`
+        ${this.statusLine(translateText("matchmaking_modal.searching"), "accent")}
         ${
           this.queueSize !== null
             ? html`
-                <p class="text-center text-white/60">
+                <p class="text-sm text-white/60 tabular-nums">
                   ${translateText("matchmaking_modal.queue_size", {
                     count: this.queueSize.count,
                   })}
                 </p>
                 ${
-                  this.queueSize.clanCount !== undefined
+                  this.queueSize.clanCount !== undefined && this.selectedClanTag
                     ? html`
-                        <p class="text-center text-white/60">
+                        <p class="text-sm text-white/60 tabular-nums">
                           ${translateText("matchmaking_modal.clan_queue_size", {
                             count: this.queueSize.clanCount,
                             clan: this.selectedClanTag ?? "",
@@ -199,15 +262,11 @@ export class MatchmakingModal extends BaseModal {
               `
             : ""
         }
-        ${this.renderLoadingSpinner(
-          translateText("matchmaking_modal.searching"),
-          "green",
-        )}
       `;
     } else {
-      return this.renderLoadingSpinner(
+      return this.statusLine(
         translateText("matchmaking_modal.waiting_for_game"),
-        "yellow",
+        "amber",
       );
     }
   }
@@ -237,6 +296,8 @@ export class MatchmakingModal extends BaseModal {
     this.notTrusted = false;
     this.queueSize = null;
     this.reconnectAttempts = 0;
+    // partyId is kept: a cancelled party match requeues the same party.
+    this.partyQueueActive = this.partyId !== undefined;
     void this.connect();
     return true;
   }
@@ -414,6 +475,7 @@ export class MatchmakingModal extends BaseModal {
           ...(this.selectedClanTag === null
             ? {}
             : { clanTag: this.selectedClanTag }),
+          ...(this.partyId === undefined ? {} : { party: this.partyId }),
         };
         socket.send(JSON.stringify(message));
         this.connected = true;
@@ -539,6 +601,7 @@ export class MatchmakingModal extends BaseModal {
     this.pendingMatchJoin = false;
     this.gameID = null;
     this.checkGeneration++;
+    this.partyQueueActive = this.partyId !== undefined;
     const userMe = await getUserMe();
     // Early return if modal was closed during async operation
     if (!this.isModalOpen) {
@@ -602,6 +665,17 @@ export class MatchmakingModal extends BaseModal {
   }
 
   protected onClose(): void {
+    // Leaving a party queue before a match: tell the party, whose other
+    // members can't be matched without this one (PartyClient sends cancel).
+    if (
+      this.partyQueueActive &&
+      !this.closingForParty &&
+      this.gameID === null &&
+      !this.pendingMatchJoin
+    ) {
+      document.dispatchEvent(new CustomEvent("party-unqueue"));
+    }
+    this.partyQueueActive = false;
     this.checkGeneration++;
     this.checkAbortController?.abort();
     this.checkAbortController = null;
@@ -643,6 +717,7 @@ export class MatchmakingModal extends BaseModal {
   }
 
   disconnectedCallback(): void {
+    document.removeEventListener("party-cancel", this.onPartyCancel);
     this.onClose();
     super.disconnectedCallback();
   }

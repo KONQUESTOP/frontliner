@@ -22,7 +22,7 @@ import "./components/PlayerName";
 import "./components/ProfileCard";
 import "./components/ProfileProgression";
 import "./components/ProfileShare";
-import { modalHeader } from "./components/ui/ModalHeader";
+import { pageHead } from "./components/page/PageKit";
 import { usernameText } from "./components/ui/UsernameText";
 import "./GameStatsModal";
 import "./LeaderboardModal";
@@ -153,22 +153,22 @@ export class PlayerProfileModal extends BaseModal {
   }
 
   protected renderHeaderSlot() {
-    return modalHeader({
+    return pageHead({
       title: translateText("player_profile.title"),
       // The account username takes over the title when set — not uppercased
       // like the default title, since name casing is meaningful — and the
       // right chip then always shows the publicId.
       titleContent: this.username
-        ? html`<span
-            class="text-white text-xl lg:text-2xl font-bold tracking-wide break-words hyphens-auto min-w-0 inline-flex items-center gap-2"
+        ? html`<h1
+            class="pg-title min-w-0 inline-flex items-center gap-2 break-words hyphens-auto"
           >
             ${usernameText(this.username)}
             ${this.verified ? verifiedBadge() : ""}
-          </span>`
+          </h1>`
         : undefined,
       onBack: () => this.back(),
-      ariaLabel: translateText("common.back"),
-      rightContent: this.publicId
+      backLabel: translateText("common.back"),
+      actions: this.publicId
         ? html`
             <player-name
               class="shrink-0"
@@ -370,65 +370,62 @@ export class PlayerProfileModal extends BaseModal {
 
   private renderNotFound() {
     return html`
-      <div
-        class="mx-auto flex max-w-2xl flex-col items-center px-6 py-12 text-center"
-        data-not-found
-      >
-        <div
-          class="mb-5 flex h-20 w-20 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/50"
-        >
-          <svg
-            width="40"
-            height="40"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
+      <div class="pg-page" data-not-found>
+        <div class="pg-empty max-w-2xl">
+          <div class="mb-2 text-white/45">
+            <svg
+              width="28"
+              height="28"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="9" cy="8" r="4" />
+              <path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 3 .8" />
+              <path d="M17 14.5a2.5 2.5 0 1 1 3.2 2.4c-.7.2-1.2.8-1.2 1.6" />
+              <path d="M19 21h.01" />
+            </svg>
+          </div>
+          <h2 class="pg-empty__title">
+            ${translateText("player_profile.not_found_title")}
+          </h2>
+          <p class="max-w-md text-sm text-white/60">
+            ${translateText("player_profile.not_found_body")}
+          </p>
+          ${
+            this.openedLink === null
+              ? nothing
+              : html`<p
+                  class="mt-3 break-all font-mono text-xs text-white/35"
+                  data-opened-link
+                >
+                  ${this.openedLink}
+                </p>`
+          }
+          <!-- Side by side where there's room, stacked on a phone. -->
+          <div
+            class="mt-3 flex flex-col items-stretch gap-2 sm:flex-row sm:items-center"
+            data-not-found-actions
           >
-            <circle cx="9" cy="8" r="4" />
-            <path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 3 .8" />
-            <path d="M17 14.5a2.5 2.5 0 1 1 3.2 2.4c-.7.2-1.2.8-1.2 1.6" />
-            <path d="M19 21h.01" />
-          </svg>
-        </div>
-        <h2 class="text-xl font-bold text-white">
-          ${translateText("player_profile.not_found_title")}
-        </h2>
-        <p class="mt-2 max-w-md text-sm text-white/60">
-          ${translateText("player_profile.not_found_body")}
-        </p>
-        ${
-          this.openedLink === null
-            ? nothing
-            : html`<p
-                class="mt-3 break-all font-mono text-xs text-white/35"
-                data-opened-link
-              >
-                ${this.openedLink}
-              </p>`
-        }
-        <!-- Side by side where there's room, stacked on a phone. -->
-        <div
-          class="mt-6 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center"
-          data-not-found-actions
-        >
-          <o-button
-            variant="primary"
-            size="md"
-            translationKey="player_profile.play"
-            data-action="play"
-            @click=${() => this.goHome()}
-          ></o-button>
-          <o-button
-            variant="secondary"
-            size="md"
-            translationKey="player_profile.view_leaderboard"
-            data-action="leaderboard"
-            @click=${() => this.openLeaderboard()}
-          ></o-button>
+            <o-button
+              variant="primary"
+              size="md"
+              translationKey="player_profile.play"
+              data-action="play"
+              @click=${() => this.goHome()}
+            ></o-button>
+            <o-button
+              variant="secondary"
+              size="md"
+              translationKey="player_profile.view_leaderboard"
+              data-action="leaderboard"
+              @click=${() => this.openLeaderboard()}
+            ></o-button>
+          </div>
         </div>
       </div>
     `;

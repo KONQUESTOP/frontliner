@@ -1,0 +1,1104 @@
+/* ==========================================================================
+   Pages: the design system of every page opened from the nav or the play
+   cluster (Store, Leaderboard, Clans, Ranked, Account, Settings, Help, the
+   lobby screens...). Unlayered and imported after scene.css, so it wins over
+   Tailwind utilities and may override the scene's drawer rules.
+
+   Direction: rounded, translucent glass over the living ocean map
+   (<home-backdrop> keeps running behind every page). Each page has its own
+   accent colour: it tints the frame's edge and glow, draws the glowing
+   terrain contour lines behind the page title (TopoArt.ts) and marks the
+   active tab and the primary action.
+   ========================================================================== */
+
+:root {
+  --pg-glass-blur: blur(12px) saturate(1.25);
+  --pg-line: rgb(255 255 255 / 0.08);
+  --pg-line-2: rgb(255 255 255 / 0.14);
+  --pg-text: #e9f0f8;
+  --pg-dim: rgb(233 240 248 / 0.64);
+  --pg-faint: rgb(233 240 248 / 0.42);
+  --pg-accent: #38bdf8;
+  --pg-radius: 16px;
+  --pg-radius-sm: 12px;
+  --pg-radius-lg: 22px;
+  --pg-row: 42px;
+  --pg-mono:
+    ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --pg-live: #ef4444;
+  --pg-glass: rgb(10 22 42 / 0.5);
+  --pg-panel: rgb(14 28 50 / 0.46);
+  --pg-panel-2: rgb(255 255 255 / 0.045);
+  --pg-edge: rgb(255 255 255 / 0.12);
+  --pg-edge-2: rgb(255 255 255 / 0.2);
+  --pg-glow: rgb(56 189 248 / 0.25);
+  --pg-tint: rgb(56 189 248 / 0.1);
+}
+
+/* One accent per page, set on the page host. */
+#page-item-store {
+  --pg-accent: #22d3ee;
+}
+#page-leaderboard {
+  --pg-accent: #fbbf24;
+}
+#page-join-lobby,
+#page-host-lobby,
+#page-single-player,
+#page-detailed-view,
+.scene-drawer {
+  --pg-accent: #4aa8ff;
+}
+#page-clan {
+  --pg-accent: #a78bfa;
+}
+#page-ranked,
+#page-matchmaking {
+  --pg-accent: #34d399;
+}
+#page-account,
+#page-profile,
+#page-stats {
+  --pg-accent: #818cf8;
+}
+#page-settings,
+#page-language,
+#page-troubleshooting {
+  --pg-accent: #2dd4bf;
+}
+#page-help {
+  --pg-accent: #f472b6;
+}
+
+/* Tokens derived from the accent: declared where the accent is already
+   known (custom properties compute where they are declared). */
+.pg-shell,
+.scene-drawer,
+.pg-popover {
+  --pg-edge: color-mix(in srgb, var(--pg-accent) 26%, rgb(255 255 255 / 0.06));
+  --pg-edge-2: color-mix(in srgb, var(--pg-accent) 42%, rgb(255 255 255 / 0.1));
+  --pg-glow: color-mix(in srgb, var(--pg-accent) 30%, transparent);
+  --pg-tint: color-mix(in srgb, var(--pg-accent) 10%, transparent);
+  --pg-glass: rgb(10 22 42 / 0.5);
+  --pg-panel: rgb(14 28 50 / 0.46);
+  --pg-panel-2: rgb(255 255 255 / 0.045);
+}
+
+/* ---- Shell: the inline page surface (o-modal, Modal.ts) ------------------ */
+
+.pg-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--pg-text);
+  background:
+    radial-gradient(
+      120% 60% at 100% 0%,
+      color-mix(in srgb, var(--pg-accent) 11%, transparent),
+      transparent 60%
+    ),
+    linear-gradient(180deg, rgb(14 30 56 / 0.56), rgb(7 16 32 / 0.68));
+  -webkit-backdrop-filter: var(--pg-glass-blur);
+  backdrop-filter: var(--pg-glass-blur);
+  border: 1px solid var(--pg-edge);
+  border-radius: var(--pg-radius-lg);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.18),
+    0 0 48px -12px var(--pg-glow),
+    0 30px 70px -30px rgb(0 0 0 / 0.7),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+/* A soft line of light along the top edge, brightest in the middle. */
+.pg-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0 8% auto;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--pg-accent) 30%,
+    var(--pg-accent) 70%,
+    transparent
+  );
+  opacity: 0.8;
+  pointer-events: none;
+  z-index: 6;
+}
+@supports not (
+  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+) {
+  .pg-shell,
+  .pg-panel--glass {
+    background: rgb(8 18 34 / 0.92);
+  }
+}
+/* Phones and short screens: the page fills the screen edge to edge. */
+@media (max-width: 1023px), (max-height: 800px) {
+  .pg-shell--inline {
+    border-width: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* A dialog (not an inline page): the same glass, a little more opaque. */
+.pg-dialog {
+  background:
+    radial-gradient(
+      120% 60% at 100% 0%,
+      color-mix(in srgb, var(--pg-accent) 12%, transparent),
+      transparent 60%
+    ),
+    rgb(9 19 36 / 0.88);
+}
+
+/* ---- Container ----------------------------------------------------------- */
+
+.pg-page {
+  width: 100%;
+  max-width: 1280px;
+  margin: 0;
+  padding: 24px 28px;
+  color: var(--pg-text);
+  text-align: start;
+}
+@media (max-width: 639px) {
+  .pg-page {
+    padding: 16px;
+  }
+}
+
+/* ---- Header: the title over glowing terrain contour lines --------------- */
+
+.pg-head {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  min-height: 104px;
+  padding: 26px 28px 20px;
+  border-bottom: 1px solid var(--pg-line);
+  flex-shrink: 0;
+  text-align: start;
+  background: radial-gradient(
+    60% 130% at 80% 100%,
+    color-mix(in srgb, var(--pg-accent) 8%, transparent),
+    transparent 70%
+  );
+}
+.pg-head > :not(.pg-topo) {
+  position: relative;
+  z-index: 1;
+}
+.pg-topo {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  max-height: 124px;
+  color: var(--pg-accent);
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(0 0 0 / 0.35) 22%,
+    #000 58%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(0 0 0 / 0.35) 22%,
+    #000 58%
+  );
+}
+.pg-topo__fill {
+  fill: currentColor;
+  fill-opacity: 0.07;
+}
+.pg-topo__echo {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.pg-topo__ridge {
+  fill: none;
+  stroke: color-mix(in srgb, var(--pg-accent) 70%, #fff);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 2px currentColor) drop-shadow(0 0 7px currentColor);
+}
+.pg-topo__node {
+  fill: color-mix(in srgb, var(--pg-accent) 55%, #fff);
+  filter: drop-shadow(0 0 4px currentColor);
+}
+.pg-head__main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pg-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--pg-accent);
+}
+.pg-eyebrow::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--pg-accent);
+  box-shadow: 0 0 8px var(--pg-accent);
+}
+.pg-title {
+  margin: 0;
+  font-size: 32px;
+  line-height: 38px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #fff;
+  overflow-wrap: anywhere;
+  text-shadow:
+    0 0 28px color-mix(in srgb, var(--pg-accent) 45%, transparent),
+    0 2px 10px rgb(0 0 0 / 0.45);
+}
+.pg-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--pg-dim);
+}
+.pg-meta:empty {
+  display: none;
+}
+.pg-head__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+/* A soft dark pool under the header controls, so the bright contour ridge
+   behind them never runs through their labels. */
+.pg-head__actions:not(:empty)::before {
+  content: "";
+  position: absolute;
+  inset: -16px -22px;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(
+    closest-side,
+    rgb(6 14 28 / 0.78),
+    rgb(6 14 28 / 0.5) 60%,
+    transparent
+  );
+}
+.pg-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  color: var(--pg-text);
+  background: rgb(8 18 34 / 0.62);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--pg-line-2);
+  border-radius: 50%;
+  cursor: pointer;
+  transition:
+    color 120ms,
+    border-color 120ms,
+    background-color 120ms,
+    box-shadow 120ms;
+}
+.pg-icon-btn:hover,
+.pg-icon-btn:focus-visible {
+  color: #fff;
+  border-color: var(--pg-edge-2, rgb(255 255 255 / 0.32));
+  background: rgb(20 36 60 / 0.8);
+  box-shadow: 0 0 14px -2px var(--pg-glow, transparent);
+}
+.pg-icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+@media (max-width: 639px) {
+  .pg-head {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    min-height: 0;
+    padding: calc(14px + env(safe-area-inset-top)) 16px 14px;
+    background:
+      radial-gradient(
+        90% 140% at 80% 100%,
+        color-mix(in srgb, var(--pg-accent) 16%, transparent),
+        transparent 70%
+      ),
+      rgb(8 18 34 / 0.86);
+    -webkit-backdrop-filter: var(--pg-glass-blur);
+    backdrop-filter: var(--pg-glass-blur);
+  }
+  .pg-title {
+    font-size: 24px;
+    line-height: 30px;
+  }
+  .pg-head__actions {
+    order: 3;
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+  .pg-head__actions:empty {
+    display: none;
+  }
+  .pg-topo {
+    max-height: 72px;
+    -webkit-mask-image: linear-gradient(90deg, rgb(0 0 0 / 0.25), #000 70%);
+    mask-image: linear-gradient(90deg, rgb(0 0 0 / 0.25), #000 70%);
+  }
+}
+
+/* ---- Tabs: pills ---------------------------------------------------------- */
+
+.pg-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 12px 28px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--pg-line);
+  flex-shrink: 0;
+}
+.pg-tabs::-webkit-scrollbar {
+  display: none;
+}
+.pg-tab {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 16px;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--pg-dim);
+  background: rgb(255 255 255 / 0.04);
+  border: 1px solid rgb(255 255 255 / 0.07);
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    color 120ms,
+    background-color 120ms,
+    border-color 120ms,
+    box-shadow 120ms;
+}
+.pg-tab:hover {
+  color: var(--pg-text);
+  background: rgb(255 255 255 / 0.08);
+}
+.pg-tab[aria-selected="true"],
+.pg-tab.is-active {
+  color: #fff;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pg-accent) 30%, transparent),
+    color-mix(in srgb, var(--pg-accent) 14%, transparent)
+  );
+  border-color: color-mix(in srgb, var(--pg-accent) 60%, transparent);
+  box-shadow:
+    0 0 16px -4px color-mix(in srgb, var(--pg-accent) 60%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.12);
+}
+.pg-tab:focus-visible {
+  outline: 2px solid var(--pg-accent);
+  outline-offset: 2px;
+}
+.pg-tab__count {
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--pg-text);
+  background: rgb(255 255 255 / 0.1);
+  border-radius: 999px;
+}
+@media (max-width: 639px) {
+  .pg-tabs {
+    padding: 10px 16px;
+  }
+  .pg-tab {
+    padding: 0 14px;
+  }
+}
+
+/* ---- Panels, sections ---------------------------------------------------- */
+
+.pg-panel {
+  background: var(--pg-panel);
+  border: 1px solid var(--pg-edge);
+  border-radius: var(--pg-radius);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.05),
+    0 10px 30px -18px rgb(0 0 0 / 0.6);
+}
+.pg-panel--glass {
+  background: var(--pg-glass);
+  -webkit-backdrop-filter: var(--pg-glass-blur);
+  backdrop-filter: var(--pg-glass-blur);
+}
+.pg-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--pg-line);
+}
+.pg-section-title {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--pg-text);
+}
+.pg-divider {
+  height: 1px;
+  background: var(--pg-line);
+  border: 0;
+  margin: 0;
+}
+
+/* ---- Tables -------------------------------------------------------------- */
+
+.pg-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--pg-text);
+}
+.pg-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: start;
+  white-space: nowrap;
+  color: var(--pg-faint);
+  background: rgb(12 26 46 / 0.82);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--pg-line-2);
+}
+.pg-table td {
+  height: var(--pg-row);
+  padding: 0 12px;
+  border-bottom: 1px solid var(--pg-line);
+  white-space: nowrap;
+}
+.pg-table tbody tr {
+  transition: background-color 100ms;
+}
+.pg-table tbody tr:hover {
+  background: rgb(255 255 255 / 0.045);
+}
+.pg-table .pg-num,
+.pg-table th.pg-num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+tr.pg-you,
+.pg-table tr[data-you] {
+  background: color-mix(in srgb, var(--pg-accent) 12%, transparent);
+}
+tr.pg-you > td:first-child,
+.pg-table tr[data-you] > td:first-child {
+  box-shadow: inset 3px 0 0 var(--pg-accent);
+}
+/* The pinned "your rank" row at the foot of a board. */
+tr.pg-pinned {
+  background: rgb(12 26 46 / 0.94);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+tr.pg-pinned > td {
+  border-top: 1px solid color-mix(in srgb, var(--pg-accent) 55%, transparent);
+}
+tr.pg-pinned > td:first-child {
+  box-shadow: inset 3px 0 0 var(--pg-accent);
+}
+tr.pg-pinned--note > td {
+  border-top-color: var(--pg-line);
+  color: var(--pg-dim);
+}
+.pg-table--rowlinks tbody tr {
+  cursor: pointer;
+}
+
+/* ---- Chips, buttons ------------------------------------------------------ */
+
+.pg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--pg-dim);
+  background: rgb(255 255 255 / 0.05);
+  border: 1px solid var(--pg-line-2);
+  border-radius: 999px;
+}
+.pg-chip--accent {
+  color: color-mix(in srgb, var(--pg-accent) 75%, #fff);
+  background: color-mix(in srgb, var(--pg-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--pg-accent) 50%, transparent);
+  box-shadow: 0 0 12px -4px
+    color-mix(in srgb, var(--pg-accent) 60%, transparent);
+}
+.pg-chip--solid {
+  color: #06101c;
+  background: var(--pg-accent);
+  border-color: var(--pg-accent);
+}
+
+.pg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  color: var(--pg-text);
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--pg-line-2);
+  border-radius: var(--pg-radius-sm);
+  cursor: pointer;
+  transition:
+    background-color 120ms,
+    border-color 120ms,
+    color 120ms,
+    box-shadow 120ms;
+}
+.pg-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.11);
+  border-color: rgb(255 255 255 / 0.28);
+}
+.pg-btn:focus-visible {
+  outline: 2px solid var(--pg-accent);
+  outline-offset: 2px;
+}
+.pg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.pg-btn--primary {
+  color: #06101c;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pg-accent) 82%, #fff),
+    var(--pg-accent)
+  );
+  border-color: color-mix(in srgb, var(--pg-accent) 80%, #fff);
+  box-shadow:
+    0 0 18px -4px color-mix(in srgb, var(--pg-accent) 70%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.35);
+}
+.pg-btn--primary:hover:not(:disabled) {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pg-accent) 70%, #fff),
+    color-mix(in srgb, var(--pg-accent) 90%, #fff)
+  );
+  border-color: color-mix(in srgb, var(--pg-accent) 70%, #fff);
+}
+.pg-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--pg-dim);
+}
+.pg-btn--ghost:hover:not(:disabled) {
+  color: #fff;
+  background: rgb(255 255 255 / 0.07);
+  border-color: var(--pg-line);
+}
+.pg-btn--sm {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+  border-radius: 10px;
+}
+
+/* ---- Stat strip ---------------------------------------------------------- */
+
+.pg-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+.pg-stat {
+  min-width: 0;
+  padding: 12px 16px;
+  background: var(--pg-panel);
+  border: 1px solid var(--pg-edge);
+  border-radius: 14px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+.pg-stat__label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--pg-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pg-stat__value {
+  display: block;
+  margin-top: 4px;
+  font-size: 22px;
+  line-height: 26px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pg-stat--accent .pg-stat__value {
+  color: var(--pg-accent);
+  text-shadow: 0 0 16px color-mix(in srgb, var(--pg-accent) 45%, transparent);
+}
+@media (max-width: 639px) {
+  .pg-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+
+/* ---- Empty state ---------------------------------------------------------- */
+
+.pg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 28px 24px;
+  background: var(--pg-panel);
+  border: 1px solid var(--pg-edge);
+  border-radius: var(--pg-radius);
+  color: var(--pg-dim);
+  font-size: 13px;
+}
+.pg-empty__title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--pg-text);
+}
+
+/* ---- Live marker ---------------------------------------------------------- */
+
+.pg-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--pg-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--pg-live);
+}
+.pg-live::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pg-live);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pg-live::before {
+    animation: pg-live-pulse 1.6s ease-in-out infinite;
+  }
+}
+@keyframes pg-live-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ==========================================================================
+   Existing pages, harmonised from here: their markup keeps its hooks; the
+   surfaces take the rounded glass of the design system.
+   ========================================================================== */
+
+/* The old shared header (components/ui/ModalHeader.ts), still used by pages
+   outside this package (Inventory, Language, Troubleshooting, Stats): same
+   shape as .pg-head. */
+.page-content
+  div:has(> div > button > svg > path[d="M10 19l-7-7m0 0l7-7m-7 7h18"]) {
+  border-bottom-color: var(--pg-line);
+}
+.page-content
+  div:has(> button > svg > path[d="M10 19l-7-7m0 0l7-7m-7 7h18"])
+  > button {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.06);
+  border-color: var(--pg-line-2);
+}
+.page-content
+  div:has(> button > svg > path[d="M10 19l-7-7m0 0l7-7m-7 7h18"])
+  > span {
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  text-transform: none;
+  text-shadow: 0 0 24px color-mix(in srgb, var(--pg-accent) 45%, transparent);
+}
+
+/* Corners: one scale of rounded corners inside pages (avatars, dots and
+   pills keep theirs). */
+:is(.page-content, .scene-drawer) :is(.rounded, .rounded-sm, .rounded-md) {
+  border-radius: 10px;
+}
+:is(.page-content, .scene-drawer) .rounded-lg {
+  border-radius: var(--pg-radius-sm);
+}
+:is(.page-content, .scene-drawer) :is(.rounded-xl, .rounded-2xl, .rounded-3xl) {
+  border-radius: var(--pg-radius);
+}
+/* Boxes drawn with a full border and no corner class of their own (cards,
+   notices, list rows) take the small radius too: nothing inside a page is a
+   sharp rectangle. */
+:is(.page-content, .scene-drawer)
+  [class~="border"]:not([class*="rounded"]):not(
+    td,
+    th,
+    tr,
+    hr,
+    input,
+    select,
+    textarea
+  ) {
+  border-radius: 12px;
+}
+/* Heavy drop shadows from the old pages: one soft depth instead. */
+/* (Focus rings are box-shadows too: a focused control keeps its ring.) */
+:is(.page-content, .scene-drawer)
+  :is(.shadow-lg, .shadow-xl, .shadow-2xl):not(:focus-visible) {
+  box-shadow: 0 12px 30px -16px rgb(0 0 0 / 0.65);
+}
+
+/* Scrollbars inside pages: thin, quiet. */
+.page-content [data-modal-scroll],
+.page-content .overflow-y-auto {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.18) transparent;
+}
+
+/* ---- See all lobbies: the drawer over the scene (GameModeSelector) ------- */
+
+.scene-drawer {
+  padding: 0;
+  border: 1px solid var(--pg-edge);
+  border-radius: var(--pg-radius-lg);
+  background:
+    radial-gradient(
+      120% 40% at 100% 0%,
+      color-mix(in srgb, var(--pg-accent) 12%, transparent),
+      transparent 60%
+    ),
+    rgb(9 20 38 / 0.62);
+  -webkit-backdrop-filter: var(--pg-glass-blur);
+  backdrop-filter: var(--pg-glass-blur);
+  box-shadow:
+    0 0 40px -14px var(--pg-glow),
+    0 30px 70px -30px rgb(0 0 0 / 0.7),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+.scene-drawer::before {
+  content: "";
+  position: sticky;
+  top: 0;
+  display: block;
+  height: 1px;
+  margin: 0 8% -1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--pg-accent) 30%,
+    var(--pg-accent) 70%,
+    transparent
+  );
+  z-index: 3;
+}
+.scene-drawer > * {
+  padding: 16px;
+}
+.scene-drawer-scrim {
+  background: rgb(2 8 18 / 0.45);
+}
+.scene-drawer .lc-card,
+.scene-drawer [data-lobby-card] {
+  border-radius: var(--pg-radius);
+}
+@media (max-width: 1023px) {
+  .scene-drawer {
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+  }
+  .scene-drawer > * {
+    padding: calc(12px + env(safe-area-inset-top)) 16px
+      calc(16px + env(safe-area-inset-bottom));
+  }
+}
+
+/* ---- Notifications dropdown (NavUtilityIcons) ----------------------------- */
+
+.pg-popover {
+  color: var(--pg-text);
+  background: rgb(10 20 38 / 0.96);
+  -webkit-backdrop-filter: var(--pg-glass-blur);
+  backdrop-filter: var(--pg-glass-blur);
+  border: 1px solid var(--pg-edge);
+  border-radius: var(--pg-radius);
+  overflow: hidden;
+  box-shadow:
+    0 0 32px -12px var(--pg-glow),
+    0 24px 50px -20px rgb(0 0 0 / 0.7);
+}
+.pg-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--pg-line);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--pg-dim);
+}
+.pg-popover__row {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  text-align: start;
+  border-bottom: 1px solid var(--pg-line);
+  background: transparent;
+  color: var(--pg-text);
+  cursor: pointer;
+  transition: background-color 100ms;
+}
+.pg-popover__row:last-child {
+  border-bottom: 0;
+}
+.pg-popover__row:hover,
+.pg-popover__row:focus-visible {
+  background: rgb(255 255 255 / 0.05);
+}
+.pg-popover__mark {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--pg-accent);
+  box-shadow: 0 0 8px var(--pg-accent);
+}
+
+/* A thin bar with a moving segment: a queue or a load in progress. */
+.pg-scanbar {
+  position: relative;
+  height: 3px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.08);
+}
+.pg-scanbar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  border-radius: 999px;
+  background: var(--scan, var(--pg-accent));
+  box-shadow: 0 0 10px var(--scan, var(--pg-accent));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pg-scanbar::after {
+    animation: pg-scan 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+}
+@keyframes pg-scan {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+/* ---- Small utilities ------------------------------------------------------ */
+
+.pg-num {
+  font-variant-numeric: tabular-nums;
+}
+.pg-mono {
+  font-family: var(--pg-mono);
+  letter-spacing: 0.04em;
+}
+.pg-dim {
+  color: var(--pg-dim);
+}
+.pg-accent {
+  color: var(--pg-accent);
+}
+.pg-scroll-x {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pg-tab,
+  .pg-btn,
+  .pg-icon-btn,
+  .pg-table tbody tr {
+    transition: none;
+  }
+}
+
+/* ---- Shared buttons inside pages (o-button, Button.ts) -------------------- */
+
+/* The page's primary action takes the page accent: a rounded, softly
+   glowing button with a dark label. */
+.page-content o-button > button {
+  translate: none;
+  border-radius: var(--pg-radius-sm);
+  letter-spacing: 0.04em;
+}
+.page-content o-button > button.bg-malibu-blue:not(:disabled),
+.page-content button.bg-malibu-blue:not(:disabled) {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pg-accent) 82%, #fff),
+    var(--pg-accent)
+  );
+  color: #06101c;
+  box-shadow:
+    0 0 18px -4px color-mix(in srgb, var(--pg-accent) 70%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.35);
+}
+.page-content o-button > button.bg-malibu-blue:not(:disabled):hover,
+.page-content button.bg-malibu-blue:not(:disabled):hover {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--pg-accent) 70%, #fff),
+    color-mix(in srgb, var(--pg-accent) 90%, #fff)
+  );
+}
+.page-content o-button > button.bg-gray-700 {
+  background: rgb(255 255 255 / 0.06);
+  border-color: var(--pg-line-2);
+}
+.page-content o-button > button.bg-gray-700:hover {
+  background: rgb(255 255 255 / 0.11);
+}
+
+/* Ghost o-buttons (Spectate, Paste…) were bare blue text floating beside the
+   primary action: give them the secondary button's frame. */
+.page-content o-button > button.text-malibu-blue {
+  color: var(--pg-text);
+  background: rgb(255 255 255 / 0.05);
+  border-color: var(--pg-line-2);
+}
+.page-content o-button > button.text-malibu-blue:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.1);
+  border-color: rgb(255 255 255 / 0.28);
+}
+
+/* ---- Lobby rosters (LobbyPlayerView; base rules in styles.css) ------------ */
+
+.page-content .players-list {
+  justify-content: flex-start;
+  gap: 6px;
+}
+.page-content .player-tag {
+  margin: 0;
+  padding: 5px 12px;
+  font-size: 13px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.06);
+  border-color: var(--pg-line-2);
+}
+.page-content .player-tag.current-player {
+  background: color-mix(in srgb, var(--pg-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--pg-accent) 55%, transparent);
+  box-shadow: 0 0 12px -4px
+    color-mix(in srgb, var(--pg-accent) 70%, transparent);
+}
+
+/* Form fields inside pages: rounded glass. */
+.page-content
+  :is(
+    input[type="text"],
+    input[type="search"],
+    input[type="number"],
+    input:not([type]),
+    select,
+    textarea
+  ):not(.sr-only) {
+  border-radius: var(--pg-radius-sm);
+}

@@ -180,6 +180,41 @@ export interface LobbyCardOptions {
    * room for under the countdown.
    */
   compact?: boolean;
+  /**
+   * Why the viewer's party can't join this lobby (already translated). The
+   * card still shows its map, dimmed, with this reason in a pill; it stays
+   * clickable (like `blocked`) so `onClick` can say why it refuses.
+   */
+  lockedReason?: string;
+  /**
+   * A neutral note over a joinable card (already translated), e.g. "the
+   * party leader picks the game" for a party member who isn't the leader.
+   */
+  partyNote?: string;
+}
+
+/** The pill over a party-locked card, or the neutral party note. */
+function partyPill(
+  text: string,
+  locked: boolean,
+  small = false,
+): TemplateResult {
+  return html`<span
+    class="pointer-events-none absolute inset-x-2 top-1/2 z-[1] flex -translate-y-1/2 justify-center"
+    data-party-pill=${locked ? "locked" : "note"}
+  >
+    <span
+      class="flex max-w-full items-center gap-1.5 rounded ${
+        locked ? "bg-black/80 text-amber-300" : "bg-black/70 text-white/85"
+      } ${
+        small ? "px-1.5 py-0.5 text-[10px]" : "px-2.5 py-1 text-xs"
+      } font-bold normal-case tracking-wide shadow-lg"
+      title=${text}
+    >
+      ${locked ? lockGlyph(false, small ? "size-3 shrink-0" : "size-3.5 shrink-0") : nothing}
+      <span class="min-w-0 truncate">${text}</span>
+    </span>
+  </span>`;
 }
 
 /**
@@ -381,6 +416,8 @@ export function lobbyCard({
   viewerTrusted = false,
   heightClass = "h-44 sm:h-full",
   compact = false,
+  lockedReason,
+  partyNote,
 }: LobbyCardOptions): TemplateResult {
   const mapType = lobby.gameConfig!.gameMap as GameMapType;
   const mapName = getMapName(lobby.gameConfig?.gameMap);
@@ -406,21 +443,28 @@ export function lobbyCard({
   const trustedOnly = lobby.gameConfig?.trusted === true;
   const custom = lobby.custom === true;
 
+  const locked = lockedReason !== undefined;
   const state = disabled
     ? "opacity-50 cursor-not-allowed pointer-events-none"
     : blocked
       ? "opacity-50 cursor-not-allowed"
-      : "";
+      : locked
+        ? "cursor-not-allowed"
+        : "";
   // Cover images sit at 1.05 to hide their edges, so they zoom from there.
-  const image = fitsByContain(mapType)
-    ? "object-contain group-hover:scale-105"
-    : "object-cover scale-[1.05] group-hover:scale-[1.12]";
+  // A party-locked card keeps its map, dimmed, and doesn't zoom on hover.
+  const image = locked
+    ? `${fitsByContain(mapType) ? "object-contain" : "object-cover scale-[1.05]"} opacity-40 grayscale`
+    : fitsByContain(mapType)
+      ? "object-contain group-hover:scale-105"
+      : "object-cover scale-[1.05] group-hover:scale-[1.12]";
 
   return html`
     <button
       @click=${onClick}
       ?disabled=${disabled}
-      aria-disabled=${blocked}
+      aria-disabled=${blocked || locked}
+      data-party-locked=${locked ? "" : nothing}
       class="group @container relative block w-full ${heightClass} overflow-hidden rounded-2xl bg-surface text-left uppercase text-white transition-shadow duration-200 hover:shadow-[var(--shadow-lobby-card-hover)] ${state}"
     >
       <img
@@ -475,6 +519,14 @@ export function lobbyCard({
         </div>
         ${compact ? nothing : modifierLine(modifiers)}
       </div>
+
+      ${
+        locked
+          ? partyPill(lockedReason, true, compact)
+          : partyNote !== undefined
+            ? partyPill(partyNote, false, compact)
+            : nothing
+      }
 
       <div
         class="absolute inset-x-0 bottom-0 flex flex-col bg-black/65 px-3 py-2 ${

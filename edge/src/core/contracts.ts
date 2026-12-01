@@ -3,6 +3,15 @@
 // parallel. Changing a signature here is a coordinated change: say so in your
 // report instead of editing this file.
 //
+// Coordinated change (parties): PARTY_ROOM / USER_INBOX stubs, registerParty
+// on GameRoomRpc and MatchmakingRpc (types from
+// packages/shared/src/party/PartyContract.ts) and UserInboxRpc.
+//
+// Coordinated change (round 2, friends): UserInboxRpc gains deliver() (held
+// party invites), friendEvent() and presence(); the friends routes
+// (routes/friends.ts) are new. Types from packages/shared/src/friends/
+// FriendsSchemas.ts and party/PartySchemas.ts.
+//
 // Where each implementation lives (the module path is part of the contract):
 //
 //   verifyToken       edge/src/auth/jwt.ts         (WP2; WP1 ships a working base)
@@ -12,6 +21,8 @@
 //   GameRoom          edge/src/game/GameRoom.ts    (WP5)  implements GameRoomRpc
 //   LobbyDirectory    edge/src/lobby/LobbyDirectory.ts (WP5) implements LobbyDirectoryRpc
 //   Matchmaking       edge/src/lobby/Matchmaking.ts    (WP5) implements MatchmakingRpc
+//   PartyRoom         edge/src/party/PartyRoom.ts      (parties)
+//   UserInbox         edge/src/party/UserInbox.ts      (parties) implements UserInboxRpc
 //
 // Each of those files exports a `const` typed with the type below (for
 // example `export const verifyToken: VerifyToken = ...`) or a class that
@@ -32,6 +43,10 @@
 //   game.ts     /w0?gameID=, /api/create_game, /api/game/*, /w0/api/game/*,
 //               /api/singleplayer/:id/heartbeat                            (WP5)
 //   lobby.ts    /w0/lobbies, /lobbies, /papi/matchmaking/join              (WP5)
+//   party.ts    /papi/party/:id/ws, /papi/inbox/:publicId/ws               (parties)
+//   dev.ts      /papi/dev/login (GAME_ENV=dev only)                        (parties)
+//   friends.ts  /papi/friends, /papi/friends/overview, /papi/friends/requests*,
+//               /papi/friends/:publicId                                    (friends)
 // /api/health is answered by index.ts itself.
 
 import type { GameConfig } from "@openfront/engine-api/Schemas";
@@ -40,9 +55,23 @@ import type {
   UserMeResponse,
 } from "@openfront/shared/ApiSchemas";
 import type {
+  FriendEvent,
+  PresenceUpdate,
+} from "@openfront/shared/friends/FriendsSchemas";
+import type {
   AdminBudgetResponse,
   AdminLiveResponse,
 } from "@openfront/shared/FrontlinerApiSchemas";
+import type {
+  RegisterPartyParams,
+  RegisterPartyResult,
+  RegisterQueuePartyParams,
+  RegisterQueuePartyResult,
+} from "@openfront/shared/party/PartyContract";
+import type {
+  InviteDelivery,
+  PartyInvite,
+} from "@openfront/shared/party/PartySchemas";
 import type {
   PlayerCard,
   PlayerCardRefs,
@@ -78,6 +107,14 @@ export function lobbyDirectoryStub(env: Env) {
 }
 export function matchmakingStub(env: Env, queue: MatchmakingQueue) {
   return env.MATCHMAKING.get(env.MATCHMAKING.idFromName(queue));
+}
+/** The PartyRoom of a party (idFromName(partyId)). */
+export function partyRoomStub(env: Env, partyId: string) {
+  return env.PARTY_ROOM.get(env.PARTY_ROOM.idFromName(partyId));
+}
+/** The invite inbox of an account (idFromName(publicId)). */
+export function userInboxStub(env: Env, publicId: string) {
+  return env.USER_INBOX.get(env.USER_INBOX.idFromName(publicId));
 }
 
 // --- Tokens (§4.3, §4.5) ------------------------------------------------------------
@@ -292,6 +329,12 @@ export interface GameRoomRpc {
   verifierRecord(): Promise<Uint8Array | null>;
   /** Drops the kept turns once the verifier has read them. */
   dropVerifierRecord(): Promise<void>;
+  /**
+   * A party is about to join this public lobby: holds its seats for
+   * PARTY_RESERVATION_MS and pins its members to one team at start.
+   * "not_found" when the room is not live.
+   */
+  registerParty(p: RegisterPartyParams): Promise<RegisterPartyResult>;
 }
 
 /** A room's push to the directory, sent only on change (§7.4). */
@@ -345,4 +388,37 @@ export interface LobbyDirectoryRpc {
  */
 export interface MatchmakingRpc {
   queueSize(): Promise<{ count: number; clanCount: number }>;
+  /** A premade 2v2 party (PARTY_QUEUE_TTL_MS); its members join with `party`. */
+  registerParty(p: RegisterQueuePartyParams): Promise<RegisterQueuePartyResult>;
 }
+
+/**
+ * UserInbox (idFromName(publicId), hibernating). Its WebSocket
+ * (`/papi/inbox/:publicId/ws`) is forwarded with `stub.fetch(request)`.
+ */
+export interface UserInboxRpc {
+  /**
+   * Legacy (round 1): sends the invite to every signed-in socket; false when
+   * none is open. New callers use deliver().
+   */
+  notify(invite: PartyInvite): Promise<boolean>;
+  /**
+   * A party invite (round 2): pushed now when a tab of the owner is on the
+   * menu ("sent"); otherwise kept in the inbox's storage for INVITE_HOLD_MS
+   * (one per sender, newest wins, at most MAX_HELD_INVITES) and pushed with
+   * `held` the moment a tab reports "menu" ("held_in_game" / "held_offline").
+   */
+  deliver(invite: PartyInvite): Promise<InviteDelivery>;
+  /** A friends change for the owner (routes/friends.ts): forwarded to every ready socket. */
+  friendEvent(event: FriendEvent): Promise<void>;
+  /** A friend's presence changed: forwarded to every ready socket. */
+  presence(update: PresenceUpdate): Promise<void>;
+  /**
+   * The account-wide party quota of this inbox's owner (PartyRoom calls it
+   * on the sender's inbox before creating a party or sending an invite): 0
+   * and the use is counted, or the ms until one is free again.
+   */
+  spend(kind: PartyQuotaKind): Promise<number>;
+}
+
+export type PartyQuotaKind = "create" | "invite";

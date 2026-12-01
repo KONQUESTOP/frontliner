@@ -11,6 +11,10 @@
 // 2v2; ranked.ts). A ranked match is played the same way, staying until the
 // end to vote; a queue that finds nobody within --ranked-wait-s falls back
 // to a public lobby. Run alone, --ranked-mode 1v1|2v2 queues that mode.
+//
+// --game <gameID> (what run.ts --low-usage starts): join exactly that public
+// lobby, play that one game, exit. With --low-usage the session also leaves
+// as soon as no real person is left in the lobby / game (session.ts).
 
 import { argValue, chance, makeLogger, rand, sleep } from "./common";
 import { loadIdentity } from "./identities";
@@ -40,7 +44,10 @@ const targetUrl = argValue(argv, "--target") ?? "http://localhost:9000";
 const minBreak = Number(argValue(argv, "--min-break-s") ?? 60) * 1000;
 const maxBreak = Number(argValue(argv, "--max-break-s") ?? 300) * 1000;
 const types = (argValue(argv, "--types") ?? "ffa,team,special").split(",");
-const ranked = argv.includes("--ranked");
+const lowUsage = argv.includes("--low-usage");
+/** One-shot: this lobby, one game, then exit (run.ts --low-usage). */
+const oneGame = argValue(argv, "--game");
+const ranked = argv.includes("--ranked") && !lowUsage;
 const rankedWaitMs = Number(argValue(argv, "--ranked-wait-s") ?? 240) * 1000;
 const soloRankedMode = argValue(argv, "--ranked-mode") as
   | RankedMode
@@ -121,6 +128,9 @@ function release(gameID: string): void {
 }
 function report(result: unknown): void {
   process.send?.({ type: "result", bot: key, result });
+}
+function joined(gameID: string): void {
+  process.send?.({ type: "joined", gameID, bot: key });
 }
 
 async function sleepUnlessStopping(ms: number): Promise<void> {
@@ -206,7 +216,51 @@ async function playRanked(
   return result.outcome === "error" ? "error" : "played";
 }
 
+/** --game: the one game the supervisor seated us in, then exit. */
+async function playOne(gameID: string): Promise<void> {
+  let code = 0;
+  try {
+    const target = await resolveTarget(targetUrl);
+    if (!stopping) {
+      log("info", "joining", { gameID, lowUsage });
+      const session = new GameSession(id, target, gameID, log, () => stopping, {
+        lowUsage,
+        onJoined: () => joined(gameID),
+      });
+      const result = await session.run();
+      log("info", "session ended", { ...result });
+      report(result);
+    }
+  } catch (e) {
+    log("warn", "one-game run failed", { err: String(e) });
+    code = 1;
+  }
+  release(gameID);
+  log("info", "bot stopped");
+  // process.send is asynchronous: exiting right away can drop the result /
+  // release messages, and the supervisor would then rest us as if the game
+  // had not been played. An empty send's callback runs once the queue before
+  // it has been handed to the channel.
+  if (process.send && process.connected) {
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, 2_000);
+      process.send!({ type: "flush" }, undefined, {}, () => {
+        clearTimeout(t);
+        resolve();
+      });
+    });
+  }
+  process.exit(code);
+}
+
 async function main(): Promise<void> {
+  if (oneGame !== undefined) return playOne(oneGame);
+  if (lowUsage) {
+    // The free-roaming loop below picks lobbies itself, empty ones included;
+    // low-usage bots only ever run seated by the supervisor (run.ts).
+    log("error", "--low-usage needs --game (start it through run.ts)");
+    process.exit(2);
+  }
   log("info", "bot starting", {
     target: targetUrl,
     persistentId: id.persistentId.slice(0, 8) + "…",
@@ -271,6 +325,7 @@ async function main(): Promise<void> {
         lobby.gameID,
         log,
         () => stopping,
+        { lowUsage },
       );
       const result = await session.run();
       // A game that ran and was then cut off (a deploy restarting the room,

@@ -103,6 +103,8 @@ export default defineConfig(async () => {
                   TEST_MIGRATIONS: migrations,
                   TEST_SEED_SQL: seedSql,
                   GAME_ENV: "dev",
+                  // Tests use the 5 s default, whatever a local .dev.vars says.
+                  DEV_LOBBY_COUNTDOWN_MS: "",
                   DOMAIN: "localhost",
                   PUBLIC_ORIGIN: "http://localhost:8787",
                   GIT_COMMIT: "DEV",

@@ -23,6 +23,8 @@ import {
   KEEPALIVE_ALARM_MS,
   PAIR_ALARM_MS,
   pairIntervalMs,
+  pairKey,
+  samePartyPairs,
 } from "../src/lobby/Matchmaking";
 import {
   GameSocket,
@@ -189,7 +191,9 @@ describe("LobbyDirectory", () => {
       .flat()
       .find((g) => g.startsAt === undefined);
     expect(queued).toBeDefined();
-    expect(await lobbyDirectoryStub(env).lobbyInfo(queued!.gameID)).not.toBeNull();
+    expect(
+      await lobbyDirectoryStub(env).lobbyInfo(queued!.gameID),
+    ).not.toBeNull();
     // An id that never existed is still a miss (no room is created for it).
     const miss = await lobbyDirectoryStub(env).materialize("aNOPE00000");
     expect(miss).toEqual({ ok: false, reason: "unknown" });
@@ -512,5 +516,254 @@ describe("Matchmaking", () => {
     m.join(await tokenFor(u));
     const closed = await waitUntil(() => m.closed, 10_000, "close");
     expect(closed.code).toBe(CloseCode.NotTrusted);
+  });
+});
+
+describe("findMatch premade 2v2 parties", () => {
+  const now = 100_000;
+  const solo = (publicId: string, elo = 1000, at = 0, ipGroup?: string) => ({
+    publicId,
+    elo,
+    joinedAt: now + at,
+    ipGroup,
+  });
+  const member = (
+    publicId: string,
+    partyId: string,
+    partyMembers: string[],
+    elo = 1000,
+    at = 0,
+    ipGroup?: string,
+  ) => ({
+    ...solo(publicId, elo, at, ipGroup),
+    partyId,
+    partyMembers,
+  });
+  const duo = (
+    a: string,
+    b: string,
+    id: string,
+    at = 0,
+    elos: [number, number] = [1000, 1000],
+    ipGroup?: string,
+  ) => [
+    member(a, id, [a, b], elos[0], at, ipGroup),
+    member(b, id, [a, b], elos[1], at + 1, ipGroup),
+  ];
+
+  it("keeps a party together against another party", () => {
+    // The two strongest and the two weakest would be split by Elo balance.
+    const q = [
+      ...duo("a", "b", "P1", 0, [1300, 900]),
+      ...duo("c", "d", "P2", 5, [1150, 1050]),
+    ];
+    expect(findMatch("2v2", q, now + 60_000)).toEqual({
+      teams: [
+        ["a", "b"],
+        ["c", "d"],
+      ],
+    });
+  });
+
+  it("keeps a party together against the two nearest solos", () => {
+    const q = [
+      ...duo("a", "b", "P1", 0, [1100, 1100]),
+      solo("far", 600, 1),
+      solo("s1", 1090, 2),
+      solo("s2", 1120, 3),
+      solo("s3", 1300, 4),
+    ];
+    expect(findMatch("2v2", q, now)).toEqual({
+      teams: [
+        ["a", "b"],
+        ["s1", "s2"],
+      ],
+    });
+  });
+
+  it("does not pair an incomplete party", () => {
+    const q = [
+      member("a", "P1", ["a", "b"]),
+      solo("c", 1000, 1),
+      solo("d", 1000, 2),
+      solo("e", 1000, 3),
+    ];
+    expect(findMatch("2v2", q, now + 60_000)).toBeNull();
+    expect(canEverMatch("2v2", q)).toBe(false);
+    // Its partner arrives: now a match.
+    const full = [...q, member("b", "P1", ["a", "b"], 1000, 4)];
+    expect(findMatch("2v2", full, now + 60_000)?.teams[0]).toEqual(["a", "b"]);
+  });
+
+  it("lets one party share a network, but not across teams", () => {
+    const q = [
+      ...duo("a", "b", "P1", 0, [1000, 1000], "home"),
+      solo("c", 1000, 2, "g2"),
+      solo("d", 1000, 3, "g3"),
+    ];
+    expect(findMatch("2v2", q, now)).toEqual({
+      teams: [
+        ["a", "b"],
+        ["c", "d"],
+      ],
+    });
+    // An opponent on the party's network is never paired with it.
+    const cross = [
+      ...duo("a", "b", "P1", 0, [1000, 1000], "home"),
+      solo("c", 1000, 2, "home"),
+      solo("d", 1000, 3, "g3"),
+    ];
+    expect(findMatch("2v2", cross, now + 600_000)).toBeNull();
+    const withE = [...cross, solo("e", 1000, 4, "g4")];
+    expect(findMatch("2v2", withE, now)).toEqual({
+      teams: [
+        ["a", "b"],
+        ["d", "e"],
+      ],
+    });
+    // Party against party: a shared network across the two is refused.
+    const twoParties = [
+      ...duo("a", "b", "P1", 0, [1000, 1000], "home"),
+      ...duo("c", "d", "P2", 2, [1000, 1000], "home"),
+    ];
+    expect(findMatch("2v2", twoParties, now + 600_000)).toBeNull();
+  });
+
+  it("ignores the rematch cooldown inside a party, not across teams", () => {
+    const q = [...duo("a", "b", "P1"), solo("c", 1000, 2), solo("d", 1000, 3)];
+    expect(findMatch("2v2", q, now, new Set([pairKey("a", "b")]))).toEqual({
+      teams: [
+        ["a", "b"],
+        ["c", "d"],
+      ],
+    });
+    expect(findMatch("2v2", q, now, new Set([pairKey("a", "c")]))).toBeNull();
+    // Teammates from one party are not remembered as a pairing.
+    expect(samePartyPairs(q, ["a", "b", "c", "d"])).toEqual(
+      new Set([pairKey("a", "b")]),
+    );
+  });
+
+  it("canEverMatch counts solos and complete parties as units", () => {
+    const party = duo("a", "b", "P1");
+    const party2 = duo("c", "d", "P2", 5);
+    expect(canEverMatch("2v2", party)).toBe(false);
+    expect(canEverMatch("2v2", [...party, solo("x")])).toBe(false);
+    expect(canEverMatch("2v2", [...party, solo("x"), solo("y")])).toBe(true);
+    expect(canEverMatch("2v2", [...party, ...party2])).toBe(true);
+    expect(
+      canEverMatch("2v2", [party[0], solo("x"), solo("y"), solo("z")]),
+    ).toBe(false);
+  });
+});
+
+describe("Matchmaking premade 2v2 parties", () => {
+  const partyFrame = (jwt: string, party: string) =>
+    JSON.stringify({ type: "join", jwt, party });
+
+  it("registerParty refuses a wrong size or queue", async () => {
+    const [u1, u2, u3] = await Promise.all([
+      createUser({ verified: true }),
+      createUser({ verified: true }),
+      createUser({ verified: true }),
+    ]);
+    const partyId = "SizeParty0000001";
+    expect(
+      await matchmakingStub(env, "2v2").registerParty({
+        partyId,
+        publicIds: [u1.publicId, u2.publicId, u3.publicId],
+        mode: "2v2",
+      }),
+    ).toEqual({ ok: false, reason: "size" });
+    expect(
+      await matchmakingStub(env, "1v1").registerParty({
+        partyId,
+        publicIds: [u1.publicId, u2.publicId],
+        mode: "2v2",
+      }),
+    ).toEqual({ ok: false, reason: "mode" });
+  });
+
+  it("closes a join frame with an unregistered party, or a party outside 2v2", async () => {
+    const u = await createUser({ verified: true });
+    const m = await MatchSocket.open("2v2", "198.51.100.240");
+    closers.push(m);
+    m.ws.send(partyFrame(await tokenFor(u), "NoSuchParty00001"));
+    const closed = await waitUntil(() => m.closed, 10_000, "close");
+    expect(closed.code).toBe(CloseCode.BadRequest);
+
+    const m1 = await MatchSocket.open("1v1", "198.51.100.241");
+    closers.push(m1);
+    m1.ws.send(partyFrame(await tokenFor(u), "NoSuchParty00001"));
+    const closed1 = await waitUntil(() => m1.closed, 10_000, "close 1v1");
+    expect(closed1.code).toBe(CloseCode.BadRequest);
+  });
+
+  it("matches a registered party against two solos, on one team", async () => {
+    const [a, b, c, d] = await Promise.all([
+      createUser({ verified: true }),
+      createUser({ verified: true }),
+      createUser({ verified: true }),
+      createUser({ verified: true }),
+    ]);
+    const partyId = "DuoParty00000001";
+    expect(
+      await matchmakingStub(env, "2v2").registerParty({
+        partyId,
+        publicIds: [a.publicId, b.publicId],
+        mode: "2v2",
+      }),
+    ).toEqual({ ok: true });
+    // One network for the party: allowed inside a party.
+    const ma = await MatchSocket.open("2v2", "198.51.100.250");
+    const mb = await MatchSocket.open("2v2", "198.51.100.250");
+    const mc = await MatchSocket.open("2v2", "203.0.113.251");
+    const md = await MatchSocket.open("2v2", "192.0.2.252");
+    closers.push(ma, mb, mc, md);
+    ma.ws.send(partyFrame(await tokenFor(a), partyId));
+    mc.join(await tokenFor(c));
+    md.join(await tokenFor(d));
+    await waitUntil(
+      async () =>
+        (await matchmakingStub(env, "2v2").queueSize()).count === 3
+          ? true
+          : undefined,
+      10_000,
+      "three queued",
+    );
+    // a's partner isn't queued yet: no match.
+    await sleep(200);
+    expect(ma.assignment()).toBeUndefined();
+    expect(mc.assignment()).toBeUndefined();
+    mb.ws.send(partyFrame(await tokenFor(b), partyId));
+    const assigned = await Promise.all(
+      [ma, mb, mc, md].map((m, i) =>
+        waitUntil(() => m.assignment(), 10_000, `assignment ${i}`),
+      ),
+    );
+    const gameId = assigned[0].gameId;
+    for (const x of assigned) expect(x.gameId).toBe(gameId);
+    const room = gameRoomStub(env, gameId);
+    const teams = await runInDurableObject(room, async (r: GameRoom) => {
+      const gs = (
+        r as unknown as {
+          gs: { matchmakingTeams: string[][]; end(): Promise<void> };
+        }
+      ).gs;
+      const t = gs.matchmakingTeams.map((team) => [...team].sort());
+      await gs.end();
+      return t;
+    });
+    expect(teams).toContainEqual([a.publicId, b.publicId].sort());
+    expect(teams).toContainEqual([c.publicId, d.publicId].sort());
+  });
+
+  it("GameRoom.registerParty is not_found for a room that isn't live", async () => {
+    expect(
+      await gameRoomStub(env, "NoRoomHere").registerParty({
+        partyId: "NoRoomParty00001",
+        publicIds: ["aaaaaa", "bbbbbb"],
+      }),
+    ).toEqual({ ok: false, reason: "not_found" });
   });
 });

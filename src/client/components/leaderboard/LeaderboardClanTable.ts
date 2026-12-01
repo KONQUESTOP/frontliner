@@ -21,6 +21,7 @@ import {
 import { sampleClans } from "../../leaderboard/SampleData";
 import { leaderboardSamplesAllowed } from "../../leaderboard/SampleMode";
 import { translateText } from "../../Utils";
+import { emptyState } from "../page/PageKit";
 
 /**
  * The clan board, ranked on skill rather than size (see ClanSkill.ts): the
@@ -99,28 +100,10 @@ export class LeaderboardClanTable extends LitElement {
   private renderHeader(): TemplateResult {
     return html`
       <div
-        class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 pt-4"
+        class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 pt-4 sm:px-6"
       >
         <div class="min-w-0">
-          <h3
-            class="text-white font-extrabold uppercase tracking-widest text-sm sm:text-base flex items-center gap-2"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              width="18"
-              height="18"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              class="text-amber-300"
-              aria-hidden="true"
-            >
-              <path
-                d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9L12 3z"
-              />
-            </svg>
+          <h3 class="pg-section-title text-white!">
             ${translateText("leaderboard_rework.clan_title")}
           </h3>
           <p class="text-white/50 text-xs mt-1" data-clan-rule>
@@ -153,7 +136,7 @@ export class LeaderboardClanTable extends LitElement {
   private renderColumnHeads(): TemplateResult {
     return html`
       <div
-        class="grid grid-cols-[2.75rem_minmax(0,1fr)_5.5rem] sm:grid-cols-[3rem_minmax(0,1fr)_8rem_7rem_6rem] items-center gap-3 px-4 py-2 text-white/40 text-[10px] font-bold uppercase tracking-wider border-b border-white/5 bg-[#1e2433]/80 sticky top-0 z-10 backdrop-blur"
+        class="grid grid-cols-[2.75rem_minmax(0,1fr)_5.5rem] sm:grid-cols-[3rem_minmax(0,1fr)_8rem_7rem_6rem] items-center gap-3 px-4 sm:px-6 h-[34px] text-white/40 text-[11px] font-semibold uppercase tracking-[0.08em] border-b border-white/10 bg-[rgb(9_14_24/0.96)] sticky top-0 z-10"
         role="row"
       >
         <span role="columnheader" class="text-center"
@@ -183,7 +166,7 @@ export class LeaderboardClanTable extends LitElement {
     });
     return html`
       <div
-        class="grid grid-cols-[2.75rem_minmax(0,1fr)_5.5rem] sm:grid-cols-[3rem_minmax(0,1fr)_8rem_7rem_6rem] items-center gap-3 px-4 py-2.5 border-b border-white/5 hover:bg-white/[0.05] transition-colors ${
+        class="grid grid-cols-[2.75rem_minmax(0,1fr)_5.5rem] sm:grid-cols-[3rem_minmax(0,1fr)_8rem_7rem_6rem] items-center gap-3 px-4 sm:px-6 min-h-10 py-1.5 border-b border-white/[0.06] hover:bg-white/[0.035] transition-colors ${
           muted ? "opacity-60" : ""
         }"
         data-clan-row=${clan.tag}
@@ -194,8 +177,7 @@ export class LeaderboardClanTable extends LitElement {
         </span>
         <div role="cell" class="min-w-0">
           <div class="flex items-center gap-2 min-w-0">
-            <span
-              class="shrink-0 px-2 py-0.5 rounded bg-cyan-400/10 border border-cyan-300/25 text-cyan-200 font-bold text-xs"
+            <span class="pg-chip pg-chip--accent pg-mono shrink-0"
               >${clan.tag}</span
             >
             <span class="truncate text-white/85 font-semibold text-sm"
@@ -215,8 +197,8 @@ export class LeaderboardClanTable extends LitElement {
             muted
               ? html`<span class="font-mono text-white/40 text-sm">—</span>`
               : html`<span
-                    class="font-mono font-bold text-sm ${
-                      clan.skill >= 0.5 ? "text-green-400" : "text-amber-300"
+                    class="font-mono font-semibold text-sm tabular-nums ${
+                      clan.skill >= 0.5 ? "text-emerald-300" : "text-amber-300"
                     }"
                     >${formatPercent(clan.skill)}</span
                   >${renderWinRateBar(clan.skill)}`
@@ -240,42 +222,21 @@ export class LeaderboardClanTable extends LitElement {
     return html`
       <div class="h-full flex flex-col">
         ${this.renderHeader()}
-        <div
-          class="flex-1 flex flex-col items-center justify-center p-12 text-center"
-          data-clan-needs-stats
-        >
-          <div class="bg-white/5 p-5 rounded-full mb-5 border border-white/10">
-            <svg
-              viewBox="0 0 24 24"
-              class="h-12 w-12 text-white/30"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
-            </svg>
-          </div>
+        <div class="p-4 sm:px-6" data-clan-needs-stats>
           ${
             // Real stats, just no clan with enough qualifying members yet.
             this.result
-              ? html`<h3 class="text-lg font-bold text-white/70 mb-2">
-                    ${translateText("leaderboard_rework.clan_none_ranked_title")}
-                  </h3>
-                  <p class="text-white/40 text-sm max-w-sm">
-                    ${translateText("leaderboard_rework.clan_none_ranked", {
-                      games: CLAN_SKILL_MIN_GAMES,
-                      players: CLAN_SKILL_MIN_PLAYERS,
-                    })}
-                  </p>`
-              : html`<h3 class="text-lg font-bold text-white/70 mb-2">
-                    ${translateText("leaderboard_rework.clan_needs_stats_title")}
-                  </h3>
-                  <p class="text-white/40 text-sm max-w-sm">
-                    ${translateText("leaderboard_rework.clan_needs_stats")}
-                  </p>`
+              ? emptyState(
+                  "leaderboard_rework.clan_none_ranked_title",
+                  translateText("leaderboard_rework.clan_none_ranked", {
+                    games: CLAN_SKILL_MIN_GAMES,
+                    players: CLAN_SKILL_MIN_PLAYERS,
+                  }),
+                )
+              : emptyState(
+                  "leaderboard_rework.clan_needs_stats_title",
+                  translateText("leaderboard_rework.clan_needs_stats"),
+                )
           }
         </div>
       </div>
@@ -285,9 +246,9 @@ export class LeaderboardClanTable extends LitElement {
   render() {
     if (this.isLoading && !this.result) {
       return html`
-        <div class="flex items-center justify-center p-12 h-full">
+        <div class="flex items-center p-6 h-full">
           <div
-            class="w-10 h-10 border-4 border-cyan-400/30 border-t-cyan-300 rounded-full animate-spin"
+            class="w-4 h-4 border-2 border-white/15 border-t-[var(--pg-accent)] rounded-full animate-spin"
           ></div>
         </div>
       `;
@@ -300,7 +261,7 @@ export class LeaderboardClanTable extends LitElement {
 
     return html`
       <div
-        class="h-full overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-white/20 border-x border-t border-white/5 bg-black/20"
+        class="h-full overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-white/20"
         data-lb-scroll
       >
         ${this.renderHeader()}
@@ -318,10 +279,8 @@ export class LeaderboardClanTable extends LitElement {
         ${
           result.unranked.length > 0
             ? html`
-                <div class="px-4 pt-5 pb-2">
-                  <div
-                    class="text-white/50 text-[11px] font-bold uppercase tracking-wider"
-                  >
+                <div class="px-4 sm:px-6 pt-6 pb-2">
+                  <div class="pg-section-title">
                     ${translateText("leaderboard_rework.clan_unranked_title")}
                   </div>
                   <div class="text-white/35 text-xs">

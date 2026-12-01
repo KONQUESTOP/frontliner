@@ -13,6 +13,9 @@ import {
   type DesktopUpdateState,
 } from "../DesktopShell";
 import {
+  handlePartyLobbyClick,
+  lobbyPartyBlock,
+  partyBlockText,
   reportMultiplayerRefusal,
   shouldBlockSocketSourcedAction,
 } from "../GameModeSelector";
@@ -21,6 +24,11 @@ import type { JoinLobbyModal } from "../JoinLobbyModal";
 import { whenModalLoaded } from "../LazyModals";
 import { PublicLobbySocket } from "../LobbySocket";
 import { JoinLobbyEvent } from "../Main";
+import {
+  PARTY_CHANGED_EVENT,
+  partyState,
+  type PartyView,
+} from "../party/PartyState";
 import { lastUserMeResponse } from "../UserMeBroadcast";
 import { UsernameInput } from "../UsernameInput";
 import { UserSettings } from "../UserSettings";
@@ -59,7 +67,7 @@ import {
   viewerIsSignedIn,
   viewerIsTrusted,
 } from "./LobbyCard";
-import { modalHeader } from "./ui/ModalHeader";
+import { pageHead } from "./page/PageKit";
 import { styledSelect } from "./ui/StyledSelect";
 
 /** The three scheduled buckets, in the order their panes are laid out. */
@@ -126,6 +134,8 @@ export class DetailedGameViewModal extends BaseModal {
   @state() private profileName = "";
   @state() private desktopUpdateState: DesktopUpdateState | null = null;
   @state() private viewerTrusted: boolean = false;
+  /** The player's party, or null when solo: gates the cards like the homepage. */
+  @state() private party: PartyView | null = null;
   @state() private viewerSignedIn: boolean = false;
   @state() private showTrustRequired: boolean = false;
   @state() private desktopSessionState: DesktopSessionState | null = null;
@@ -230,6 +240,27 @@ export class DetailedGameViewModal extends BaseModal {
       "desktop-session-state",
       this.onDesktopSessionState,
     );
+    this.party = partyState();
+    document.addEventListener(PARTY_CHANGED_EVENT, this.onPartyChanged);
+  }
+
+  private onPartyChanged = (e: Event) => {
+    this.party = (e as CustomEvent<PartyView | null>).detail ?? null;
+  };
+
+  /** The lock or note over a card for the player's party (see lobbyCard). */
+  private partyCardState(lobby: PublicGameInfo): {
+    lockedReason?: string;
+    partyNote?: string;
+  } {
+    const size = this.party?.size ?? 1;
+    if (size <= 1) return {};
+    const block = lobbyPartyBlock(lobby, size);
+    if (block !== null) return { lockedReason: partyBlockText(block) };
+    if (this.party?.isLeader !== true) {
+      return { partyNote: translateText("party.leader_picks") };
+    }
+    return {};
   }
 
   disconnectedCallback() {
@@ -242,6 +273,7 @@ export class DetailedGameViewModal extends BaseModal {
       "desktop-session-state",
       this.onDesktopSessionState,
     );
+    document.removeEventListener(PARTY_CHANGED_EVENT, this.onPartyChanged);
     this.onClose();
     super.disconnectedCallback();
   }
@@ -318,11 +350,11 @@ export class DetailedGameViewModal extends BaseModal {
 
   protected renderHeaderSlot() {
     const count = this.activeFilterCount();
-    return modalHeader({
+    return pageHead({
       title: translateText("detailed_view.title"),
       onBack: () => this.close(),
-      ariaLabel: translateText("common.back"),
-      rightContent: html`<o-button
+      backLabel: translateText("common.back"),
+      actions: html`<o-button
         variant=${this.showFilters ? "primary" : "secondary"}
         size="sm"
         title=${
@@ -518,6 +550,7 @@ export class DetailedGameViewModal extends BaseModal {
         this.desktopSessionState,
       ),
       viewerTrusted: this.viewerTrusted,
+      ...this.partyCardState(lobby),
       onClick: () => this.join(lobby),
     });
   }
@@ -895,6 +928,21 @@ export class DetailedGameViewModal extends BaseModal {
     // must stay on screen with the browser rather than vanish with it.
     if (!canJoinTrustedLobby(lobby, this.viewerTrusted)) {
       this.showTrustRequired = true;
+      return;
+    }
+    // In a party, a locked card or a member's click only says why (and the
+    // browser stays open); the leader's click sends `go`, and the join comes
+    // back through the party room for every member.
+    const party = this.party;
+    if (party !== null && party.size >= 2) {
+      const block = lobbyPartyBlock(lobby, party.size);
+      if (
+        handlePartyLobbyClick(lobby, party) &&
+        block === null &&
+        party.isLeader
+      ) {
+        this.close();
+      }
       return;
     }
     this.close();

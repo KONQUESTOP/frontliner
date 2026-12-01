@@ -45,8 +45,8 @@ import "./components/LobbyPlayerView";
 import "./components/LobbyPresetControls";
 import "./components/PlutoniumIcon";
 import "./components/ToggleInputCard";
+import { pageHead } from "./components/page/PageKit";
 import { inviteFriendsButton } from "./components/ui/InviteFriendsButton";
-import { modalHeader } from "./components/ui/ModalHeader";
 import { fetchCosmetics, InsufficientCurrency } from "./Cosmetics";
 import { gamePortal } from "./GamePortal";
 import {
@@ -284,24 +284,20 @@ export class HostLobbyModal extends BaseModal {
   }
 
   protected renderHeaderSlot() {
-    return modalHeader({
-      titleContent: html`
-        <span
-          class="text-white text-xl lg:text-2xl font-bold uppercase tracking-widest break-words hyphens-auto"
-        >
-          ${translateText("host_modal.title")}
-        </span>
+    return pageHead({
+      titleContent: html`<div class="flex flex-wrap items-center gap-3">
+        <h1 class="pg-title">${translateText("host_modal.title")}</h1>
         ${this.renderVisibilityToggle()}
-      `,
+      </div>`,
       onBack: () => {
         this.leaveLobbyOnClose = true;
         this.close();
       },
-      ariaLabel: translateText("common.back"),
+      backLabel: translateText("common.back"),
       // Copy and invite both answer "get my friends into this lobby", so they
       // sit together — the host is the player holding the code and deciding
       // who joins, and was the one surface the invite button originally missed.
-      rightContent: (() => {
+      actions: (() => {
         const presets = html`<lobby-preset-controls
           .presets=${this.lobbyPresets}
           .selectedName=${this.selectedPresetName}
@@ -685,7 +681,7 @@ export class HostLobbyModal extends BaseModal {
     return html`
       <div class="flex flex-col h-full">
         <div
-          class="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-6 mr-1 mx-auto w-full max-w-5xl"
+          class="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 sm:p-6 w-full max-w-6xl"
         >
           ${
             this.publiclyListed

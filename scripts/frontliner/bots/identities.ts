@@ -74,7 +74,18 @@ export const ROSTER: ReadonlyArray<
     flag: "country:es",
   },
   { key: "ashgrove", username: "ashgrove", clanTag: null, flag: "country:au" },
+  // The low-usage trio (run.ts --low-usage, .state/run-live3.sh): first-name
+  // handles like most real players pick. New accounts; the ten above keep
+  // theirs.
+  { key: "tomekb", username: "tomek_b", clanTag: null, flag: "country:pl" },
+  { key: "lenavk", username: "LenaVK", clanTag: null, flag: "country:nl" },
+  { key: "marcosr", username: "marcos.r", clanTag: null, flag: "country:pt" },
 ];
+
+/** Every roster username: what bots treat as "not a person" in a game. */
+export const ROSTER_USERNAMES: ReadonlySet<string> = new Set(
+  ROSTER.map((r) => r.username),
+);
 
 function identityPath(key: string): string {
   return path.join(STATE_DIR, `${key}.json`);

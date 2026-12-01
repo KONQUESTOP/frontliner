@@ -757,7 +757,7 @@ export class RankedProgression extends LitElement {
       gap: 6px;
       height: 32px;
       padding: 0 12px 0 8px;
-      border-radius: 10px;
+      border-radius: 999px;
       background: var(--card);
       border: 1px solid var(--line);
       font-weight: 800;
@@ -785,7 +785,7 @@ export class RankedProgression extends LitElement {
       height: 32px;
       min-width: 32px;
       padding: 0 10px;
-      border-radius: 10px;
+      border-radius: 999px;
       border: 1px solid var(--line);
       background: var(--card);
       color: rgb(255 255 255 / 0.8);
@@ -823,19 +823,17 @@ export class RankedProgression extends LitElement {
     .shared-note {
       margin: 0;
       padding: 8px 12px;
-      border-radius: 10px;
+      border-radius: 12px;
       background: rgb(0 0 0 / 0.25);
       border: 1px solid var(--line);
-      color: rgb(255 255 255 / 0.75);
+      color: rgb(255 255 255 / 0.65);
       font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      text-align: center;
+      font-weight: 500;
     }
 
     .card {
       padding: 14px 16px;
-      border-radius: 14px;
+      border-radius: 16px;
       border: 1px solid var(--line);
       background: var(--card);
     }
@@ -857,22 +855,20 @@ export class RankedProgression extends LitElement {
     .primary {
       padding: 10px 16px;
       border: 0;
-      border-radius: 10px;
-      background: var(--blue);
-      color: #fff;
+      border-radius: 12px;
+      /* The Ranked page's accent (pages.css --pg-accent), flat, no glow. */
+      background: var(--pg-accent, var(--blue));
+      color: #061018;
       font-size: 13px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
+      font-weight: 700;
+      letter-spacing: 0.04em;
       cursor: pointer;
-      box-shadow: 0 0 15px rgb(0 132 209 / 0.25);
       transition:
         background 0.2s var(--ease),
         transform 0.2s var(--ease);
     }
     .primary:hover:not(:disabled) {
-      background: #0a95e8;
-      transform: translateY(-1px);
+      background: color-mix(in srgb, var(--pg-accent, var(--blue)) 86%, #fff);
     }
     .primary:disabled {
       background: rgb(255 255 255 / 0.08);
@@ -912,9 +908,7 @@ export class RankedProgression extends LitElement {
         var(--gold) 60%,
         #d4a20a
       );
-      box-shadow:
-        0 0 0 4px rgb(250 204 21 / 0.18),
-        0 0 22px rgb(250 204 21 / 0.35);
+      box-shadow: 0 0 0 3px rgb(250 204 21 / 0.14);
       color: #1a1300;
       font-size: 22px;
       font-weight: 900;
@@ -1092,13 +1086,13 @@ export class RankedProgression extends LitElement {
       left: calc(20px + 42px);
       right: calc(20px + 60px);
       height: 4px;
-      border-radius: 2px;
+      border-radius: 999px;
       background: rgb(255 255 255 / 0.12);
     }
     .track-line-fill {
       height: 100%;
       width: calc(var(--fill) * 100%);
-      border-radius: 2px;
+      border-radius: 999px;
       background: linear-gradient(90deg, #facc15, #fbbf24);
       box-shadow: 0 0 8px rgb(250 204 21 / 0.6);
       transition: width 0.7s var(--ease);
@@ -1309,7 +1303,7 @@ export class RankedProgression extends LitElement {
       width: 72px;
       height: 32px;
       padding: 0 8px;
-      border-radius: 8px;
+      border-radius: 10px;
       border: 1px solid var(--line);
       background: rgb(0 0 0 / 0.35);
       color: #fff;
@@ -1342,7 +1336,7 @@ export class RankedProgression extends LitElement {
       width: max-content;
       max-width: calc(100% - 24px);
       padding: 9px 16px;
-      border-radius: 12px;
+      border-radius: 999px;
       border: 1px solid var(--line);
       background: #0e1a2e;
       box-shadow: 0 10px 30px rgb(0 0 0 / 0.5);

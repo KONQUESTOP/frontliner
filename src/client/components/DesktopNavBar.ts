@@ -138,11 +138,6 @@ export class DesktopNavBar extends LitElement {
               }
             </div>
             <button
-              class=${tab("page-inventory")}
-              data-page="page-inventory"
-              data-i18n="main.inventory"
-            ></button>
-            <button
               class=${tab("page-leaderboard")}
               data-page="page-leaderboard"
               data-i18n="main.leaderboard"

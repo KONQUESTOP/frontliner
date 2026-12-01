@@ -1,8 +1,11 @@
 import { css, html, LitElement, nothing, svg, TemplateResult } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
+import { topoArt } from "../components/page/TopoArt";
 import { onGamePortal } from "../PortalFlag";
 import { getCurrentLanguage, textDirection, translateText } from "../Translate";
+import { tournamentEmblem } from "./TournamentEmblem";
+import "./Signups";
 import {
   Bracket,
   BracketMatchId,
@@ -21,18 +24,27 @@ import {
   teamStanding,
   tournamentById,
 } from "./Tournaments";
-import "./Signups";
 import "./TournamentMatches";
 
-type Tab = "overview" | "bracket" | "results" | "teams" | "info";
+type Tab = "overview" | "bracket" | "results" | "teams" | "schedule" | "info";
 
 const TABS: readonly Tab[] = [
   "overview",
   "bracket",
   "results",
   "teams",
+  "schedule",
   "info",
 ];
+
+/** A step of the stage timeline: the stages that share one date window. */
+type StepState = "done" | "current" | "upcoming";
+interface StageStep {
+  from: string;
+  to: string;
+  stages: TournamentStage[];
+  state: StepState;
+}
 
 type Lane = RegionId | "ir";
 const LANES: readonly Lane[] = ["emea", "na", "apac", "ir"];
@@ -158,6 +170,11 @@ export class TournamentsPage extends LitElement {
   @query(".panel") private panel?: HTMLElement;
   /** Element focused before the page opened; focus returns there on close. */
   private opener: HTMLElement | null = null;
+  /**
+   * The page opened straight onto a tournament (nav or shared link), not
+   * from the list: Escape closes it instead of stepping back to the list.
+   */
+  private openedDirect = false;
 
   connectedCallback() {
     super.connectedCallback();
@@ -222,6 +239,7 @@ export class TournamentsPage extends LitElement {
     if (t) {
       this.open(t);
       this.focusMatch = match;
+      this.openedDirect = true;
       return;
     }
     void this.updateComplete.then(() =>
@@ -265,7 +283,7 @@ export class TournamentsPage extends LitElement {
       return;
     }
     if (e.key !== "Escape") return;
-    if (this.selected) this.back();
+    if (this.selected && !this.openedDirect) this.back();
     else this.remove();
   };
 
@@ -278,9 +296,19 @@ export class TournamentsPage extends LitElement {
     this.teamQuery = "";
     this.body?.scrollTo({ top: 0 });
     this.refocus();
+    // On a narrow screen the stage timeline scrolls sideways: bring the
+    // current stage into view.
+    void this.updateComplete.then(() => {
+      const row = this.renderRoot.querySelector<HTMLElement>(".stages");
+      const step = row?.querySelector<HTMLElement>(".step.current");
+      if (row && step && row.scrollWidth > row.clientWidth) {
+        row.scrollLeft = Math.max(0, step.offsetLeft - 64);
+      }
+    });
   }
 
   private back() {
+    this.openedDirect = false;
     this.selected = null;
     this.body?.scrollTo({ top: 0 });
     this.refocus();
@@ -314,7 +342,16 @@ export class TournamentsPage extends LitElement {
       const active = this.renderRoot.querySelector<HTMLElement>(
         ".tabs button.active",
       );
-      active?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      // Scroll only the tab row (it scrolls sideways on phones):
+      // scrollIntoView would also nudge the panel itself, which clips its
+      // overflow and so can be scrolled by script.
+      const row = active?.parentElement;
+      if (active && row) {
+        const rb = row.getBoundingClientRect();
+        const ab = active.getBoundingClientRect();
+        if (ab.left < rb.left) row.scrollLeft += ab.left - rb.left;
+        else if (ab.right > rb.right) row.scrollLeft += ab.right - rb.right;
+      }
       // Keep focus inside the dialog: the button that was used may be gone.
       if (focusTab) active?.focus();
       else this.panel?.focus({ preventScroll: true });
@@ -434,36 +471,9 @@ export class TournamentsPage extends LitElement {
 
   private statusBadge(status: TournamentStatus) {
     return html`<span class="status ${status}">
-      ${status === "live" ? html`<span class="dot"></span>` : nothing}
+      ${status === "live" ? html`<span class="dot" aria-hidden="true"></span>` : nothing}
       ${g(`status_${status}`)}
     </span>`;
-  }
-
-  /** Original crest: a shield with a crown and crossed swords. */
-  private crest(size = "") {
-    return html`<svg
-      class="crest ${size}"
-      viewBox="0 0 64 72"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path
-        d="M32 3 58 12v22c0 17-11 29.5-26 35.5C17 63.5 6 51 6 34V12z"
-        fill="#0f2442"
-        stroke="#7dd3fc"
-        stroke-width="2.6"
-      />
-      <path
-        d="M21.5 22.5 26.5 27 32 19l5.5 8 5-4.5-2.2 11H23.7z"
-        fill="#facc15"
-      />
-      <path
-        d="M21 56 42.5 37M43 56 21.5 37"
-        stroke="#e0f2fe"
-        stroke-width="3"
-        stroke-linecap="round"
-      />
-    </svg>`;
   }
 
   /** Done, next (the earliest matches still to play) or later. */
@@ -606,55 +616,272 @@ export class TournamentsPage extends LitElement {
       </div>`;
     }
     return html`<div class="pane list">
-      ${groups.live.map((t) => this.renderCard(t))}
+      ${
+        groups.live.length > 0
+          ? html`<section class="list-sec">
+              <h2 class="sec-title live-title">
+                <span class="live-dot" aria-hidden="true"></span
+                >${g("live_now")}
+              </h2>
+              ${groups.live.map((t) => this.renderFeatured(t))}
+            </section>`
+          : nothing
+      }
       ${(["upcoming", "finished"] as const)
         .filter((s) => groups[s].length > 0)
         .map(
           (s) =>
-            html`<h2 class="group-title">${g(`group_${s}`)}</h2>
-              ${groups[s].map((t) => this.renderCard(t))}`,
+            html`<section class="list-sec">
+              <h2 class="sec-title">
+                ${g(s === "finished" ? "past" : `group_${s}`)}
+              </h2>
+              <div class="t-table" role="list">
+                ${groups[s].map((t) => this.renderRow(t))}
+              </div>
+            </section>`,
         )}
       <tournament-signups></tournament-signups>
     </div>`;
   }
 
-  /** The tournament card: a calm, glowing centrepiece with three facts. */
-  private renderCard(t: Tournament) {
+  /** Format, team count and prize as hairline chips. */
+  private formatChips(t: Tournament, withRegistration = false) {
+    return html`<span class="chip"
+        >${translateText("tournament_signup.format_duos")}</span
+      ><span class="chip">${g("chip_teams", { count: t.teamCount })}</span
+      ><span class="chip prize">${g("chip_prize", { prize: t.prizePool })}</span
+      >${
+        withRegistration
+          ? html`<span class="chip ${t.registrationOpen ? "open" : ""}"
+              >${g(
+                t.registrationOpen
+                  ? "registration_open"
+                  : "registration_closed",
+              )}</span
+            >`
+          : nothing
+      }`;
+  }
+
+  /** First to last day of the schedule, e.g. "Nov 20 – Dec 13". */
+  private fullRange(t: Tournament): string {
+    const first = t.stages[0];
+    const last = t.stages[t.stages.length - 1];
+    if (!first || !last) return "";
+    return this.shortRange(isoDate(first.from), isoDate(last.to));
+  }
+
+  /** The next date to watch, or the champion once it is decided. */
+  private keyFact(t: Tournament): [string, string] {
     const next = this.nextKey(t);
-    const champion = t.bracket?.champion;
-    const facts: [string | TemplateResult, string][] = [
-      [g("fact_prize"), t.prizePool],
-      next
-        ? [
-            html`<span class="lbl-long">${g("fact_next")}</span
-              ><span class="lbl-short">${g("fact_next_short")}</span>`,
-            this.stageRange(t, next),
-          ]
-        : [g("fact_champion"), champion ?? g("tbd")],
-      [g("fact_teams"), String(t.teamCount)],
-    ];
+    if (next) return [g("fact_next"), this.stageRange(t, next)];
+    return [g("fact_champion"), t.bracket?.champion ?? g("tbd")];
+  }
+
+  /** A live tournament: one wide row with its facts, straight into the page. */
+  private renderFeatured(t: Tournament) {
+    const [factLabel, factValue] = this.keyFact(t);
     return html`<button
-      class="t-card glow-frame ${t.status}"
+      class="feat ${t.status}"
+      data-tournament-row=${t.id}
       @click=${() => this.open(t)}
     >
-      <span class="frame-spin" aria-hidden="true"></span>
-      <span class="t-inner">
-        ${this.statusBadge(t.status)} ${this.crest("lg")}
-        <span class="t-name">${this.k(t, "name")}</span>
-        <span class="facts">
-          ${facts.map(
-            ([label, value]) =>
-              html`<span class="fact">
-                <span class="fact-label">${label}</span>
-                <span class="fact-value">${value}</span>
-              </span>`,
-          )}
+      <span class="feat-main">
+        <span class="feat-top">
+          ${this.statusBadge(t.status)}
+          <span class="org">${g("organised_by", { name: t.organiser })}</span>
         </span>
-        <span class="btn">
-          ${g("view")} <span class="arw">${icon("arrow")}</span>
-        </span>
+        <span class="feat-name">${this.k(t, "name")}</span>
+        <span class="chips">${this.formatChips(t, true)}</span>
       </span>
+      <span class="feat-facts">
+        <span class="ff"
+          ><span class="ff-l">${factLabel}</span
+          ><span class="ff-v">${factValue}</span></span
+        >
+        <span class="ff"
+          ><span class="ff-l">${g("fact_prize")}</span
+          ><span class="ff-v gold">${t.prizePool}</span></span
+        >
+        <span class="ff"
+          ><span class="ff-l">${g("fact_teams")}</span
+          ><span class="ff-v">${t.teamCount}</span></span
+        >
+      </span>
+      <span class="go" aria-hidden="true">${icon("chevron")}</span>
     </button>`;
+  }
+
+  /** A dense row: status, name and organiser, format, dates, prize. */
+  private renderRow(t: Tournament) {
+    return html`<button
+      class="t-row ${t.status}"
+      role="listitem"
+      data-tournament-row=${t.id}
+      @click=${() => this.open(t)}
+    >
+      <span class="t-status">${this.statusBadge(t.status)}</span>
+      <span class="t-main">
+        <span class="t-name">${this.k(t, "name")}</span>
+        <span class="org">${g("organised_by", { name: t.organiser })}</span>
+      </span>
+      <span class="chips t-chips">${this.formatChips(t)}</span>
+      <span class="t-date">${this.fullRange(t)}</span>
+      <span class="go" aria-hidden="true">${icon("chevron")}</span>
+    </button>`;
+  }
+
+  // --- Detail header: banner and stage timeline -------------------------------
+
+  /** The header banner: status, organiser, name, format chips, key facts. */
+  private renderBanner(t: Tournament) {
+    const [factLabel, factValue] = this.keyFact(t);
+    const range = this.fullRange(t);
+    return html`<section class="banner ${t.status}">
+      ${tournamentEmblem("te-banner", "banner-emblem")}
+      <div class="banner-main">
+        <div class="feat-top">
+          ${this.statusBadge(t.status)}
+          <span class="org">${g("organised_by", { name: t.organiser })}</span>
+          ${range ? html`<span class="org">${range}</span>` : nothing}
+        </div>
+        <h2 class="banner-name">${this.k(t, "name")}</h2>
+        <div class="chips">${this.formatChips(t, true)}</div>
+      </div>
+      <dl class="banner-facts">
+        <div class="bf">
+          <dt>${factLabel}</dt>
+          <dd>${factValue}</dd>
+        </div>
+        <div class="bf">
+          <dt>${g("fact_prize")}</dt>
+          <dd class="gold">${t.prizePool}</dd>
+        </div>
+        <div class="bf">
+          <dt>${g("fact_teams")}</dt>
+          <dd>${t.teamCount}</dd>
+        </div>
+      </dl>
+    </section>`;
+  }
+
+  /**
+   * The stages as timeline steps: stages sharing their dates are one step.
+   * The current step is the one the next matches belong to (the bracket's
+   * `done` flags when there is a bracket, as on the Overview); before it is
+   * done, after it upcoming.
+   */
+  private stageSteps(t: Tournament): StageStep[] {
+    const steps: StageStep[] = [];
+    for (const st of t.stages) {
+      const step = steps.find((x) => x.from === st.from && x.to === st.to);
+      if (step) step.stages.push(st);
+      else
+        steps.push({
+          from: st.from,
+          to: st.to,
+          stages: [st],
+          state: "upcoming",
+        });
+    }
+    const currentKey = this.nextKey(t);
+    const at =
+      currentKey === undefined
+        ? steps.length
+        : steps.findIndex((x) => x.stages.some((st) => st.key === currentKey));
+    const current = at === -1 ? steps.length : at;
+    for (let i = 0; i < steps.length; i++) {
+      steps[i].state =
+        t.status === "upcoming" && i === current
+          ? "current"
+          : i < current
+            ? "done"
+            : i === current
+              ? "current"
+              : "upcoming";
+    }
+    return steps;
+  }
+
+  private renderStages(t: Tournament) {
+    const steps = this.stageSteps(t);
+    if (steps.length === 0) return nothing;
+    return html`<section class="stages" aria-label=${g("stages_title")}>
+      <ol class="steps">
+        ${steps.map(
+          (st) =>
+            html`<li
+              class="step ${st.state}"
+              aria-current=${st.state === "current" ? "step" : nothing}
+            >
+              <span class="step-rail" aria-hidden="true"
+                ><span class="step-dot"></span
+              ></span>
+              <span class="step-state">${g(`stage_${st.state}`)}</span>
+              <span class="step-date"
+                >${this.shortRange(...stageDates(st.stages[0]))}</span
+              >
+              ${st.stages.map(
+                (x) =>
+                  html`<span class="step-name ${x.region}"
+                    ><span class="swatch"></span>${this.k(t, x.key)}</span
+                  >`,
+              )}
+            </li>`,
+        )}
+      </ol>
+    </section>`;
+  }
+
+  /** Schedule tab: every stage with its region, dates and state. */
+  private renderSchedule(t: Tournament) {
+    const steps = this.stageSteps(t);
+    return html`<section class="block">
+        <h3 class="block-title">${g("stages_title")}</h3>
+        <div class="table-wrap">
+          <table class="sched">
+            <thead>
+              <tr>
+                <th>${g("col_date")}</th>
+                <th>${g("col_match")}</th>
+                <th>${g("chip_region")}</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              ${steps.flatMap((st) =>
+                st.stages.map(
+                  (x) =>
+                    html`<tr class="${st.state}">
+                      <td class="num">${this.shortRange(...stageDates(x))}</td>
+                      <td>
+                        <span class="step-name ${x.region}"
+                          ><span class="swatch"></span>${this.k(t, x.key)}</span
+                        >
+                      </td>
+                      <td class="muted">
+                        ${
+                          x.region === "all"
+                            ? "—"
+                            : this.laneName(t, x.region as Lane)
+                        }
+                      </td>
+                      <td class="state-cell">
+                        <span class="st-chip ${st.state}"
+                          >${g(`stage_${st.state}`)}</span
+                        >
+                      </td>
+                    </tr>`,
+                ),
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="block">
+        <h3 class="block-title">${g("info_schedule")}</h3>
+        ${this.infoSection(t, "schedule")}
+      </section>`;
   }
 
   // --- Info page -------------------------------------------------------------
@@ -669,8 +896,11 @@ export class TournamentsPage extends LitElement {
             ? this.renderResults(t)
             : this.tab === "teams"
               ? this.renderTeams(t)
-              : this.renderInfoTab(t);
-    return html`<div class="tabs-bar">
+              : this.tab === "schedule"
+                ? this.renderSchedule(t)
+                : this.renderInfoTab(t);
+    return html`${this.renderBanner(t)} ${this.renderStages(t)}
+      <div class="tabs-bar">
         <nav class="tabs" role="tablist" @keydown=${this.onTabKey}>
           ${TABS.map(
             (tab) =>
@@ -683,7 +913,7 @@ export class TournamentsPage extends LitElement {
                 class=${this.tab === tab ? "active" : ""}
                 @click=${() => this.goTab(tab)}
               >
-                ${g(`tab_${tab}`)}
+                ${g(tab === "info" ? "tab_rules" : `tab_${tab}`)}
               </button>`,
           )}
         </nav>
@@ -1538,7 +1768,7 @@ export class TournamentsPage extends LitElement {
       <div class="sections">
         ${INFO_SECTIONS.map(
           (s) =>
-            html`<details class="sec">
+            html`<details class="sec" open>
               <summary>
                 <b>${g(`info_${s}`)}</b>
                 <span class="chev">${icon("chevron")}</span>
@@ -1682,27 +1912,28 @@ export class TournamentsPage extends LitElement {
         aria-label=${t ? this.k(t, "short_name") : g("title")}
         dir=${textDirection()}
       >
-        <header>
+        <header class="top ${t ? "" : "brand"}">
+          ${topoArt()}
           ${
             t
               ? html`<button
-                    class="icon-btn"
-                    @click=${() => this.back()}
-                    aria-label=${g("back")}
-                    title=${g("back")}
-                  >
-                    <span class="arw back">${icon("arrow")}</span>
-                  </button>
-                  <h1 class="hdr-title info">
-                    ${this.statusBadge(t.status)}
-                    <span class="hdr-name">${this.k(t, "short_name")}</span>
-                  </h1>`
-              : html`<h1 class="hdr-title">${icon("trophy")}${g("title")}</h1>`
+                  class="crumb"
+                  @click=${() => this.back()}
+                  aria-label=${g("back")}
+                >
+                  <span class="arw back">${icon("arrow")}</span>
+                  <span>${g("all_tournaments")}</span>
+                </button>`
+              : html`<div class="hdr-brand">
+                  ${tournamentEmblem("te-hdr", "hdr-emblem")}
+                  <h1 class="hdr-title">${g("title")}</h1>
+                </div>`
           }
           <button
             class="icon-btn"
             @click=${() => this.remove()}
             aria-label=${g("close")}
+            title=${g("close")}
           >
             ${icon("x")}
           </button>
@@ -1715,17 +1946,30 @@ export class TournamentsPage extends LitElement {
     .matches-area {
       margin: 16px 0;
     }
+    /* The page design system (styles/pages/pages.css), restated here because
+       this page renders in its own shadow root. Red is the page's accent. */
     :host {
+      --accent: #ef4444;
       --blue: #0084d1;
       --aqua: #3fa9f5;
       --cyan: #7dd3fc;
-      --surface: #0a1322;
-      --card: rgb(255 255 255 / 0.04);
-      --card-2: rgb(255 255 255 / 0.07);
-      --line: rgb(255 255 255 / 0.09);
-      --line-2: rgb(255 255 255 / 0.16);
-      --text: rgb(255 255 255 / 0.92);
-      --muted: rgb(255 255 255 / 0.6);
+      /* An overlay above the play scene (not an inline page), so a little
+         more opaque than --pg-glass: the map shows through, the scene's
+         panels do not. */
+      --surface: rgb(12 22 40 / 0.6);
+      --card: rgb(16 26 46 / 0.5);
+      --card-2: rgb(255 255 255 / 0.05);
+      --line: rgb(255 255 255 / 0.08);
+      --line-2: rgb(255 255 255 / 0.14);
+      --edge: rgb(239 68 68 / 0.26);
+      --edge-2: rgb(248 113 113 / 0.45);
+      --glow: rgb(239 68 68 / 0.3);
+      --text: #e7edf5;
+      --muted: rgb(231 237 245 / 0.58);
+      --faint: rgb(231 237 245 / 0.38);
+      --mono:
+        ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+      --r: 14px;
       --emea: #3fa9f5;
       --na: #f97316;
       --apac: #34d399;
@@ -1741,6 +1985,7 @@ export class TournamentsPage extends LitElement {
       display: grid;
       place-items: center;
       font-family: Inter, Arial, sans-serif;
+      font-variant-numeric: tabular-nums;
       color: var(--text);
     }
     *,
@@ -1769,7 +2014,7 @@ export class TournamentsPage extends LitElement {
       list-style: none;
     }
     :focus-visible {
-      outline: 2px solid var(--cyan);
+      outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
     .ic {
@@ -1788,9 +2033,9 @@ export class TournamentsPage extends LitElement {
     }
     .swatch {
       display: inline-block;
-      width: 10px;
-      height: 10px;
-      border-radius: 3px;
+      width: 8px;
+      height: 8px;
+      border-radius: 1px;
       background: var(--c, var(--aqua));
       flex-shrink: 0;
     }
@@ -1810,72 +2055,84 @@ export class TournamentsPage extends LitElement {
       --c: var(--all);
     }
 
-    /* Frame */
+    /* Frame: a wide glass page over the living map, not a floating card. */
     .backdrop {
       position: absolute;
       inset: 0;
-      background: rgb(2 6 15 / 0.7);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      animation: fade 0.3s var(--ease);
+      /* Dark enough that the play scene's panels (party, locker, play
+         buttons) under this overlay don't read through it; the map does. */
+      background: rgb(2 6 14 / 0.8);
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+      animation: fade 0.2s var(--ease);
     }
     .panel {
       position: relative;
       display: flex;
       flex-direction: column;
-      width: min(920px, calc(100vw - 32px));
-      height: min(860px, calc(100dvh - 32px));
-      background:
-        radial-gradient(
-          70% 40% at 50% 0%,
-          rgb(0 132 209 / 0.12),
-          transparent 70%
-        ),
-        linear-gradient(180deg, #0c172a, var(--surface) 40%);
+      width: min(1280px, calc(100vw - 48px));
+      height: calc(100dvh - 48px);
+      background: var(--surface);
+      -webkit-backdrop-filter: blur(14px) saturate(1.15);
+      backdrop-filter: blur(14px) saturate(1.15);
       border: 1px solid var(--line);
-      border-radius: 20px;
-      box-shadow: 0 30px 80px rgb(0 0 0 / 0.6);
+      border-radius: var(--r);
       overflow: hidden;
-      animation: panel-in 0.35s var(--ease);
+      animation: panel-in 0.25s var(--ease);
+    }
+    @supports not (
+      (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+    ) {
+      .panel {
+        background: rgb(7 11 20 / 0.94);
+      }
+    }
+    .panel::before {
+      content: "";
+      position: absolute;
+      inset: -1px -1px auto;
+      height: 2px;
+      background: var(--accent);
+      z-index: 4;
+      pointer-events: none;
     }
     .panel:focus {
       outline: none;
     }
-    header {
+    header.top {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 12px 20px;
+      min-height: 56px;
+      padding: 10px 24px;
       border-bottom: 1px solid var(--line);
     }
     .hdr-title {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      font-size: 15px;
-      font-weight: 800;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: rgb(255 255 255 / 0.8);
-    }
-    .hdr-title .ic {
-      color: var(--gold);
-      font-size: 18px;
-    }
-    .hdr-title.info {
-      flex: 1;
-      min-width: 0;
-      gap: 12px;
-      font-size: 17px;
-      letter-spacing: 0;
-      text-transform: none;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
       color: #fff;
     }
-    .hdr-name {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+    .crumb {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 32px;
+      padding: 0 10px 0 6px;
+      margin-inline-start: -6px;
+      border: 1px solid transparent;
+      border-radius: var(--r);
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .crumb:hover {
+      color: #fff;
+      border-color: var(--line);
+      background: rgb(255 255 255 / 0.04);
     }
     .icon-btn,
     .ghost {
@@ -1883,17 +2140,20 @@ export class TournamentsPage extends LitElement {
       align-items: center;
       justify-content: center;
       gap: 8px;
-      height: 38px;
-      min-width: 38px;
-      padding: 0 14px;
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      background: var(--card);
-      color: rgb(255 255 255 / 0.85);
-      font-size: 14px;
-      font-weight: 700;
+      height: 36px;
+      min-width: 36px;
+      padding: 0 12px;
+      border-radius: var(--r);
+      border: 1px solid var(--line-2);
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
       cursor: pointer;
-      transition: background 0.2s var(--ease);
+      transition:
+        background 0.12s,
+        color 0.12s,
+        border-color 0.12s;
     }
     .icon-btn {
       padding: 0;
@@ -1901,7 +2161,8 @@ export class TournamentsPage extends LitElement {
     }
     .icon-btn:hover,
     .ghost:hover {
-      background: rgb(255 255 255 / 0.1);
+      background: rgb(255 255 255 / 0.05);
+      border-color: rgb(255 255 255 / 0.3);
       color: #fff;
     }
     .arw {
@@ -1916,7 +2177,8 @@ export class TournamentsPage extends LitElement {
     [dir="rtl"] .arw.back {
       transform: none;
     }
-    [dir="rtl"] .chev {
+    [dir="rtl"] .chev,
+    [dir="rtl"] .go {
       transform: scaleX(-1);
     }
     .body {
@@ -1924,81 +2186,82 @@ export class TournamentsPage extends LitElement {
       min-height: 0;
       overflow-y: auto;
       overflow-x: hidden;
-      padding: 24px 28px 32px;
+      padding: 0 24px 32px;
       scrollbar-width: thin;
-      scrollbar-color: rgb(255 255 255 / 0.15) transparent;
+      scrollbar-color: rgb(255 255 255 / 0.18) transparent;
     }
     .pane {
       display: flex;
       flex-direction: column;
       gap: 20px;
-      max-width: 760px;
-      margin: 0 auto;
-      animation: pane-in 0.3s var(--ease);
+      animation: pane-in 0.2s var(--ease);
     }
     .empty {
       padding: 20px;
-      border-radius: 14px;
-      border: 1px dashed var(--line);
+      border-radius: var(--r);
+      border: 1px dashed var(--line-2);
       color: var(--muted);
-      font-size: 15px;
-      text-align: center;
+      font-size: 14px;
     }
     .label {
       display: block;
-      font-size: 12px;
-      font-weight: 800;
-      letter-spacing: 0.14em;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: var(--muted);
+      color: var(--faint);
     }
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 10px;
-      height: 48px;
-      padding: 0 26px;
-      border: 0;
-      border-radius: 12px;
-      background: linear-gradient(180deg, #1597e6, var(--blue));
+      gap: 8px;
+      height: 36px;
+      padding: 0 14px;
+      border: 1px solid var(--accent);
+      border-radius: var(--r);
+      background: var(--accent);
       color: #fff;
-      font-size: 15px;
-      font-weight: 800;
-      letter-spacing: 0.04em;
+      font-size: 13px;
+      font-weight: 600;
       text-decoration: none;
       cursor: pointer;
-      box-shadow: 0 6px 20px rgb(0 132 209 / 0.3);
-      transition: filter 0.2s var(--ease);
+      transition: filter 0.12s;
     }
     .btn:hover {
-      filter: brightness(1.12);
+      filter: brightness(1.1);
     }
     .btn.small {
-      height: 40px;
-      padding: 0 18px;
-      font-size: 14px;
+      height: 32px;
+      padding: 0 12px;
+      font-size: 13px;
+      background: transparent;
+      border-color: var(--line-2);
+      color: var(--text);
+    }
+    .btn.small:hover {
+      background: rgb(255 255 255 / 0.05);
+      filter: none;
     }
     .ext {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      align-self: center;
-      color: var(--cyan);
-      font-size: 14px;
-      font-weight: 700;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
       text-decoration: none;
     }
     .ext:hover {
       text-decoration: underline;
     }
 
-    /* Status pill */
+    /* Status: a small marker, LIVE in red with a pulsing dot. */
     .dot {
       position: relative;
       display: inline-block;
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
       background: var(--live);
     }
@@ -2008,176 +2271,399 @@ export class TournamentsPage extends LitElement {
       inset: 0;
       border-radius: 50%;
       background: var(--live);
-      animation: pulse 2s var(--ease) infinite;
+      animation: pulse 1.8s var(--ease) infinite;
     }
     .status {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      height: 26px;
-      padding: 0 12px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 800;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      background: rgb(255 255 255 / 0.08);
-      border: 1px solid var(--line);
-    }
-    .status.live {
-      background: rgb(239 68 68 / 0.14);
-      border-color: rgb(239 68 68 / 0.45);
-      color: #fecaca;
-    }
-
-    /* Crest */
-    .crest {
-      flex-shrink: 0;
-      width: 44px;
-      height: 50px;
-      filter: drop-shadow(0 0 10px rgb(63 169 245 / 0.35));
-    }
-    .crest.lg {
-      width: 64px;
-      height: 72px;
-    }
-
-    /* List: one calm glowing card */
-    .pane.list {
-      max-width: 560px;
-      padding-top: clamp(8px, 5vh, 56px);
-    }
-    .group-title {
-      margin-top: 12px;
-      font-size: 13px;
-      font-weight: 800;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      text-align: center;
-      color: var(--muted);
-    }
-    .glow-frame {
-      position: relative;
-      isolation: isolate;
-      display: block;
-      width: 100%;
-      overflow: hidden;
-      padding: 1.5px;
-      border: 0;
-      border-radius: 22px;
-      background: rgb(125 211 252 / 0.16);
-      box-shadow:
-        0 0 0 1px rgb(63 169 245 / 0.12),
-        0 0 36px rgb(63 169 245 / 0.16);
-      cursor: pointer;
-      text-align: center;
-      transition: transform 0.25s var(--ease);
-    }
-    .glow-frame:hover {
-      transform: translateY(-2px);
-    }
-    .frame-spin {
-      position: absolute;
-      inset: 0;
-      z-index: -1;
-      container-type: size;
-      pointer-events: none;
-    }
-    .frame-spin::before {
-      content: "";
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      width: calc(100cqw + 100cqh);
-      aspect-ratio: 1;
-      background: conic-gradient(
-        from 0deg,
-        transparent 0 10%,
-        rgb(63 169 245 / 0.75) 20%,
-        transparent 32% 58%,
-        rgb(250 204 21 / 0.6) 70%,
-        transparent 80%
-      );
-      transform: translate(-50%, -50%);
-      animation: spin 14s linear infinite;
-    }
-    .t-inner {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 18px;
-      padding: 32px 28px 30px;
-      border-radius: 20.5px;
-      background:
-        radial-gradient(
-          90% 60% at 50% 0%,
-          rgb(0 132 209 / 0.22),
-          transparent 70%
-        ),
-        linear-gradient(170deg, #13243f, #0a1424 75%);
-    }
-    .t-name {
-      font-size: 26px;
-      font-weight: 900;
-      line-height: 1.2;
-      color: #fff;
-      text-wrap: balance;
-    }
-    .facts {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      width: 100%;
-      border-top: 1px solid var(--line);
-      border-bottom: 1px solid var(--line);
-    }
-    .fact {
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 6px;
-      padding: 16px 6px;
-    }
-    .fact + .fact {
-      border-inline-start: 1px solid var(--line);
-    }
-    .lbl-short {
-      display: none;
-    }
-    .fact-label {
-      font-size: 12px;
+      height: 20px;
+      padding: 0 7px;
+      border-radius: var(--r);
+      border: 1px solid var(--line-2);
+      font-family: var(--mono);
+      font-size: 10.5px;
       font-weight: 700;
       letter-spacing: 0.1em;
       text-transform: uppercase;
       color: var(--muted);
+      white-space: nowrap;
     }
-    .fact-value {
-      font-size: 20px;
-      font-weight: 800;
-      color: #fff;
+    .status.live {
+      border-color: rgb(239 68 68 / 0.5);
+      color: #fca5a5;
     }
-    .fact:first-child .fact-value {
+    .status.upcoming {
+      border-color: rgb(125 211 252 / 0.4);
+      color: var(--cyan);
+    }
+    .org {
+      font-size: 12.5px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      padding: 0 8px;
+      border: 1px solid var(--line-2);
+      border-radius: var(--r);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .chip.prize {
+      color: var(--gold);
+      border-color: rgb(250 204 21 / 0.35);
+    }
+    .chip.open {
+      color: var(--good);
+      border-color: rgb(134 239 172 / 0.35);
+    }
+    .gold {
       color: var(--gold);
     }
 
-    /* Info page: tabs stay on top while the page scrolls */
+    /* List: a featured row for what is live, then dense rows. */
+    .pane.list {
+      padding-top: 20px;
+      gap: 28px;
+    }
+    .list-sec {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .sec-title,
+    .group-title,
+    .block-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .live-title {
+      color: #fca5a5;
+    }
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--live);
+    }
+    .feat {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto 20px;
+      align-items: center;
+      gap: 24px;
+      width: 100%;
+      padding: 20px 20px 20px 22px;
+      text-align: start;
+      border: 1px solid var(--line);
+      border-left: 2px solid var(--accent);
+      border-radius: var(--r);
+      background: var(--card);
+      cursor: pointer;
+      transition:
+        background 0.12s,
+        border-color 0.12s;
+    }
+    .feat:hover {
+      background: rgb(255 255 255 / 0.05);
+      border-color: var(--line-2);
+      border-left-color: var(--accent);
+    }
+    .feat-main {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+    .feat-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 12px;
+    }
+    .feat-name {
+      font-size: 22px;
+      line-height: 1.2;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: #fff;
+    }
+    .feat-facts {
+      display: grid;
+      grid-template-columns: repeat(3, auto);
+      border-inline-start: 1px solid var(--line);
+    }
+    .ff {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 2px 20px;
+      border-inline-end: 1px solid var(--line);
+    }
+    .ff:last-child {
+      border-inline-end: 0;
+      padding-inline-end: 4px;
+    }
+    .ff-l {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--faint);
+      white-space: nowrap;
+    }
+    .ff-v {
+      font-size: 18px;
+      font-weight: 700;
+      color: #fff;
+      white-space: nowrap;
+    }
+    .go {
+      display: inline-flex;
+      color: var(--faint);
+      font-size: 18px;
+    }
+    .feat:hover .go,
+    .t-row:hover .go {
+      color: #fff;
+    }
+    .t-table {
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      background: var(--card);
+    }
+    .t-row {
+      display: grid;
+      grid-template-columns: 96px minmax(0, 1fr) auto 140px 20px;
+      align-items: center;
+      gap: 16px;
+      min-height: 52px;
+      padding: 8px 14px;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      background: transparent;
+      text-align: start;
+      cursor: pointer;
+    }
+    .t-row:last-child {
+      border-bottom: 0;
+    }
+    .t-row:hover {
+      background: rgb(255 255 255 / 0.035);
+    }
+    .t-main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .t-name {
+      font-size: 14px;
+      font-weight: 600;
+      color: #fff;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .t-date {
+      font-size: 13px;
+      color: var(--muted);
+      text-align: end;
+      white-space: nowrap;
+    }
+
+    /* Detail: banner, stage timeline, tabs. */
+    .banner {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: end;
+      gap: 24px;
+      margin: 0 -24px;
+      padding: 22px 24px 20px;
+      border-bottom: 1px solid var(--line);
+      background: linear-gradient(
+        90deg,
+        rgb(239 68 68 / 0.07),
+        transparent 45%
+      );
+    }
+    .banner.finished,
+    .banner.upcoming {
+      background: none;
+    }
+    .banner-main {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+    .banner-name {
+      font-size: 30px;
+      line-height: 1.15;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      color: #fff;
+    }
+    .banner-facts {
+      display: grid;
+      grid-template-columns: repeat(3, auto);
+      margin: 0;
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      background: var(--card);
+    }
+    .bf {
+      padding: 10px 18px;
+      border-inline-start: 1px solid var(--line);
+    }
+    .bf:first-child {
+      border-inline-start: 0;
+    }
+    .bf dt {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--faint);
+      white-space: nowrap;
+    }
+    .bf dd {
+      margin-top: 4px;
+      font-size: 20px;
+      font-weight: 700;
+      color: #fff;
+      white-space: nowrap;
+    }
+    .bf dd.gold {
+      color: var(--gold);
+    }
+
+    .stages {
+      position: relative;
+      margin: 0 -24px;
+      padding: 0 24px;
+      border-bottom: 1px solid var(--line);
+      overflow-x: auto;
+      scrollbar-width: thin;
+    }
+    .steps {
+      display: flex;
+      min-width: max-content;
+    }
+    .step {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      width: 176px;
+      padding: 14px 16px 14px 0;
+    }
+    .step-rail {
+      position: relative;
+      display: block;
+      height: 9px;
+      margin-bottom: 8px;
+    }
+    .step-rail::before {
+      content: "";
+      position: absolute;
+      top: 4px;
+      inset-inline: 0;
+      height: 1px;
+      background: var(--line-2);
+    }
+    .step.done .step-rail::before {
+      background: rgb(255 255 255 / 0.35);
+    }
+    .step-dot {
+      position: absolute;
+      top: 0;
+      inset-inline-start: 0;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      border: 1px solid var(--line-2);
+      background: #0b111c;
+    }
+    .step.done .step-dot {
+      background: rgb(255 255 255 / 0.55);
+      border-color: transparent;
+    }
+    .step.current .step-dot {
+      background: var(--accent);
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgb(239 68 68 / 0.25);
+    }
+    .step.current::after {
+      content: "";
+      position: absolute;
+      inset: auto 16px -1px 0;
+      height: 2px;
+      background: var(--accent);
+    }
+    .step-state {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--faint);
+    }
+    .step.current .step-state {
+      color: #fca5a5;
+    }
+    .step-date {
+      font-size: 14px;
+      font-weight: 700;
+      color: #fff;
+      white-space: nowrap;
+    }
+    .step.done .step-date,
+    .step.done .step-name {
+      color: var(--muted);
+    }
+    .step-name {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      line-height: 1.35;
+      color: var(--text);
+    }
+
+    /* Tabs: left-aligned, underlined, kept on top while the page scrolls. */
     .tabs-bar {
       position: sticky;
-      top: -24px;
+      top: 0;
       z-index: 3;
-      margin: -24px -28px 20px;
-      padding: 16px 28px 12px;
-      background: #0b1628;
-      box-shadow: 0 12px 14px -12px rgb(0 0 0 / 0.7);
+      margin: 0 -24px 20px;
+      padding: 0 24px;
+      background: rgb(8 13 22 / 0.96);
+      border-bottom: 1px solid var(--line);
     }
     .tabs {
       display: flex;
       gap: 4px;
-      max-width: 760px;
-      margin: 0 auto;
-      padding: 4px;
-      border-radius: 14px;
-      background: rgb(255 255 255 / 0.04);
-      border: 1px solid var(--line);
       overflow-x: auto;
       scrollbar-width: none;
     }
@@ -2185,55 +2671,121 @@ export class TournamentsPage extends LitElement {
       display: none;
     }
     .tabs button {
-      flex: 1 0 auto;
-      height: 42px;
-      padding: 0 14px;
+      position: relative;
+      flex: 0 0 auto;
+      height: 44px;
+      padding: 0 12px;
       border: 0;
-      border-radius: 10px;
       background: transparent;
       color: var(--muted);
-      font-size: 15px;
-      font-weight: 700;
+      font-size: 13.5px;
+      font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition:
-        background 0.2s var(--ease),
-        color 0.2s var(--ease);
+      transition: color 0.12s;
+    }
+    .tabs button:first-child {
+      margin-inline-start: -12px;
     }
     .tabs button:hover {
       color: #fff;
     }
     .tabs button.active {
-      background: rgb(63 169 245 / 0.18);
       color: #fff;
+    }
+    .tabs button.active::after {
+      content: "";
+      position: absolute;
+      inset: auto 12px -1px;
+      height: 2px;
+      background: var(--accent);
+    }
+    .tabs button:focus-visible {
+      outline-offset: -4px;
+    }
+
+    /* Schedule tab */
+    .block {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      background: var(--card);
+    }
+    .sched {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    .sched th {
+      height: 34px;
+      padding: 0 14px;
+      text-align: start;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--faint);
+      border-bottom: 1px solid var(--line-2);
+    }
+    .sched td {
+      height: 40px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    .sched tr:last-child td {
+      border-bottom: 0;
+    }
+    .sched tr.current td:first-child {
+      box-shadow: inset 2px 0 0 var(--accent);
+    }
+    .sched tr.done td {
+      color: var(--muted);
+    }
+    .sched .num {
+      font-weight: 600;
+    }
+    .state-cell {
+      text-align: end;
+    }
+    .st-chip {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--faint);
+    }
+    .st-chip.current {
+      color: #fca5a5;
     }
 
     /* Overview */
     .lead {
-      font-size: 17px;
-      line-height: 1.55;
-      color: rgb(255 255 255 / 0.85);
+      max-width: 760px;
+      font-size: 15px;
+      line-height: 1.6;
+      color: rgb(231 237 245 / 0.8);
     }
     .next-card {
       display: flex;
       flex-direction: column;
       align-items: flex-start;
       gap: 12px;
-      padding: 24px;
-      border-radius: 18px;
-      border: 1px solid rgb(63 169 245 / 0.35);
-      background:
-        radial-gradient(
-          80% 80% at 100% 0%,
-          rgb(0 132 209 / 0.2),
-          transparent 70%
-        ),
-        var(--card);
-      box-shadow: 0 0 30px rgb(63 169 245 / 0.1);
+      padding: 18px 20px;
+      border-radius: var(--r);
+      border: 1px solid var(--line);
+      border-top: 2px solid var(--accent);
+      background: var(--card);
     }
     .big-date {
-      font-size: 34px;
-      font-weight: 900;
+      font-size: 26px;
+      font-weight: 700;
       line-height: 1.1;
       color: #fff;
     }
@@ -2245,8 +2797,8 @@ export class TournamentsPage extends LitElement {
     .next-list li {
       display: flex;
       align-items: flex-start;
-      gap: 12px;
-      font-size: 17px;
+      gap: 10px;
+      font-size: 15px;
     }
     .next-list .swatch {
       margin-top: 6px;
@@ -2257,11 +2809,11 @@ export class TournamentsPage extends LitElement {
       gap: 2px;
     }
     .next-text .muted {
-      font-size: 14px;
+      font-size: 13px;
       line-height: 1.4;
     }
     .next-list li.done-note {
-      font-size: 14px;
+      font-size: 13px;
       line-height: 1.4;
       color: var(--muted);
     }
@@ -2269,23 +2821,24 @@ export class TournamentsPage extends LitElement {
       display: flex;
       align-items: center;
       gap: 8px;
-      font-size: 15px;
+      font-size: 13px;
       color: var(--muted);
     }
     .then .ic {
       color: var(--gold);
     }
     .next-card .btn {
-      margin-top: 6px;
+      margin-top: 4px;
     }
     .prize-row {
       display: flex;
       align-items: center;
-      gap: 16px;
-      padding: 20px 24px;
-      border-radius: 18px;
-      border: 1px solid rgb(250 204 21 / 0.3);
-      background: rgb(250 204 21 / 0.05);
+      gap: 14px;
+      padding: 14px 18px;
+      border-radius: var(--r);
+      border: 1px solid var(--line);
+      border-left: 2px solid var(--gold);
+      background: var(--card);
     }
     .prize-row > span:last-child {
       display: flex;
@@ -2293,7 +2846,7 @@ export class TournamentsPage extends LitElement {
       align-items: baseline;
       column-gap: 12px;
       row-gap: 2px;
-      font-size: 15px;
+      font-size: 13px;
     }
     .prize-row .label {
       flex-basis: 100%;
@@ -2301,24 +2854,22 @@ export class TournamentsPage extends LitElement {
     .prize-ic {
       display: grid;
       place-items: center;
-      width: 48px;
-      height: 48px;
-      border-radius: 14px;
-      background: rgb(250 204 21 / 0.12);
+      width: 36px;
+      height: 36px;
       color: var(--gold);
-      font-size: 24px;
+      font-size: 22px;
       flex-shrink: 0;
     }
     .prize-amount {
-      font-size: 28px;
-      font-weight: 900;
+      font-size: 22px;
+      font-weight: 700;
       color: var(--gold);
     }
 
     /* Bracket */
     .gf {
       padding: 20px;
-      border-radius: 18px;
+      border-radius: var(--r);
       border: 1px solid rgb(250 204 21 / 0.3);
       background: rgb(250 204 21 / 0.04);
     }
@@ -2350,7 +2901,7 @@ export class TournamentsPage extends LitElement {
       gap: 4px;
       min-width: 0;
       padding: 12px;
-      border-radius: 12px;
+      border-radius: var(--r);
       border: 1px dashed var(--line-2);
       background: rgb(0 0 0 / 0.15);
     }
@@ -2413,7 +2964,7 @@ export class TournamentsPage extends LitElement {
       align-items: center;
       height: 22px;
       padding: 0 9px;
-      border-radius: 999px;
+      border-radius: var(--r);
       background: var(--cyan);
       color: #04263d;
       font-size: 11px;
@@ -2433,7 +2984,7 @@ export class TournamentsPage extends LitElement {
       gap: 6px;
       min-height: 30px;
       padding: 0 10px;
-      border-radius: 8px;
+      border-radius: var(--r);
       background: var(--card-2);
       border: 1px solid var(--line);
       font-size: 14px;
@@ -2452,7 +3003,7 @@ export class TournamentsPage extends LitElement {
     .wins {
       min-width: 18px;
       padding: 0 5px;
-      border-radius: 5px;
+      border-radius: var(--r);
       background: rgb(0 0 0 / 0.3);
       font-size: 12px;
       text-align: center;
@@ -2472,14 +3023,14 @@ export class TournamentsPage extends LitElement {
     .filter {
       display: inline-flex;
       align-items: center;
-      height: 38px;
-      padding: 0 16px;
-      border-radius: 999px;
+      height: 30px;
+      padding: 0 12px;
+      border-radius: var(--r);
       border: 1px solid var(--line);
-      background: var(--card);
+      background: transparent;
       color: var(--muted);
-      font-size: 14px;
-      font-weight: 700;
+      font-size: 13px;
+      font-weight: 600;
       white-space: nowrap;
       flex-shrink: 0;
       cursor: pointer;
@@ -2490,7 +3041,7 @@ export class TournamentsPage extends LitElement {
       color: #fff;
     }
     details {
-      border-radius: 14px;
+      border-radius: var(--r);
       border: 1px solid var(--line);
       background: var(--card);
     }
@@ -2499,7 +3050,7 @@ export class TournamentsPage extends LitElement {
       flex-direction: column;
       gap: 12px;
       padding: 14px 16px;
-      border-radius: 14px;
+      border-radius: var(--r);
       border: 1px solid rgb(63 169 245 / 0.35);
       background: rgb(63 169 245 / 0.06);
       font-size: 15px;
@@ -2530,8 +3081,8 @@ export class TournamentsPage extends LitElement {
       display: flex;
       align-items: center;
       gap: 12px;
-      min-height: 56px;
-      padding: 10px 16px;
+      min-height: 48px;
+      padding: 8px 16px;
       cursor: pointer;
       list-style: none;
     }
@@ -2608,7 +3159,7 @@ export class TournamentsPage extends LitElement {
       gap: 10px;
       height: 48px;
       padding: 0 16px;
-      border-radius: 12px;
+      border-radius: var(--r);
       border: 1px solid var(--line-2);
       background: rgb(0 0 0 / 0.2);
       color: var(--muted);
@@ -2639,7 +3190,7 @@ export class TournamentsPage extends LitElement {
       gap: 10px;
       min-height: 48px;
       padding: 8px 14px;
-      border-radius: 12px;
+      border-radius: var(--r);
       border: 1px solid var(--line);
       background: var(--card);
     }
@@ -2683,21 +3234,40 @@ export class TournamentsPage extends LitElement {
     }
 
     /* Info tab */
+    /* Rules: one document of hairline sections, all open (each still
+       folds away). */
     .sections {
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 0;
+    }
+    .sections > .sec {
+      border-radius: 0;
+      border-width: 0 0 1px;
+      background: transparent;
+    }
+    .sections > .sec:first-child {
+      border-top-width: 1px;
     }
     .sec summary {
-      font-size: 16px;
+      padding-inline: 0;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .sec[open] summary {
+      color: #fff;
     }
     .sec-body {
       display: flex;
       flex-direction: column;
       gap: 12px;
-      padding: 0 18px 18px;
-      font-size: 15px;
-      line-height: 1.55;
+      max-width: 860px;
+      padding: 0 0 18px;
+      font-size: 14px;
+      line-height: 1.6;
     }
     .lines {
       display: flex;
@@ -2903,7 +3473,7 @@ export class TournamentsPage extends LitElement {
       grid-row: 2 / span 5;
       align-self: stretch;
       margin: -10px -12px;
-      border-radius: 16px;
+      border-radius: var(--r);
       border: 1px dashed rgb(250 204 21 / 0.3);
       background: linear-gradient(
         180deg,
@@ -2920,7 +3490,7 @@ export class TournamentsPage extends LitElement {
       align-items: center;
       gap: 8px;
       padding: 10px 12px;
-      border-radius: 12px;
+      border-radius: var(--r);
       border: 1px dashed var(--line);
       font-size: 12px;
       font-weight: 800;
@@ -2966,7 +3536,7 @@ export class TournamentsPage extends LitElement {
       gap: 7px;
       min-width: 0;
       padding: 10px 12px;
-      border-radius: 12px;
+      border-radius: var(--r);
       border: 1px solid var(--line);
       border-inline-start: 3px solid var(--c-region);
       background: #101c31;
@@ -3019,7 +3589,7 @@ export class TournamentsPage extends LitElement {
       gap: 3px;
       flex-shrink: 0;
       padding: 2px 6px;
-      border-radius: 6px;
+      border-radius: var(--r);
       border: 1px solid var(--line);
       font-size: 9.5px;
       font-weight: 800;
@@ -3046,7 +3616,7 @@ export class TournamentsPage extends LitElement {
     }
     .team {
       padding: 2px 6px;
-      border-radius: 5px;
+      border-radius: var(--r);
       background: rgb(255 255 255 / 0.07);
       border: 1px solid var(--line);
       font-size: 11px;
@@ -3059,7 +3629,7 @@ export class TournamentsPage extends LitElement {
       align-items: stretch;
       max-width: 100%;
       overflow: hidden;
-      border-radius: 6px;
+      border-radius: var(--r);
       border: 1px solid color-mix(in srgb, var(--c-region) 45%, transparent);
       font-size: 11px;
       font-weight: 800;
@@ -3105,7 +3675,7 @@ export class TournamentsPage extends LitElement {
       gap: 3px;
       min-width: 0;
       padding: 10px 12px;
-      border-radius: 12px;
+      border-radius: var(--r);
       border: 1px dashed rgb(255 255 255 / 0.22);
       background: #111b2c;
     }
@@ -3118,7 +3688,6 @@ export class TournamentsPage extends LitElement {
           transparent 70%
         ),
         #15192a;
-      box-shadow: 0 0 22px rgb(250 204 21 / 0.12);
     }
     .gfs-id {
       display: inline-flex;
@@ -3152,7 +3721,7 @@ export class TournamentsPage extends LitElement {
       align-self: flex-start;
       margin-top: 2px;
       padding: 2px 7px;
-      border-radius: 6px;
+      border-radius: var(--r);
       background: var(--gold);
       color: #1a1405;
       font-size: 9.5px;
@@ -3168,7 +3737,7 @@ export class TournamentsPage extends LitElement {
       align-items: center;
       gap: 4px;
       padding: 16px 10px;
-      border-radius: 16px;
+      border-radius: var(--r);
       border: 1px solid rgb(250 204 21 / 0.45);
       background:
         radial-gradient(
@@ -3208,100 +3777,137 @@ export class TournamentsPage extends LitElement {
     }
 
     /* Wide screens: a wider panel. */
-    @media (min-width: 1200px) {
-      .panel {
-        width: min(1080px, calc(100vw - 32px));
+    /* Desktop: the same frame as the inline pages (Store, Clans...), under
+       the nav bar, which stays visible (dimmed) behind the scrim. */
+    @media (min-width: 1024px) and (min-height: 801px) {
+      /* (Not padding on :host: the page's CSS reset outranks :host.) */
+      :host {
+        place-items: start center;
       }
-      .pane:not(.list),
-      .tabs {
-        max-width: 960px;
+      .panel {
+        margin-top: 83px;
+        height: calc(100dvh - 83px - 28px);
+      }
+    }
+
+    /* Tablets: the featured facts and banner facts move under the name. */
+    @media (max-width: 1023px) {
+      .feat,
+      .banner {
+        grid-template-columns: minmax(0, 1fr);
+        align-items: start;
+        gap: 16px;
+      }
+      .feat .go {
+        display: none;
+      }
+      .feat-facts,
+      .banner-facts {
+        justify-self: start;
+        border-inline-start: 0;
+      }
+      .ff:first-child {
+        padding-inline-start: 0;
+      }
+      .t-row {
+        grid-template-columns: 88px minmax(0, 1fr) 20px;
+      }
+      .t-chips,
+      .t-date {
+        display: none;
       }
     }
 
     /* Phones: full screen, one column. */
     @media (max-width: 640px) {
+      /* Full screen over the scene: nothing of the scene's panels shows. */
       .panel {
         width: 100vw;
         height: 100dvh;
         border: 0;
         border-radius: 0;
+        padding-bottom: env(safe-area-inset-bottom);
+        background: rgb(7 11 20 / 0.97);
       }
-      header {
-        padding: 10px 16px;
+      header.top {
+        padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
+      }
+      .hdr-title {
+        font-size: 20px;
       }
       .body {
-        padding: 18px 16px 28px;
+        padding: 0 16px 28px;
       }
       .pane {
         gap: 16px;
       }
-      .t-inner {
-        padding: 26px 18px 22px;
-        gap: 16px;
+      .banner,
+      .stages,
+      .tabs-bar {
+        margin-inline: -16px;
+        padding-inline: 16px;
       }
-      .t-name {
+      .banner {
+        padding-top: 16px;
+        padding-bottom: 16px;
+      }
+      .banner-name {
         font-size: 22px;
       }
-      .fact-label {
-        font-size: 11px;
-        letter-spacing: 0.06em;
+      .feat {
+        padding: 16px;
       }
-      .lbl-long {
-        display: none;
+      .feat-name {
+        font-size: 18px;
       }
-      .lbl-short {
-        display: inline;
-      }
-      .fact-value {
-        font-size: 17px;
-      }
-      .btn {
+      .feat-facts,
+      .banner-facts {
         width: 100%;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
       }
-      .links .btn {
-        width: auto;
+      .ff {
+        padding: 0 10px;
       }
-      header {
-        gap: 8px;
+      .bf {
+        padding: 8px 10px;
+        min-width: 0;
       }
-      .hdr-title.info {
-        gap: 8px;
+      .ff-v,
+      .bf dd {
         font-size: 15px;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
-      .hdr-title.info .status {
-        height: 22px;
-        padding: 0 8px;
-        gap: 5px;
-        font-size: 11px;
-        letter-spacing: 0.08em;
+      .ff-l,
+      .bf dt {
+        font-size: 10px;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
-      .tabs-bar {
-        top: -18px;
-        margin: -18px -16px 16px;
-        padding: 12px 16px 10px;
-      }
-      .tabs {
-        gap: 2px;
+      .step {
+        width: 150px;
       }
       .tabs button {
-        flex: 1 1 auto;
-        padding: 0 4px;
-        font-size: 13.5px;
+        padding: 0 10px;
+        font-size: 13px;
+      }
+      .tabs button:first-child {
+        margin-inline-start: -10px;
       }
       .lead {
-        font-size: 16px;
+        font-size: 14px;
       }
       .next-card {
-        padding: 20px;
+        padding: 16px;
       }
       .big-date {
-        font-size: 30px;
+        font-size: 22px;
       }
       .next-list li {
-        font-size: 16px;
+        font-size: 14px;
       }
       .prize-row {
-        padding: 18px;
+        padding: 14px;
       }
       .gf-slots {
         grid-template-columns: 1fr 1fr;
@@ -3406,6 +4012,453 @@ export class TournamentsPage extends LitElement {
       }
     }
 
+    /* ---- Round glass, red event theme (later rules win over the above) --- */
+    .backdrop {
+      /* A heavy blur, so the play screen's panels under this overlay melt
+         into colour instead of reading as ghost text through the glass. */
+      background: rgb(3 11 24 / 0.84);
+      -webkit-backdrop-filter: blur(22px) saturate(1.1);
+      backdrop-filter: blur(22px) saturate(1.1);
+    }
+    .panel {
+      background:
+        radial-gradient(
+          120% 50% at 100% 0%,
+          rgb(239 68 68 / 0.13),
+          transparent 60%
+        ),
+        linear-gradient(180deg, rgb(16 28 50 / 0.74), rgb(9 16 32 / 0.82));
+      -webkit-backdrop-filter: blur(14px) saturate(1.25);
+      backdrop-filter: blur(14px) saturate(1.25);
+      border: 1px solid var(--edge);
+      border-radius: 22px;
+      box-shadow:
+        0 0 0 1px rgb(0 0 0 / 0.2),
+        0 0 60px -16px var(--glow),
+        0 30px 80px -30px rgb(0 0 0 / 0.8),
+        inset 0 1px 0 rgb(255 255 255 / 0.06);
+    }
+    .panel::before {
+      inset: 0 8% auto;
+      height: 1px;
+      background: linear-gradient(
+        90deg,
+        transparent,
+        var(--accent) 30%,
+        var(--accent) 70%,
+        transparent
+      );
+      opacity: 0.85;
+    }
+
+    /* Header: the title over glowing terrain contour lines (TopoArt.ts). */
+    header.top {
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+      min-height: 64px;
+      padding: 12px 24px;
+      background: radial-gradient(
+        60% 140% at 80% 100%,
+        rgb(239 68 68 / 0.1),
+        transparent 70%
+      );
+    }
+    header.top.brand {
+      min-height: 112px;
+      padding: 18px 28px;
+    }
+    header.top > :not(.pg-topo) {
+      position: relative;
+      z-index: 1;
+    }
+    .pg-topo {
+      position: absolute;
+      inset: auto 0 0;
+      z-index: 0;
+      width: 100%;
+      height: 100%;
+      max-height: 124px;
+      color: var(--accent);
+      pointer-events: none;
+      -webkit-mask-image: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgb(0 0 0 / 0.35) 24%,
+        #000 60%
+      );
+      mask-image: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgb(0 0 0 / 0.35) 24%,
+        #000 60%
+      );
+    }
+    .pg-topo__fill {
+      fill: currentColor;
+      fill-opacity: 0.08;
+    }
+    .pg-topo__echo {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1;
+      vector-effect: non-scaling-stroke;
+    }
+    .pg-topo__ridge {
+      fill: none;
+      stroke: #fca5a5;
+      stroke-width: 1.6;
+      stroke-linejoin: round;
+      vector-effect: non-scaling-stroke;
+      filter: drop-shadow(0 0 2px currentColor)
+        drop-shadow(0 0 7px currentColor);
+    }
+    .pg-topo__node {
+      fill: #fecaca;
+      filter: drop-shadow(0 0 4px currentColor);
+    }
+    .hdr-brand {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      min-width: 0;
+    }
+    .hdr-title {
+      font-size: 32px;
+      line-height: 1.15;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      text-shadow:
+        0 0 28px rgb(239 68 68 / 0.45),
+        0 2px 10px rgb(0 0 0 / 0.45);
+    }
+
+    /* The event emblem: struck metal, lifted off the glass. */
+    .t-emblem {
+      flex-shrink: 0;
+      display: block;
+      filter: drop-shadow(0 6px 10px rgb(0 0 0 / 0.55))
+        drop-shadow(0 0 18px rgb(239 68 68 / 0.45));
+    }
+    .hdr-emblem {
+      width: 76px;
+      height: 76px;
+      margin: -6px 0;
+    }
+    .banner-emblem {
+      width: 104px;
+      height: 104px;
+      align-self: center;
+    }
+
+    .crumb,
+    .icon-btn,
+    .ghost {
+      border-radius: 999px;
+    }
+    .icon-btn {
+      background: rgb(8 18 34 / 0.62);
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+    }
+    .icon-btn:hover {
+      background: rgb(20 36 60 / 0.8);
+      border-color: var(--edge-2);
+      box-shadow: 0 0 14px -2px var(--glow);
+    }
+    .btn {
+      border-radius: 12px;
+      background: linear-gradient(180deg, #f87171, #dc2626);
+      border-color: #f87171;
+      box-shadow:
+        0 0 18px -4px rgb(239 68 68 / 0.7),
+        inset 0 1px 0 rgb(255 255 255 / 0.3);
+    }
+    .btn.small {
+      background: rgb(255 255 255 / 0.05);
+      box-shadow: none;
+    }
+
+    /* Pills: status, chips, tags, filters, stage chips. */
+    .status,
+    .chip,
+    .st-chip,
+    .tag,
+    .filter,
+    .next-chip,
+    .st,
+    .bst {
+      border-radius: 999px;
+    }
+    .status,
+    .chip {
+      height: 24px;
+      padding: 0 10px;
+      background: rgb(255 255 255 / 0.05);
+    }
+    .status.live {
+      background: rgb(239 68 68 / 0.14);
+      border-color: rgb(248 113 113 / 0.55);
+      box-shadow: 0 0 12px -3px rgb(239 68 68 / 0.7);
+    }
+    .chip.prize {
+      background: rgb(250 204 21 / 0.1);
+      border-color: rgb(250 204 21 / 0.45);
+    }
+    .chip.open {
+      background: rgb(134 239 172 / 0.08);
+    }
+    .swatch {
+      border-radius: 50%;
+    }
+
+    /* Section titles: no rule underneath, a soft dot of colour. */
+    .sec-title,
+    .group-title,
+    .block-title {
+      padding-bottom: 0;
+      border-bottom: 0;
+      color: var(--text);
+      font-weight: 800;
+    }
+
+    /* Cards: rounded glass with the theme's soft red edge. */
+    .feat,
+    .t-table,
+    .next-card,
+    .prize-row,
+    .table-wrap,
+    .empty,
+    .gf {
+      border-radius: 16px;
+      box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.06),
+        0 14px 34px -20px rgb(0 0 0 / 0.75);
+    }
+    .feat {
+      position: relative;
+      overflow: hidden;
+      border: 1px solid var(--edge);
+      background:
+        radial-gradient(
+          70% 140% at 0% 0%,
+          rgb(239 68 68 / 0.16),
+          transparent 60%
+        ),
+        var(--card);
+      box-shadow:
+        0 0 30px -12px var(--glow),
+        inset 0 1px 0 rgb(255 255 255 / 0.07);
+    }
+    .feat:hover {
+      border-color: var(--edge-2);
+      background:
+        radial-gradient(
+          70% 140% at 0% 0%,
+          rgb(239 68 68 / 0.22),
+          transparent 60%
+        ),
+        rgb(22 34 58 / 0.6);
+      box-shadow:
+        0 0 36px -10px rgb(239 68 68 / 0.5),
+        inset 0 1px 0 rgb(255 255 255 / 0.09);
+    }
+    .t-table {
+      overflow: hidden;
+      border-color: rgb(255 255 255 / 0.09);
+    }
+    .next-card {
+      border: 1px solid var(--edge);
+      background:
+        radial-gradient(
+          60% 120% at 0% 0%,
+          rgb(239 68 68 / 0.12),
+          transparent 60%
+        ),
+        var(--card);
+    }
+    .prize-row {
+      border: 1px solid rgb(250 204 21 / 0.3);
+      background:
+        radial-gradient(
+          50% 140% at 0% 50%,
+          rgb(250 204 21 / 0.1),
+          transparent 70%
+        ),
+        var(--card);
+    }
+    .gf-slot,
+    .team,
+    .bm,
+    .gfs,
+    .chp,
+    .res-next,
+    details {
+      border-radius: 12px;
+    }
+
+    /* Detail banner: emblem, name and key facts over the contour lines. */
+    .banner {
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+      background: radial-gradient(
+        60% 140% at 85% 100%,
+        rgb(239 68 68 / 0.1),
+        transparent 70%
+      );
+    }
+    .banner.finished,
+    .banner.upcoming {
+      background: none;
+    }
+    .banner > :not(.pg-topo) {
+      position: relative;
+      z-index: 1;
+    }
+    .banner-name {
+      font-weight: 800;
+      text-shadow: 0 0 26px rgb(239 68 68 / 0.35);
+    }
+    .banner-facts {
+      gap: 8px;
+      border: 0;
+      background: none;
+    }
+    .bf,
+    .bf:first-child {
+      padding: 10px 16px;
+      border: 1px solid rgb(255 255 255 / 0.1);
+      border-radius: 14px;
+      background: rgb(8 18 34 / 0.62);
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+    }
+
+    /* Stage timeline: round dots on a soft rail. */
+    .step-rail::before {
+      border-radius: 999px;
+    }
+    .step.current::after {
+      border-radius: 999px;
+      box-shadow: 0 0 10px rgb(239 68 68 / 0.8);
+    }
+    .step.current .step-dot {
+      box-shadow: 0 0 10px rgb(239 68 68 / 0.9);
+    }
+
+    /* Tabs: pills on a translucent bar. */
+    .tabs-bar {
+      padding: 10px 24px;
+      background: rgb(10 20 38 / 0.82);
+      -webkit-backdrop-filter: blur(10px);
+      backdrop-filter: blur(10px);
+    }
+    .tabs {
+      gap: 6px;
+    }
+    .tabs button {
+      height: 36px;
+      padding: 0 16px;
+      border: 1px solid rgb(255 255 255 / 0.07);
+      border-radius: 999px;
+      background: rgb(255 255 255 / 0.04);
+      transition:
+        color 0.12s,
+        background 0.12s,
+        border-color 0.12s;
+    }
+    .tabs button:first-child {
+      margin-inline-start: 0;
+    }
+    .tabs button:hover {
+      background: rgb(255 255 255 / 0.08);
+    }
+    .tabs button.active {
+      background: linear-gradient(
+        180deg,
+        rgb(239 68 68 / 0.32),
+        rgb(239 68 68 / 0.14)
+      );
+      border-color: rgb(248 113 113 / 0.6);
+      box-shadow:
+        0 0 16px -4px rgb(239 68 68 / 0.6),
+        inset 0 1px 0 rgb(255 255 255 / 0.12);
+    }
+    .tabs button.active::after {
+      display: none;
+    }
+    .tabs button:focus-visible {
+      outline-offset: 2px;
+    }
+
+    @media (max-width: 1023px) {
+      .banner {
+        grid-template-columns: auto minmax(0, 1fr);
+      }
+      .banner-facts {
+        grid-column: 1 / -1;
+      }
+      .banner-emblem {
+        width: 80px;
+        height: 80px;
+      }
+    }
+    @media (max-width: 640px) {
+      .panel {
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        background:
+          radial-gradient(
+            120% 40% at 100% 0%,
+            rgb(239 68 68 / 0.14),
+            transparent 60%
+          ),
+          rgb(8 15 30 / 0.94);
+      }
+      header.top {
+        padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
+      }
+      header.top.brand {
+        min-height: 0;
+        padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+      }
+      .hdr-title {
+        font-size: 24px;
+      }
+      .hdr-emblem {
+        width: 52px;
+        height: 52px;
+        margin: -4px 0;
+      }
+      .banner-emblem {
+        width: 60px;
+        height: 60px;
+        align-self: start;
+      }
+      .banner {
+        gap: 12px 14px;
+      }
+      .tabs-bar {
+        padding: 8px 16px;
+      }
+      .tabs button {
+        padding: 0 12px;
+      }
+      .bf,
+      .bf:first-child {
+        padding: 8px 10px;
+      }
+      .pg-topo {
+        max-height: 72px;
+        -webkit-mask-image: linear-gradient(90deg, rgb(0 0 0 / 0.25), #000 70%);
+        mask-image: linear-gradient(90deg, rgb(0 0 0 / 0.25), #000 70%);
+      }
+    }
+
     @keyframes fade {
       from {
         opacity: 0;
@@ -3414,18 +4467,13 @@ export class TournamentsPage extends LitElement {
     @keyframes panel-in {
       from {
         opacity: 0;
-        transform: translateY(10px) scale(0.985);
+        transform: translateY(6px);
       }
     }
     @keyframes pane-in {
       from {
         opacity: 0;
         transform: translateY(4px);
-      }
-    }
-    @keyframes spin {
-      to {
-        transform: translate(-50%, -50%) rotate(1turn);
       }
     }
     @keyframes pulse {
@@ -3443,15 +4491,8 @@ export class TournamentsPage extends LitElement {
       .backdrop,
       .panel,
       .pane,
-      .dot::after,
-      .frame-spin::before {
+      .dot::after {
         animation: none !important;
-      }
-      .frame-spin::before {
-        transform: translate(-50%, -50%) rotate(35deg);
-      }
-      .glow-frame:hover {
-        transform: none;
       }
     }
 
@@ -3471,9 +4512,14 @@ export function openTournaments(id?: string, match?: string | null): void {
     page = document.createElement("tournaments-page");
     document.body.appendChild(page);
   }
-  if (id) {
+  // From the nav with a single live tournament, open straight onto its page
+  // (bracket, results, teams and rules tabs) rather than a one-card list;
+  // "All tournaments" still leads back to the list.
+  const live = groupTournaments().live;
+  const target = id ?? (live.length === 1 ? live[0].id : undefined);
+  if (target) {
     const p = page;
-    void p.updateComplete.then(() => p.showTournament(id, match ?? null));
+    void p.updateComplete.then(() => p.showTournament(target, match ?? null));
   }
 }
 

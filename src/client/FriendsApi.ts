@@ -1,4 +1,5 @@
 import {
+  type FriendEntry,
   type FriendRequestsResponse,
   FriendRequestsResponseSchema,
   type FriendsListResponse,
@@ -6,8 +7,20 @@ import {
   type SendFriendRequestResponse,
   SendFriendRequestResponseSchema,
 } from "@openfront/shared/ApiSchemas";
+import {
+  type AcceptFriendResponse,
+  AcceptFriendResponseSchema,
+  type AddFriendBody,
+  type AddFriendResponse,
+  AddFriendResponseSchema,
+  type FriendErrorCode,
+  FriendErrorResponseSchema,
+  type FriendsOverviewResponse,
+  FriendsOverviewResponseSchema,
+} from "@openfront/shared/friends/FriendsSchemas";
 import { getApiBase } from "./Api";
 import { getAuthHeader } from "./Auth";
+import { isFrontlinerApi } from "./FrontlinerFlag";
 
 export const FRIEND_REQUESTS_UPDATED_EVENT = "friend-requests-updated";
 
@@ -164,6 +177,24 @@ export async function deleteFriendRequest(
   }
 }
 
+/** Blocks a player: unfriends, drops requests, stops their requests and invites. */
+export async function blockPlayer(
+  publicId: string,
+): Promise<true | FriendActionError> {
+  try {
+    const res = await friendsFetch(
+      `/friends/blocks/${encodeURIComponent(publicId)}`,
+      { method: "POST" },
+    );
+    if (res.status === 404) return "not_found";
+    if (!res.ok) return "request_failed";
+    return true;
+  } catch (err) {
+    console.warn("blockPlayer: request failed", err);
+    return "request_failed";
+  }
+}
+
 export async function removeFriend(
   publicId: string,
 ): Promise<true | FriendActionError> {
@@ -177,5 +208,172 @@ export async function removeFriend(
   } catch (err) {
     console.warn("removeFriend: request failed", err);
     return "request_failed";
+  }
+}
+
+// ---- Round 2 (Frontliner edge): overview, add by name, accept -------------
+// See packages/shared/src/friends/FriendsSchemas.ts for the routes. The
+// legacy functions above stay for the OpenFront API and older callers.
+
+/** An action's failure: the server's FriendErrorCode, or no usable answer. */
+export interface FriendApiError {
+  error: FriendErrorCode | "request_failed";
+}
+
+async function errorOf(res: Response): Promise<FriendApiError> {
+  try {
+    const parsed = FriendErrorResponseSchema.safeParse(await res.json());
+    if (parsed.success) return { error: parsed.data.code };
+  } catch {
+    // Not JSON: fall through to the status.
+  }
+  if (res.status === 404) return { error: "not_found" };
+  if (res.status === 429) return { error: "rate_limited" };
+  if (res.status === 400) return { error: "bad_request" };
+  return { error: "request_failed" };
+}
+
+function legacyToView(e: FriendEntry): {
+  publicId: string;
+  username: string;
+  at: number;
+} {
+  const at = Date.parse(e.createdAt);
+  return {
+    publicId: e.publicId,
+    username: e.username ?? e.publicId,
+    at: Number.isFinite(at) ? at : 0,
+  };
+}
+
+/**
+ * Everything the Friends panel shows, in one request. Off the Frontliner
+ * edge (no /friends/overview) it is assembled from the legacy list and
+ * requests, with every friend offline.
+ */
+export async function fetchFriendsOverview(): Promise<
+  FriendsOverviewResponse | false
+> {
+  if (!isFrontlinerApi()) {
+    const [list, requests] = await Promise.all([
+      fetchFriends(1, 100),
+      fetchFriendRequests(),
+    ]);
+    if (list === false || requests === false) return false;
+    return {
+      friends: list.results.map((e) => {
+        const v = legacyToView(e);
+        return {
+          publicId: v.publicId,
+          username: v.username,
+          presence: "offline" as const,
+          presenceAt: null,
+          since: v.at,
+        };
+      }),
+      incoming: requests.incoming.map(legacyToView),
+      outgoing: requests.outgoing.map(legacyToView),
+    };
+  }
+  try {
+    const res = await friendsFetch("/friends/overview");
+    if (!res.ok) return false;
+    const parsed = FriendsOverviewResponseSchema.safeParse(await res.json());
+    if (!parsed.success) {
+      console.warn("fetchFriendsOverview: zod failed", parsed.error);
+      return false;
+    }
+    return parsed.data;
+  } catch (err) {
+    console.warn("fetchFriendsOverview: request failed", err);
+    return false;
+  }
+}
+
+/** Add by username (case-insensitive) or by publicId (after "ambiguous"). */
+export async function addFriend(
+  body: AddFriendBody,
+): Promise<AddFriendResponse | FriendApiError> {
+  if (!isFrontlinerApi()) {
+    // The OpenFront API resolves a name or an id on the legacy route.
+    const target = body.publicId ?? body.username ?? "";
+    const r = await sendFriendRequest(target);
+    if (typeof r === "string") {
+      return {
+        error:
+          r === "conflict"
+            ? "already_requested"
+            : r === "request_failed"
+              ? "request_failed"
+              : r,
+      };
+    }
+    const now = Date.now();
+    return r.status === "accepted"
+      ? {
+          status: "accepted",
+          friend: {
+            publicId: target,
+            username: body.username ?? target,
+            presence: "offline",
+            presenceAt: null,
+            since: now,
+          },
+        }
+      : {
+          status: "requested",
+          to: { publicId: target, username: body.username ?? target, at: now },
+        };
+  }
+  try {
+    const res = await friendsFetch("/friends/requests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return await errorOf(res);
+    const parsed = AddFriendResponseSchema.safeParse(await res.json());
+    if (!parsed.success) {
+      console.warn("addFriend: zod failed", parsed.error);
+      return { error: "request_failed" };
+    }
+    return parsed.data;
+  } catch (err) {
+    console.warn("addFriend: request failed", err);
+    return { error: "request_failed" };
+  }
+}
+
+/** Accepts an incoming request; answers the new friend's row. */
+export async function acceptFriend(
+  publicId: string,
+): Promise<AcceptFriendResponse | FriendApiError> {
+  try {
+    const res = await friendsFetch(
+      `/friends/requests/${encodeURIComponent(publicId)}/accept`,
+      { method: "POST" },
+    );
+    if (!res.ok) return await errorOf(res);
+    if (!isFrontlinerApi()) {
+      return {
+        ok: true,
+        friend: {
+          publicId,
+          username: publicId,
+          presence: "offline",
+          presenceAt: null,
+          since: Date.now(),
+        },
+      };
+    }
+    const parsed = AcceptFriendResponseSchema.safeParse(await res.json());
+    if (!parsed.success) {
+      console.warn("acceptFriend: zod failed", parsed.error);
+      return { error: "request_failed" };
+    }
+    return parsed.data;
+  } catch (err) {
+    console.warn("acceptFriend: request failed", err);
+    return { error: "request_failed" };
   }
 }

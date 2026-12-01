@@ -1,5 +1,10 @@
 import { GameMapType, GameType } from "@openfront/engine-api/game/GameTypes";
 import { UserMeResponse } from "@openfront/shared/ApiSchemas";
+import {
+  partyLobbyBlock,
+  type PartyBlock,
+} from "@openfront/shared/party/PartyRules";
+import { PARTY_JOIN_MIN_LEAD_MS } from "@openfront/shared/party/PartySchemas";
 import { PublicGameInfo, PublicGames } from "@openfront/shared/WireSchemas";
 import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
@@ -30,6 +35,7 @@ import {
   HOME_MODES,
   homeModeInfo,
   type HomeLobbyMode,
+  type HomeMode,
   type HomeModeInfo,
 } from "./home/HomeModes";
 import type { HostLobbyModal } from "./HostLobbyModal";
@@ -38,6 +44,12 @@ import type { JoinLobbyModal } from "./JoinLobbyModal";
 import { whenModalLoaded } from "./LazyModals";
 import { PublicLobbySocket } from "./LobbySocket";
 import type { JoinLobbyEvent } from "./Main";
+import { partyClient } from "./party/PartyClient";
+import {
+  PARTY_CHANGED_EVENT,
+  partyState,
+  type PartyView,
+} from "./party/PartyState";
 import {
   backendUnreachableConfirmed,
   isPinnedToAVersion,
@@ -55,6 +67,7 @@ import {
   getGameModeLabel,
   getGamesPlayed,
   getSecondsUntilServerTimestamp,
+  getServerNow,
   reloadForUpdate,
   renderDuration,
   showToast,
@@ -63,6 +76,26 @@ import {
 import { isReplayShellHost } from "./VersionedReplay";
 
 const DISABLED = "opacity-50 cursor-not-allowed pointer-events-none";
+
+/** The play cluster's picked mode, remembered per browser (a convenience). */
+const SELECTED_MODE_KEY = "home.selectedMode";
+
+function storedMode(): HomeMode {
+  try {
+    const v = localStorage.getItem(SELECTED_MODE_KEY);
+    if (HOME_MODES.some((m) => m.id === v)) return v as HomeMode;
+  } catch {
+    // Storage blocked: start on FFA.
+  }
+  return "ffa";
+}
+
+const ICON_LOCK = html`<svg viewBox="0 0 20 20" aria-hidden="true">
+  <path
+    fill="currentColor"
+    d="M10 2.5a4 4 0 0 0-4 4V8H5a1 1 0 0 0-1 1v7.5a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1h-1V6.5a4 4 0 0 0-4-4Zm2.5 5.5h-5V6.5a2.5 2.5 0 0 1 5 0V8Z"
+  />
+</svg>`;
 
 /** The Tutorial link shows in the quiet row until the player has played this many games. */
 const TUTORIAL_CARD_MAX_GAMES = 5;
@@ -299,6 +332,65 @@ export function joinIsGateable(lobby: JoinLobbyEvent): boolean {
  * comes from -- hold to the same rule for the same reason, so a card is
  * neither dimmed nor refused over a list-API outage.
  */
+/**
+ * Why a party of `partySize` can't join this public lobby, or null when it
+ * can (always null for a party of one). Shared with DetailedGameViewModal so
+ * both lobby browsers lock the same cards.
+ *
+ * A hosted lobby is a private game a subscriber listed, which the party room
+ * refuses (`not_public`), so it is locked too.
+ */
+export function lobbyPartyBlock(
+  lobby: PublicGameInfo,
+  partySize: number,
+): PartyBlock | null {
+  if (partySize <= 1) return null;
+  const config = lobby.gameConfig;
+  if (config === undefined) return { key: "party.block_unknown" };
+  if (lobby.publicGameType === "hosted") return { key: "party.err_not_public" };
+  const freeSeats =
+    config.maxPlayers === undefined
+      ? undefined
+      : config.maxPlayers - lobby.numClients;
+  return partyLobbyBlock(config, partySize, freeSeats);
+}
+
+export function partyBlockText(block: PartyBlock): string {
+  return translateText(block.key, block.params);
+}
+
+/**
+ * The party-aware path of a lobby click, shared by both lobby browsers.
+ * Returns true when the click was handled here (refused with a toast, or
+ * turned into the leader's `go`), so the caller must not dispatch
+ * `join-lobby` itself. False for a solo player, who joins as before.
+ *
+ * The leader never joins directly: the party room checks the lobby, holds
+ * the seats, and broadcasts `go`, on which every member (the leader too)
+ * follows through joinLobbyById.
+ */
+export function handlePartyLobbyClick(
+  lobby: PublicGameInfo,
+  party: PartyView | null,
+): boolean {
+  if (party === null || party.size <= 1) return false;
+  const block = lobbyPartyBlock(lobby, party.size);
+  if (block !== null) {
+    showToast(partyBlockText(block), "red");
+    return true;
+  }
+  if (!party.isLeader) {
+    showToast(translateText("party.leader_picks"), "red");
+    return true;
+  }
+  partyClient.go({ kind: "lobby", gameID: lobby.gameID });
+  showToast(translateText("party.go_lobby"), "green");
+  return true;
+}
+
+/** Slack on top of PARTY_JOIN_MIN_LEAD_MS for the `go` round trip. */
+const PARTY_GO_MARGIN_MS = 3_000;
+
 export function shouldBlockJoin(
   lobby: JoinLobbyEvent,
   update: DesktopUpdateState | null,
@@ -318,11 +410,14 @@ export class GameModeSelector extends LitElement {
   @state() private showTrustRequired: boolean = false;
   /** The mode whose lobbies are open in place of the four tiles, if any. */
   @state() private activeMode: HomeLobbyMode | null = null;
+  @state() private selectedMode: HomeMode = storedMode();
   @state() private desktopSessionState: DesktopSessionState | null = null;
   // The DEBOUNCED outage signal, not the raw per-attempt one: see
   // multiplayerAllowedForBackend for why one missed heartbeat must not dim
   // these buttons.
   @state() private backendOutage = false;
+  /** The player's party, or null when solo (a party of one). */
+  @state() private party: PartyView | null = null;
   private serverTimeOffset: number = 0;
   private defaultLobbyTime: number = 0;
 
@@ -456,8 +551,11 @@ export class GameModeSelector extends LitElement {
       this.onBackendReachability,
     );
     document.addEventListener("join-lobby", this.onJoinLobby);
+    document.addEventListener("keydown", this.onKey);
     document.addEventListener("leave-lobby", this.onLeaveLobby);
     document.addEventListener("menu-restored", this.onLeaveLobby);
+    this.party = partyState();
+    document.addEventListener(PARTY_CHANGED_EVENT, this.onPartyChanged);
     // Pick up the current value in case username-input validated before us.
     const usernameInput = document.querySelector(
       "username-input",
@@ -493,8 +591,11 @@ export class GameModeSelector extends LitElement {
       this.onBackendReachability,
     );
     document.removeEventListener("join-lobby", this.onJoinLobby);
+    document.removeEventListener("keydown", this.onKey);
+    document.body.classList.remove("home-drawer-open");
     document.removeEventListener("leave-lobby", this.onLeaveLobby);
     document.removeEventListener("menu-restored", this.onLeaveLobby);
+    document.removeEventListener(PARTY_CHANGED_EVENT, this.onPartyChanged);
     super.disconnectedCallback();
   }
 
@@ -531,6 +632,52 @@ export class GameModeSelector extends LitElement {
       this.handleUpdateAvailable();
     }
   };
+
+  private onPartyChanged = (e: Event) => {
+    this.party = (e as CustomEvent<PartyView | null>).detail ?? null;
+  };
+
+  private partySize(): number {
+    return this.party?.size ?? 1;
+  }
+
+  /** The text over a lobby card for the player's party: a lock, or a note. */
+  private partyCardState(lobby: PublicGameInfo): {
+    lockedReason?: string;
+    partyNote?: string;
+  } {
+    if (this.partySize() <= 1) return {};
+    const block = lobbyPartyBlock(lobby, this.partySize());
+    if (block !== null) return { lockedReason: partyBlockText(block) };
+    if (this.party?.isLeader !== true) {
+      return { partyNote: translateText("party.leader_picks") };
+    }
+    return {};
+  }
+
+  /**
+   * Follows the party leader into a lobby (the party room's `go`). Joins
+   * through the normal path, flagged as a party join so Main's backstop lets
+   * it through; a lobby this feed doesn't list (another server's, or one that
+   * just left the feed) goes through the join modal by id instead.
+   */
+  public joinLobbyById(gameID: string): void {
+    if (this.inLobby) return;
+    const lobby = Object.values(this.lobbies?.games ?? {})
+      .flat()
+      .find((g) => g.gameID === gameID);
+    if (lobby !== undefined) {
+      this.validateAndJoin(lobby, { party: true });
+      return;
+    }
+    whenModalLoaded("join-lobby-modal", () => {
+      if (this.inLobby) return;
+      window.showPage?.("page-join-lobby");
+      (document.querySelector("join-lobby-modal") as JoinLobbyModal)?.open({
+        lobbyId: gameID,
+      });
+    });
+  }
 
   private handleValidityChange = (e: Event) => {
     this.inputValid = (e as CustomEvent).detail?.isValid ?? true;
@@ -730,22 +877,59 @@ export class GameModeSelector extends LitElement {
     this.activeMode = null;
   };
 
+  private onKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && this.activeMode !== null) this.closeMode();
+  };
+
+  /** The mode the play cluster has picked; FFA turns to Teams in a party. */
+  private currentMode(): HomeMode {
+    if (this.selectedMode === "ffa" && this.partySize() >= 2) return "team";
+    return this.selectedMode;
+  }
+
+  private selectMode(mode: HomeMode) {
+    this.selectedMode = mode;
+    try {
+      localStorage.setItem(SELECTED_MODE_KEY, mode);
+    } catch {
+      // Storage blocked: the pick lasts for this page only.
+    }
+  }
+
+  protected updated(): void {
+    // The language flag in the footer sits under the drawer: hide it while
+    // the drawer is open (styles/home/scene.css).
+    document.body.classList.toggle(
+      "home-drawer-open",
+      this.activeMode !== null,
+    );
+  }
+
   render() {
-    // Rendered as `display: contents`, so each block below is a flex item of
-    // play-page's column, placed by `order` under the identity row there
-    // (order-2): the four modes (or one mode's lobbies), then the quiet row of
-    // Create / Join / Solo / Tutorial.
+    // Rendered as `display: contents` inside play-page's scene: the play
+    // cluster (bottom right on desktop, a bar along the bottom on phones) and,
+    // while a mode's lobbies are open, the lobby drawer over the scene.
     return html`
       <div class="contents">
-        <section class="order-3 w-full min-w-0 px-4 sm:px-0">
-          ${
-            this.activeMode === null
-              ? this.renderModeTiles()
-              : this.renderModeView(this.activeMode)
-          }
-        </section>
-
-        ${this.activeMode === null ? this.renderQuietActions() : nothing}
+        ${this.renderPlayCluster()}
+        ${
+          this.activeMode !== null
+            ? html`<div
+                  class="scene-drawer-scrim"
+                  aria-hidden="true"
+                  @click=${this.closeMode}
+                ></div>
+                <aside
+                  class="scene-drawer"
+                  role="dialog"
+                  aria-label=${translateText(
+                    homeModeInfo(this.activeMode).titleKey,
+                  )}
+                >
+                  ${this.renderModeView(this.activeMode)}
+                </aside>`
+            : nothing
+        }
         ${
           this.showTrustRequired
             ? trustRequiredDialog(
@@ -758,92 +942,272 @@ export class GameModeSelector extends LitElement {
     `;
   }
 
-  /** RANKED · FFA · TEAMS · SPECIAL: one row on desktop, 2x2 on phones. */
-  private renderModeTiles() {
+  /**
+   * What the big PLAY button does for the picked mode: the lobby it joins
+   * (for a party, the first one the whole party fits), or why it can't.
+   */
+  private playTarget(mode: HomeMode): {
+    lobby?: PublicGameInfo;
+    reason?: string;
+  } {
+    if (mode === "ranked") return {};
+    if (mode === "ffa" && this.partySize() >= 2) {
+      return { reason: translateText("party.block_ffa") };
+    }
+    if (this.lobbies === null || this.offlineForLobbies()) {
+      return {
+        reason: translateText(
+          this.offlineForLobbies()
+            ? "mode_selector.lobbies_unreachable"
+            : "home.finding_lobby",
+        ),
+      };
+    }
+    const lobbies = this.sectionLobbies(mode);
+    if (lobbies.length === 0) {
+      return { reason: translateText("public_lobby.section_empty") };
+    }
+    if (this.partySize() <= 1) return { lobby: lobbies[0] };
+    // The party room refuses a lobby that starts within
+    // PARTY_JOIN_MIN_LEAD_MS (the members need time to follow), so PLAY
+    // skips to the next lobby the party fits when the soonest one is about
+    // to start; with none later, it still offers the soonest.
+    const open = lobbies.filter(
+      (l) => lobbyPartyBlock(l, this.partySize()) === null,
+    );
+    const fits = open.find((l) => !this.startsTooSoonForParty(l)) ?? open[0];
+    if (fits === undefined) {
+      const block = lobbyPartyBlock(lobbies[0], this.partySize());
+      return {
+        reason:
+          block !== null
+            ? partyBlockText(block)
+            : translateText("party.block_unknown"),
+      };
+    }
+    if (this.party?.isLeader !== true) {
+      return { lobby: fits, reason: translateText("party.leader_picks") };
+    }
+    return { lobby: fits };
+  }
+
+  /** True when a party `go` for this lobby would likely be refused as starting. */
+  private startsTooSoonForParty(lobby: PublicGameInfo): boolean {
+    if (lobby.startsAt === undefined) return false;
+    const left =
+      lobby.startsAt - getServerNow(this.serverTimeOffset, Date.now());
+    return left < PARTY_JOIN_MIN_LEAD_MS + PARTY_GO_MARGIN_MS;
+  }
+
+  /**
+   * The play cluster: the quiet row (Create / Join / Solo / Tutorial), the
+   * four modes as a segmented picker, the next lobby of the picked mode with
+   * the way into its lobby drawer, and the big PLAY button. For a party the
+   * button carries the gating: FFA is solo only, a lobby must fit the whole
+   * party, and only the leader picks (their PLAY sends `go`).
+   */
+  private renderPlayCluster() {
+    const mode = this.currentMode();
+    const info = homeModeInfo(mode);
+    const ranked = mode === "ranked";
+    const target = this.playTarget(mode);
+    const inputBlocked = !this.inputValid || this.inLobby;
+    const joining = target.lobby !== undefined && this.isJoining(target.lobby);
+    // As before: the API-dependent Ranked dims on a confirmed outage and a
+    // desktop gate dims a lobby join, but both still take the click (the
+    // wiggle and the retry live in the refusal path).
+    const blocked = ranked
+      ? shouldBlockMultiplayerAction(
+          this.desktopUpdateState,
+          this.desktopSessionState,
+          this.backendOutage,
+        )
+      : shouldBlockSocketSourcedAction(
+          this.desktopUpdateState,
+          this.desktopSessionState,
+        );
+    const noTarget = !ranked && target.lobby === undefined;
+    const followerLocked = !ranked && target.reason !== undefined;
+    const disabled = inputBlocked || noTarget || followerLocked;
+    const onPlay = () => {
+      if (ranked) return this.openRankedMenu();
+      if (target.lobby !== undefined) this.validateAndJoin(target.lobby);
+    };
+    const lead = target.lobby;
+    const time =
+      lead !== undefined ? this.getLobbyTimeDisplay(lead, joining) : null;
+    const capacity = lead?.gameConfig?.maxPlayers;
     return html`
-      <div
-        class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:compact:gap-2"
-        role="group"
+      <section
+        class="scene-play hud"
+        style="--hud: ${info.hud}"
         aria-label=${translateText("home.modes_label")}
+        data-home-play
       >
-        ${HOME_MODES.map((mode) => this.renderModeTile(mode))}
-      </div>
+        ${this.renderQuietActions()}
+        <div
+          class="scene-modes"
+          role="radiogroup"
+          aria-label=${translateText("home.modes_label")}
+        >
+          ${HOME_MODES.map((m) => this.renderModeChip(m, mode))}
+        </div>
+        <div class="scene-next hud-mono">
+          ${
+            ranked
+              ? html`<span class="truncate text-white/60"
+                  >${translateText(info.subKey)}</span
+                >`
+              : lead !== undefined && time !== null
+                ? html`<span class="scene-next-item">
+                      <span class="text-white/45"
+                        >${translateText(
+                          time.starting
+                            ? "public_lobby.starting_game"
+                            : "home.starts_in",
+                        )}</span
+                      >
+                      <b class="tabular-nums" data-home-countdown
+                        >${time.text}</b
+                      >
+                    </span>
+                    <span class="scene-next-item">
+                      <span class="text-white/45"
+                        >${translateText("home.players")}</span
+                      >
+                      <b class="tabular-nums"
+                        >${lead.numClients}${
+                          capacity !== undefined ? `/${capacity}` : ""
+                        }</b
+                      >
+                    </span>`
+                : html`<span class="truncate text-white/60"
+                    >${translateText(info.subKey)}</span
+                  >`
+          }
+          ${
+            ranked
+              ? nothing
+              : html`<button
+                  class="scene-lobbies-btn"
+                  @click=${() => this.openMode(mode as HomeLobbyMode)}
+                  ?disabled=${this.inLobby}
+                  data-home-lobbies
+                >
+                  ${translateText("home.lobbies")}
+                  <svg
+                    viewBox="0 0 20 20"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path
+                      fill-rule="evenodd"
+                      d="M8.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 0 1 0-1.06Z"
+                      clip-rule="evenodd"
+                    />
+                  </svg>
+                </button>`
+          }
+        </div>
+        <button
+          class="scene-play-btn ${blocked && !disabled ? "is-blocked" : ""}"
+          @click=${onPlay}
+          ?disabled=${disabled}
+          aria-disabled=${blocked || disabled}
+          aria-describedby=${target.reason !== undefined ? "scene-play-reason" : nothing}
+          data-home-join
+        >
+          <span class="scene-play-glow" aria-hidden="true"></span>
+          <span class="relative flex flex-col items-center leading-none">
+            <span class="scene-play-label"
+              >${translateText(
+                joining ? "public_lobby.connecting" : "home.play",
+              )}</span
+            >
+            <span class="scene-play-mode">${translateText(info.titleKey)}</span>
+          </span>
+        </button>
+        <button
+          class="scene-solo-btn"
+          @click=${this.openSinglePlayerModal}
+          ?disabled=${!this.inputValid || this.inLobby}
+          data-home-solo
+        >
+          <span class="scene-solo-label"
+            >${translateText("home.play_solo")}</span
+          >
+          <span class="scene-solo-sub"
+            >${translateText("home.play_solo_sub")}</span
+          >
+        </button>
+        ${
+          target.reason !== undefined
+            ? html`<p
+                id="scene-play-reason"
+                class="scene-play-reason"
+                role="status"
+                data-party-locked
+              >
+                ${target.reason}
+              </p>`
+            : nothing
+        }
+      </section>
     `;
   }
 
-  private renderModeTile(mode: HomeModeInfo) {
-    const ranked = mode.id === "ranked";
-    // Ranked keeps the old Ranked button's gating: API-dependent, so it dims
-    // on a confirmed outage and refuses with the wiggle/toast. The other three
-    // only open a view of lobbies; joining from there is gated per card.
-    const blocked =
-      ranked &&
-      shouldBlockMultiplayerAction(
-        this.desktopUpdateState,
-        this.desktopSessionState,
-        this.backendOutage,
-      );
-    const disabled = ranked && (!this.inputValid || this.inLobby);
+  /** One mode in the cluster's picker. */
+  private renderModeChip(mode: HomeModeInfo, current: HomeMode) {
+    const selected = mode.id === current;
+    // A party can't play free for all: the chip stays visible but closed.
+    const partyBlocked = mode.id === "ffa" && this.partySize() >= 2;
     const waiting =
-      ranked || this.lobbies === null
+      mode.id === "ranked" || this.lobbies === null
         ? 0
         : this.modeWaiting(mode.id as HomeLobbyMode);
     return html`
       <button
+        role="radio"
+        aria-checked=${selected}
         data-home-mode=${mode.id}
-        @click=${() =>
-          ranked
-            ? this.openRankedMenu()
-            : this.openMode(mode.id as HomeLobbyMode)}
-        ?disabled=${disabled}
-        aria-disabled=${blocked || disabled}
+        class="scene-mode ${selected ? "is-selected" : ""}"
         style="--hud: ${mode.hud}"
-        class="hud hud-tile group relative flex min-w-0 flex-col items-center justify-center gap-1.5 lg:gap-2 border border-transparent bg-transparent px-3 py-4 lg:py-6 sm:compact:py-3 text-center text-white transition-transform duration-200 hover:-translate-y-0.5 ${
-          disabled ? DISABLED : blocked ? "opacity-50 cursor-not-allowed" : ""
-        }"
+        ?disabled=${partyBlocked}
+        title=${translateText(partyBlocked ? "party.block_ffa" : mode.subKey)}
+        @click=${() => this.selectMode(mode.id)}
       >
-        <!-- The HUD panel behind the content (styles/home/hud.css): glow,
-             glass, edge and corner marks. Paint only; the tile's size is the
-             padding and content's. -->
-        <span class="hud-halo -inset-px" aria-hidden="true"><span></span></span>
-        <span class="hud-fill -inset-px" aria-hidden="true"
-          ><span class="hud-sweep"></span
-        ></span>
-        <span class="hud-ring -inset-px" aria-hidden="true"></span>
-        <span class="hud-brackets" aria-hidden="true"></span>
-        <span
-          class="hud-hex flex size-11 lg:size-14 sm:compact:size-10 items-center justify-center ${mode.accent}"
-        >
-          <svg viewBox="0 0 24 24" class="size-6 lg:size-8" aria-hidden="true">
-            ${mode.icon}
-          </svg>
+        <span class="scene-mode-icon ${mode.accent}">
+          <svg viewBox="0 0 24 24" aria-hidden="true">${mode.icon}</svg>
         </span>
-        <span
-          class="hud-tile-title relative text-base lg:text-xl font-bold uppercase tracking-widest leading-tight"
-          >${translateText(mode.titleKey)}</span
-        >
-        <span
-          class="hud-mono relative min-h-[30px] text-[10.5px] leading-[15px] text-white/60"
-          >${translateText(mode.subKey)}</span
-        >
+        <span class="scene-mode-title">${translateText(mode.titleKey)}</span>
         ${
           waiting > 0
             ? html`<span
-                class="hud-mono absolute top-2 right-2 border border-white/10 bg-black/50 px-1.5 py-0.5 text-[10px] font-bold tabular-nums tracking-wider text-white/75"
-                >${translateText("home.players_waiting", { count: waiting })}</span
+                class="scene-mode-count hud-mono"
+                title=${translateText("home.players_waiting", {
+                  count: waiting,
+                })}
+                >${waiting}</span
               >`
             : nothing
         }
         ${
-          // Ranked admits trusted accounts only. A trusted viewer gets the
-          // green open lock; anyone else meets the red locks and the trust
-          // popup inside the ranked page.
-          ranked && this.viewerTrusted
+          partyBlocked
+            ? html`<span class="scene-mode-lock" aria-hidden="true"
+                >${ICON_LOCK}</span
+              >`
+            : nothing
+        }
+        ${
+          // Ranked admits trusted accounts only: a trusted viewer gets the
+          // green open lock; anyone else meets the trust popup inside the
+          // ranked page.
+          mode.id === "ranked" && this.viewerTrusted
             ? trustLockIcon(true, {
                 tooltipTitle: translateText(
                   "mode_selector.ranked_trust_tooltip_title",
                 ),
-                position: "top-1 right-1",
+                position: "top-0.5 right-0.5",
                 small: true,
               })
             : nothing
@@ -853,7 +1217,7 @@ export class GameModeSelector extends LitElement {
   }
 
   /**
-   * One mode's lobbies, in place of the tiles: the lobby counting down as a
+   * One mode's lobbies, in the drawer over the scene: the lobby counting down as a
    * big card with its live countdown and a Join button, and the three queued
    * behind it (each on its own random map) as smaller cards. Every card joins
    * like the old homepage cards did.
@@ -1024,11 +1388,17 @@ export class GameModeSelector extends LitElement {
     const time = this.getLobbyTimeDisplay(lobby, joining);
     const capacity = lobby.gameConfig?.maxPlayers;
     const disabled = !this.inputValid || this.inLobby;
-    // Socket-sourced, like the card: see renderLobbyCard.
-    const blocked = shouldBlockSocketSourcedAction(
-      this.desktopUpdateState,
-      this.desktopSessionState,
-    );
+    // Socket-sourced, like the card: see renderLobbyCard. A lobby the party
+    // can't join (or a member who isn't the leader) dims the same way and
+    // still takes the click, which says why.
+    const party = this.partyCardState(lobby);
+    const blocked =
+      shouldBlockSocketSourcedAction(
+        this.desktopUpdateState,
+        this.desktopSessionState,
+      ) ||
+      party.lockedReason !== undefined ||
+      party.partyNote !== undefined;
     return html`
       <div
         class="relative flex items-center gap-4 border border-transparent px-3 py-2"
@@ -1080,7 +1450,7 @@ export class GameModeSelector extends LitElement {
   /**
    * Create Lobby · Join Lobby · Solo · Tutorial, kept (private lobbies, the
    * tournament and solo practice depend on them) but low-key: a single row of
-   * small text buttons under the modes, so a new player sees four choices.
+   * small text buttons over the modes in the play cluster.
    */
   private renderQuietActions() {
     const actions: {
@@ -1101,11 +1471,6 @@ export class GameModeSelector extends LitElement {
         gated: true,
         badge: this.hostedLobbyCount(),
       },
-      {
-        label: translateText("main.solo"),
-        onClick: this.openSinglePlayerModal,
-        gated: false,
-      },
       ...(getGamesPlayed() < TUTORIAL_CARD_MAX_GAMES
         ? [
             {
@@ -1125,7 +1490,7 @@ export class GameModeSelector extends LitElement {
     );
     return html`
       <div
-        class="hud order-4 flex flex-wrap items-center justify-center gap-x-0.5 sm:gap-x-1 gap-y-1 w-full px-4 pb-4 sm:px-0 sm:pb-0"
+        class="scene-quiet flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 w-full"
         data-home-quiet
       >
         ${actions.map(
@@ -1141,7 +1506,7 @@ export class GameModeSelector extends LitElement {
               @click=${a.onClick}
               ?disabled=${disabled}
               aria-disabled=${(a.gated && apiBlocked) || this.inLobby}
-              class="hud-link flex items-center gap-1.5 px-1.5 sm:px-2.5 py-1.5 text-xs lg:text-sm font-medium uppercase tracking-wider transition-colors hover:bg-sky-400/[0.06] focus-visible:outline-none ${
+              class="hud-link flex items-center gap-1.5 px-1.5 py-1 text-[11px] font-semibold uppercase tracking-wider transition-colors hover:bg-sky-400/[0.06] focus-visible:outline-none ${
                 a.tone ?? "text-white/55 hover:text-white"
               } ${
                 disabled
@@ -1343,6 +1708,7 @@ export class GameModeSelector extends LitElement {
       viewerTrusted: this.viewerTrusted,
       heightClass: "h-full",
       compact: queueLabel !== undefined,
+      ...this.partyCardState(lobby),
       onClick: () => this.validateAndJoin(lobby),
     });
 
@@ -1366,12 +1732,17 @@ export class GameModeSelector extends LitElement {
     `;
   }
 
-  private validateAndJoin(lobby: PublicGameInfo) {
+  private validateAndJoin(lobby: PublicGameInfo, opts?: { party?: true }) {
     if (this.inLobby) return;
     if (this.blockedFromLobbyJoin()) return;
     if (!this.validateUsername()) return;
     if (!canJoinTrustedLobby(lobby, this.viewerTrusted)) {
       this.showTrustRequired = true;
+      return;
+    }
+    // In a party, a click is the leader's pick (sent as `go`) or a refusal;
+    // only the party room's `go` (opts.party) actually joins.
+    if (opts?.party !== true && handlePartyLobbyClick(lobby, this.party)) {
       return;
     }
 
@@ -1385,6 +1756,7 @@ export class GameModeSelector extends LitElement {
             gameID: lobby.gameID,
             source: "public",
             publicLobbyInfo: lobby,
+            ...(opts?.party === true ? { party: true } : {}),
           } as JoinLobbyEvent,
           bubbles: true,
           composed: true,

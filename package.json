@@ -47,7 +47,7 @@
     "gen-map-schema": "tsx scripts/genMapInfoSchema.ts && npx --no-install oxfmt --write map-generator/info.schema.json",
     "inst": "npm ci --ignore-scripts",
     "build:cosmetic-preview": "tsx scripts/buildCosmeticPreview.ts",
-    "edge:dev": "node -e \"require('fs').mkdirSync('static-edge',{recursive:true})\" && wrangler dev -c edge/wrangler.toml",
+    "edge:dev": "node -e \"require('fs').mkdirSync('static-edge',{recursive:true})\" && wrangler dev -c edge/wrangler.toml --local-upstream localhost:9000",
     "edge:db:local": "wrangler d1 migrations apply DB --local -c edge/wrangler.toml && wrangler d1 execute DB --local -c edge/wrangler.toml --file edge/seed/0001_catalog.sql",
     "edge:seed:gen": "tsx scripts/frontliner/genSeed.ts",
     "edge:dev-vars": "tsx scripts/frontliner/genDevVars.ts",
