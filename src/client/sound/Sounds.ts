@@ -33,51 +33,61 @@ export type SoundEffect =
   | "spawn"
   | "game-start"
   | "victory"
-  | "defeat";
+  | "defeat"
+  | "bomb-whistle"
+  | "sam-shoot"
+  | "sam-hit"
+  | "warship-shot"
+  | "warship-lost";
 
 export const soundEffectUrls: ReadonlyMap<SoundEffect, string> = new Map([
-  ["ka-ching", assetUrl("sounds/effects/ka-ching.mp3")],
-  ["conquered", assetUrl("sounds/effects/conquered.mp3")],
-  ["atom-hit", assetUrl("sounds/effects/atom-hit.mp3")],
-  ["atom-launch", assetUrl("sounds/effects/atom-launch.mp3")],
-  ["hydrogen-hit", assetUrl("sounds/effects/hydrogen-hit.mp3")],
-  ["hydrogen-launch", assetUrl("sounds/effects/hydrogen-launch.mp3")],
-  ["mirv-launch", assetUrl("sounds/effects/mirv-launch.mp3")],
-  ["alliance-suggested", assetUrl("sounds/effects/alliance-suggested.mp3")],
-  ["alliance-broken", assetUrl("sounds/effects/alliance-broken.mp3")],
-  ["build-port", assetUrl("sounds/effects/build-port.mp3")],
-  ["build-city", assetUrl("sounds/effects/build-city.mp3")],
-  ["build-defense-post", assetUrl("sounds/effects/build-defense-post.mp3")],
-  ["build-warship", assetUrl("sounds/effects/build-warship.mp3")],
-  ["sam-built", assetUrl("sounds/effects/sam-built.mp3")],
-  ["silo-built", assetUrl("sounds/effects/silo-built.mp3")],
+  ["ka-ching", assetUrl("sounds/effects/ka-ching.m4a")],
+  ["conquered", assetUrl("sounds/effects/conquered.m4a")],
+  ["atom-hit", assetUrl("sounds/effects/atom-hit.m4a")],
+  ["atom-launch", assetUrl("sounds/effects/atom-launch.m4a")],
+  ["hydrogen-hit", assetUrl("sounds/effects/hydrogen-hit.m4a")],
+  ["hydrogen-launch", assetUrl("sounds/effects/hydrogen-launch.m4a")],
+  ["mirv-launch", assetUrl("sounds/effects/mirv-launch.m4a")],
+  ["alliance-suggested", assetUrl("sounds/effects/alliance-suggested.m4a")],
+  ["alliance-broken", assetUrl("sounds/effects/alliance-broken.m4a")],
+  ["build-port", assetUrl("sounds/effects/build-port.m4a")],
+  ["build-city", assetUrl("sounds/effects/build-city.m4a")],
+  ["build-defense-post", assetUrl("sounds/effects/build-defense-post.m4a")],
+  ["build-warship", assetUrl("sounds/effects/build-warship.m4a")],
+  ["sam-built", assetUrl("sounds/effects/sam-built.m4a")],
+  ["silo-built", assetUrl("sounds/effects/silo-built.m4a")],
   // Same morse-code cue as the alliance request, per the designer's notes.
   // One asset, two registry entries, rather than two identical files.
-  ["message", assetUrl("sounds/effects/alliance-suggested.mp3")],
-  ["click", assetUrl("sounds/effects/click.mp3")],
-  ["click-1", assetUrl("sounds/effects/click-1.mp3")],
-  ["click-2", assetUrl("sounds/effects/click-2.mp3")],
-  ["click-3", assetUrl("sounds/effects/click-3.mp3")],
-  ["slider", assetUrl("sounds/effects/slider.mp3")],
-  ["alliance-accepted", assetUrl("sounds/effects/alliance-accepted.mp3")],
-  ["alliance-declined", assetUrl("sounds/effects/alliance-declined.mp3")],
-  ["build-factory", assetUrl("sounds/effects/build-factory.mp3")],
-  ["build-train-station", assetUrl("sounds/effects/build-train-station.mp3")],
-  ["transport-ship", assetUrl("sounds/effects/transport-ship.mp3")],
-  ["nuke-warning", assetUrl("sounds/effects/nuke-warning.mp3")],
-  ["spawn", assetUrl("sounds/effects/spawn.mp3")],
-  ["game-start", assetUrl("sounds/effects/game-start.mp3")],
-  ["victory", assetUrl("sounds/effects/victory.mp3")],
-  ["defeat", assetUrl("sounds/effects/defeat.mp3")],
+  ["message", assetUrl("sounds/effects/alliance-suggested.m4a")],
+  ["click", assetUrl("sounds/effects/click.m4a")],
+  ["click-1", assetUrl("sounds/effects/click-1.m4a")],
+  ["click-2", assetUrl("sounds/effects/click-2.m4a")],
+  ["click-3", assetUrl("sounds/effects/click-3.m4a")],
+  ["slider", assetUrl("sounds/effects/slider.m4a")],
+  ["alliance-accepted", assetUrl("sounds/effects/alliance-accepted.m4a")],
+  ["alliance-declined", assetUrl("sounds/effects/alliance-declined.m4a")],
+  ["build-factory", assetUrl("sounds/effects/build-factory.m4a")],
+  ["build-train-station", assetUrl("sounds/effects/build-train-station.m4a")],
+  ["transport-ship", assetUrl("sounds/effects/transport-ship.m4a")],
+  ["nuke-warning", assetUrl("sounds/effects/nuke-warning.m4a")],
+  ["spawn", assetUrl("sounds/effects/spawn.m4a")],
+  ["game-start", assetUrl("sounds/effects/game-start.m4a")],
+  ["victory", assetUrl("sounds/effects/victory.m4a")],
+  ["defeat", assetUrl("sounds/effects/defeat.m4a")],
+  ["bomb-whistle", assetUrl("sounds/effects/bomb-whistle.m4a")],
+  ["sam-shoot", assetUrl("sounds/effects/sam-shoot.m4a")],
+  ["sam-hit", assetUrl("sounds/effects/sam-hit.m4a")],
+  ["warship-shot", assetUrl("sounds/effects/warship-shot.m4a")],
+  ["warship-lost", assetUrl("sounds/effects/warship-lost.m4a")],
 ]);
 
 export type AmbienceTrack = "city" | "factory" | "missile-silo" | "sam-silo";
 
 export const ambienceUrls: ReadonlyMap<AmbienceTrack, string> = new Map([
-  ["city", assetUrl("sounds/ambience/city.mp3")],
-  ["factory", assetUrl("sounds/ambience/factory.mp3")],
-  ["missile-silo", assetUrl("sounds/ambience/missile-silo.mp3")],
-  ["sam-silo", assetUrl("sounds/ambience/sam-silo.mp3")],
+  ["city", assetUrl("sounds/ambience/city.m4a")],
+  ["factory", assetUrl("sounds/ambience/factory.m4a")],
+  ["missile-silo", assetUrl("sounds/ambience/missile-silo.m4a")],
+  ["sam-silo", assetUrl("sounds/ambience/sam-silo.m4a")],
 ]);
 
 export class PlaySoundEffectEvent implements GameEvent {
@@ -114,6 +124,11 @@ const CUE_CATEGORY: Record<SoundEffect, Exclude<CueCategory, "ambience">> = {
   "hydrogen-launch": "effects",
   "hydrogen-hit": "effects",
   "mirv-launch": "effects",
+  "bomb-whistle": "effects",
+  "sam-shoot": "effects",
+  "sam-hit": "effects",
+  "warship-shot": "effects",
+  "warship-lost": "effects",
   "ka-ching": "effects",
   conquered: "effects",
   "build-port": "effects",

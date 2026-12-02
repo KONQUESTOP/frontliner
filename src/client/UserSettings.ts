@@ -20,7 +20,6 @@ import {
 } from "./StatsConstants";
 // DesktopShell.ts imports nothing, so this cannot introduce an import cycle
 // (verified with madge: 58 cycles before and after, none involving it).
-import { isDesktopShell } from "./DesktopShell";
 import type { RandomNameStyle } from "./PlayerName";
 
 export function getDefaultKeybinds(isMac: boolean): Record<string, string> {
@@ -133,7 +132,8 @@ const AUDIO_DEFAULTS: Record<AudioCategory, number> = {
   music: 0.5,
   effects: 0.7,
   alerts: 0.8,
-  ambience: 0.4,
+  // Quiet bed under the cues (owner: loud loops get annoying).
+  ambience: 0.2,
   interface: 0.5,
 };
 
@@ -198,13 +198,6 @@ const AUDIO_RESET_KEYS: readonly string[] = [
  */
 const AUDIO_RESET_VERSION = 1;
 const AUDIO_RESET_VERSION_KEY = "settings.audio.resetVersion";
-
-/** Every key that means "this player has chosen an audio volume before". */
-const AUDIO_VOLUME_KEYS: readonly string[] = [
-  "settings.backgroundMusicVolume",
-  "settings.soundEffectsVolume",
-  ...AUDIO_CHANNELS.map((category) => `settings.audio.${category}`),
-];
 
 const AUDIO_LEGACY_KEY: Partial<Record<AudioCategory, string>> = {
   music: "settings.backgroundMusicVolume",
@@ -1027,11 +1020,10 @@ export class UserSettings {
    * cannot drift apart the next time the default moves.
    */
   private defaultMasterVolume(): number {
-    if (isDesktopShell()) return AUDIO_DEFAULTS.master;
-    const chosenBefore = AUDIO_VOLUME_KEYS.some(
-      (key) => this.getCached(key) !== null,
-    );
-    return chosenBefore ? AUDIO_DEFAULTS.master : 0;
+    // Frontliner (owner's decision, 2026-12-02): sound is part of the game,
+    // so the web starts audible too. Browsers still hold audio until the
+    // first click, and a portal's own mute (PortalSettings) outranks this.
+    return AUDIO_DEFAULTS.master;
   }
 
   audioVolume(category: AudioCategory): number {

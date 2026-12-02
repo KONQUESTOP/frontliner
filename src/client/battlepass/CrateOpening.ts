@@ -251,6 +251,11 @@ export class CrateOpening extends LitElement {
         audio?.thump(settle);
         break;
       }
+      case "shake":
+        // The crate shaking as its light builds (0.6s, after the drop-in).
+        logCrateVisual("crate-shake");
+        audio?.rattle();
+        break;
       case "lid-off":
         logCrateVisual("crate-lid");
         audio?.lid(this.crate === "rare");

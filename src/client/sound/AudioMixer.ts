@@ -100,7 +100,11 @@ const LIMITER_RELEASE_S = 0.25;
  * never cross channels, so a burst of combat cannot silence an alert.
  */
 const BUDGET: Record<CueCategory, number> = {
-  effects: 6,
+  // 8, not 6: a single nuke exchange now layers launch, whistle, SAM shot,
+  // SAM hit and the detonation, and naval fights add shots and losses. Six
+  // made the whistle or the boom steal each other. Every channel still sits
+  // behind the master limiter, so two more voices cannot clip.
+  effects: 8,
   alerts: 3,
   interface: 4,
   ambience: 2,
@@ -246,7 +250,7 @@ export class AudioMixer {
 
   // ---------------------------------------------------------------- volumes
 
-  /** Final gain for a channel: slider, trim, and the focus duck. */
+  /** Final gain for a channel: slider, trim and the focus duck. */
   volumeFor(category: PlayableCategory): number {
     const slider = perceptualGain(this.volumes.get(category) ?? 0);
     const envelope = category === "ambience" ? this.ambienceEnvelope : 1;
@@ -367,7 +371,8 @@ export class AudioMixer {
   // -------------------------------------------------------------- one-shots
 
   /** Plays a cue on its own channel, within that channel's budget. */
-  play(name: SoundEffect): void {
+  /** `fromSec` starts the cue part-way in (the home land's short bomb fall). */
+  play(name: SoundEffect, fromSec = 0): void {
     const category = categoryOf(name);
     if (!this.isAudible(category)) return;
     this.safely(`play sound ${name}`, () => {
@@ -400,6 +405,7 @@ export class AudioMixer {
       if (howl === null) return;
       const id = howl.play();
       howl.volume(this.volumeFor(category), id);
+      if (fromSec > 0) howl.seek(fromSec, id);
       const done = () => this.forget(id);
       this.active.push({ howl, id, category, done });
       this.releaseOnce(howl, id, done);
@@ -571,7 +577,11 @@ export function initAudioMixer(userSettings: UserSettings): AudioMixer {
   // that caches the values it clears.
   userSettings.resetAudioOnce();
   instance = new AudioMixer(userSettings);
-  setCuePlayer((name) => instance?.play(name));
+  // Local dev only: browsers driven by test scripts (Playwright sets
+  // navigator.webdriver) stay silent, so automated play-throughs don't fill
+  // the developer's speakers with nukes.
+  if (import.meta.env.DEV && navigator.webdriver === true) Howler.mute(true);
+  setCuePlayer((name, fromSec) => instance?.play(name, fromSec));
   setAudioControls(instance);
   return instance;
 }

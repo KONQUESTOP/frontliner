@@ -20,6 +20,7 @@ import {
   type LandBombDetail,
 } from "../inventory/Loadout";
 import { territoryShape } from "../inventory/TerritoryShapes";
+import { playCue } from "../sound/CuePlayer";
 import { translateText } from "../Utils";
 import { bakeSlabSkin, drawSlab } from "./LandSlab";
 
@@ -89,6 +90,8 @@ const TAP_MS = 350;
 /** The bomb's fall, and how long the whole drop keeps the land busy. */
 const FALL_MS = 450;
 const DROP_MS = FALL_MS + 2600;
+/** Length of the bomb-whistle cue (scripts/frontliner/sfx/war.mjs). */
+const WHISTLE_SEC = 1.6;
 /** The blast front's final radius, as a share of the slab's width. */
 const BLAST_RADIUS = 0.6;
 const HINT_KEY = "fl.landHintSeen";
@@ -146,6 +149,7 @@ export class PartyLand extends LitElement {
   private flashedSeq = 0;
   private dropping = false;
   private dropTimer: ReturnType<typeof setTimeout> | null = null;
+  private impactSoundTimer: ReturnType<typeof setTimeout> | null = null;
   private blastRaf = 0;
 
   // Tilt state (degrees): current, velocity, target.
@@ -188,6 +192,8 @@ export class PartyLand extends LitElement {
   disconnectedCallback(): void {
     super.disconnectedCallback();
     document.removeEventListener(LAND_BOMB_EVENT, this.onBombEvent);
+    if (this.impactSoundTimer !== null) clearTimeout(this.impactSoundTimer);
+    this.impactSoundTimer = null;
     this.resizer?.disconnect();
     this.resizer = null;
     if (this.raf) cancelAnimationFrame(this.raf);
@@ -356,6 +362,21 @@ export class PartyLand extends LitElement {
   }
 
   // ---- Input ---------------------------------------------------------------
+
+  /**
+   * The game's own nuke cues: the tail of the falling whistle over the
+   * bomb's short fall, then the atom blast on impact.
+   */
+  private playDropSounds(fallMs: number): void {
+    if (fallMs > 0) {
+      playCue("bomb-whistle", Math.max(0, WHISTLE_SEC - fallMs / 1000));
+    }
+    if (this.impactSoundTimer !== null) clearTimeout(this.impactSoundTimer);
+    this.impactSoundTimer = setTimeout(() => {
+      this.impactSoundTimer = null;
+      playCue("atom-hit");
+    }, fallMs);
+  }
 
   private onBombEvent = (e: Event) => {
     if (!this.interactive) return;
@@ -694,6 +715,7 @@ export class PartyLand extends LitElement {
       ? undefined
       : EFFECT_BLAST_COLORS[effect]) ?? ["#ffd27a", "#ff5a1f"];
     const fall = calm ? 0 : FALL_MS;
+    this.playDropSounds(fall);
 
     sky.replaceChildren();
     blastLayer.replaceChildren();

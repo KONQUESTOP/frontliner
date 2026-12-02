@@ -9,14 +9,16 @@ import type { CueCategory, SoundEffect } from "./Sounds";
  * jsdom and can leave an AudioContext behind. AudioMixer registers itself
  * here at init, and until it does this is a no-op.
  */
-let player: ((name: SoundEffect) => void) | null = null;
+let player: ((name: SoundEffect, fromSec?: number) => void) | null = null;
 
-export function setCuePlayer(fn: ((name: SoundEffect) => void) | null): void {
+export function setCuePlayer(
+  fn: ((name: SoundEffect, fromSec?: number) => void) | null,
+): void {
   player = fn;
 }
 
-export function playCue(name: SoundEffect): void {
-  player?.(name);
+export function playCue(name: SoundEffect, fromSec?: number): void {
+  player?.(name, fromSec);
 }
 
 /**

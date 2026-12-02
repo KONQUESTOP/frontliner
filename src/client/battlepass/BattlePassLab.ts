@@ -295,16 +295,13 @@ export class BattlePassLab extends LitElement {
       audio.adopt(ctx);
       this.introAudio = audio;
       const started = performance.now();
-      const cue = () => {
-        // Too late to line up with the doors: stay silent.
-        const elapsed = performance.now() - started;
-        if (elapsed < VAULT_TIMING.partAt)
-          audio.vaultOpen((VAULT_TIMING.partAt - elapsed) / 1000);
-      };
+      // The vault-open file follows the doors from the intro's start; a late
+      // start catches up inside the file, or stays silent if too late.
+      const cue = () => audio.vaultOpen(started, false);
       if (ctx.state === "running") cue();
       else void ctx.resume().then(cue, () => undefined);
       // Long after the cue's tail: close the context.
-      this.later(2500, () => {
+      this.later(3400, () => {
         audio.dispose();
         if (this.introAudio === audio) this.introAudio = null;
       });
