@@ -80,6 +80,7 @@ describe("wrapper page", () => {
     expect(html).toContain("https://api.gamemonetize.com/sdk.js");
     expect(html).toContain(`"${GM_ID}"`);
     expect(html).toContain(JSON.stringify(GAME_ORIGIN));
+    expect(html).toContain('referrerpolicy="origin"');
   });
 
   it("refuses a missing or malformed game id", () => {
@@ -102,6 +103,7 @@ describe("wrapper page", () => {
     expect(html).toContain(`src="${gameUrl(GAME_ORIGIN, "itch")}"`);
     expect(html).toContain(gameUrl(GAME_ORIGIN, "newgrounds"));
     expect(html).not.toContain("gamemonetize");
+    expect(html).not.toContain("referrerpolicy");
   });
 });
 
@@ -157,6 +159,10 @@ function runBridge() {
 describe("wrapper bridge", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+  const ack = (id: number) => ({ type: "frontliner:ad-ack", id });
+  const done = (id: number) => ({ type: "frontliner:ad-done", id });
+  const PAUSE = { type: "frontliner:ad-pause" };
+  const RESUME = { type: "frontliner:ad-resume" };
 
   it("loads GameMonetize's SDK with our game id", () => {
     const { inserted, options } = runBridge();
@@ -166,21 +172,32 @@ describe("wrapper bridge", () => {
     ]);
   });
 
-  it("shows an ad on request, mutes the game, and answers when it ends", () => {
+  it("acks, shows an ad, and answers once it has settled", () => {
     const b = runBridge();
     const showBanner = vi.fn(() => b.sdkEvent("SDK_GAME_PAUSE"));
     b.win.sdk = { showBanner };
     b.fromGame({ type: "frontliner:ad-request", id: 7 });
     expect(showBanner).toHaveBeenCalledOnce();
-    expect(b.toGame).toEqual([{ type: "frontliner:ad-pause" }]);
-    vi.advanceTimersByTime(30_000); // a long creative: no early answer
-    expect(b.toGame).toHaveLength(1);
+    expect(b.toGame).toEqual([ack(7), PAUSE]);
+    vi.advanceTimersByTime(60_000); // a long creative: no early answer
     b.sdkEvent("SDK_GAME_START");
-    expect(b.toGame).toEqual([
-      { type: "frontliner:ad-pause" },
-      { type: "frontliner:ad-resume" },
-      { type: "frontliner:ad-done", id: 7 },
-    ]);
+    expect(b.toGame).toEqual([ack(7), PAUSE, RESUME]);
+    vi.advanceTimersByTime(2_500);
+    expect(b.toGame).toEqual([ack(7), PAUSE, RESUME, done(7)]);
+  });
+
+  it("counts a chained second ad as part of the same request", () => {
+    const b = runBridge();
+    b.win.sdk = { showBanner: () => b.sdkEvent("SDK_GAME_PAUSE") };
+    b.fromGame({ type: "frontliner:ad-request", id: 8 });
+    b.sdkEvent("SDK_GAME_START");
+    vi.advanceTimersByTime(1_000);
+    b.sdkEvent("SDK_GAME_PAUSE");
+    vi.advanceTimersByTime(10_000);
+    expect(b.toGame).toEqual([ack(8), PAUSE, RESUME, PAUSE]);
+    b.sdkEvent("SDK_GAME_START");
+    vi.advanceTimersByTime(2_500);
+    expect(b.toGame.at(-1)).toEqual(done(8));
   });
 
   it("answers at once without an SDK (ad blocker) or when the SDK throws", () => {
@@ -192,35 +209,31 @@ describe("wrapper bridge", () => {
       },
     };
     b.fromGame({ type: "frontliner:ad-request", id: 2 });
-    expect(b.toGame).toEqual([
-      { type: "frontliner:ad-done", id: 1 },
-      { type: "frontliner:ad-done", id: 2 },
-    ]);
+    expect(b.toGame).toEqual([ack(1), done(1), ack(2), done(2)]);
   });
 
-  it("answers after a short wait when the SDK skips the ad (rate limit)", () => {
+  it("waits for a slow ad, and gives up when none starts (rate limit)", () => {
     const b = runBridge();
     b.win.sdk = { showBanner: vi.fn() };
     b.fromGame({ type: "frontliner:ad-request", id: 3 });
-    vi.advanceTimersByTime(3_999);
-    expect(b.toGame).toEqual([]);
+    vi.advanceTimersByTime(14_999);
+    expect(b.toGame).toEqual([ack(3)]);
     vi.advanceTimersByTime(1);
-    expect(b.toGame).toEqual([{ type: "frontliner:ad-done", id: 3 }]);
+    expect(b.toGame).toEqual([ack(3), done(3)]);
   });
 
-  it("passes the preroll's pause and resume on, and lets it answer a request", () => {
+  it("lets an ad already on (the preroll) answer a request, and re-pauses a new page", () => {
     const b = runBridge();
     const showBanner = vi.fn();
     b.win.sdk = { showBanner };
     b.sdkEvent("SDK_GAME_PAUSE");
+    b.fromGame({ type: "frontliner:hello" });
     b.fromGame({ type: "frontliner:ad-request", id: 4 });
     expect(showBanner).not.toHaveBeenCalled();
     b.sdkEvent("SDK_BLOCKED");
-    expect(b.toGame).toEqual([
-      { type: "frontliner:ad-pause" },
-      { type: "frontliner:ad-resume" },
-      { type: "frontliner:ad-done", id: 4 },
-    ]);
+    expect(b.toGame).toEqual([PAUSE, PAUSE, ack(4), RESUME, done(4)]);
+    b.fromGame({ type: "frontliner:hello" }); // no ad now: no answer
+    expect(b.toGame).toHaveLength(5);
   });
 
   it("ignores messages from other frames, origins or shapes", () => {
@@ -279,6 +292,13 @@ describe("game side (WrapperAds)", () => {
     origin = WRAPPER_ORIGIN,
     source: unknown = parent,
   ) => listener!({ data, origin, source } as unknown as MessageEvent);
+  const settled = async (p: Promise<void>) => {
+    let done = false;
+    void p.then(() => (done = true));
+    await Promise.resolve();
+    await Promise.resolve();
+    return done;
+  };
 
   it("resolves at once outside GameMonetize, posting nothing", async () => {
     site = "itch";
@@ -287,19 +307,38 @@ describe("game side (WrapperAds)", () => {
     expect(posted).toEqual([]);
   });
 
+  it("says hello once installed", async () => {
+    const ads = await load();
+    ads.installWrapperAds();
+    ads.installWrapperAds();
+    expect(posted).toEqual([{ type: ads.HELLO }]);
+  });
+
   it("waits for the wrapper's answer to its own request", async () => {
     const ads = await load();
-    let done = false;
-    const p = ads.requestWrapperAd().then(() => (done = true));
-    expect(posted).toEqual([{ type: ads.AD_REQUEST, id: 1 }]);
+    const p = ads.requestWrapperAd();
+    expect(posted).toEqual([
+      { type: ads.HELLO },
+      { type: ads.AD_REQUEST, id: 1 },
+    ]);
+    fromWrapper({ type: ads.AD_ACK, id: 1 });
     fromWrapper({ type: ads.AD_PAUSE });
     expect(setAdPlaying).toHaveBeenLastCalledWith(true);
     fromWrapper({ type: ads.AD_DONE, id: 99 }); // not ours
-    await Promise.resolve();
-    expect(done).toBe(false);
+    expect(await settled(p)).toBe(false);
+    fromWrapper({ type: ads.AD_RESUME });
     fromWrapper({ type: ads.AD_DONE, id: 1 });
     await p;
     expect(setAdPlaying).toHaveBeenLastCalledWith(false);
+  });
+
+  it("goes on quickly when the parent never acks (not our wrapper)", async () => {
+    const ads = await load();
+    const p = ads.requestWrapperAd();
+    vi.advanceTimersByTime(ads.ACK_MS - 1);
+    expect(await settled(p)).toBe(false);
+    vi.advanceTimersByTime(1);
+    await p;
   });
 
   it("shares one ad between overlapping calls", async () => {
@@ -307,16 +346,35 @@ describe("game side (WrapperAds)", () => {
     const a = ads.requestWrapperAd();
     const b = ads.requestWrapperAd();
     expect(a).toBe(b);
-    expect(posted).toHaveLength(1);
+    expect(posted).toHaveLength(2);
     fromWrapper({ type: ads.AD_DONE, id: 1 });
     await a;
   });
 
-  it("gives up after the deadline and unmutes", async () => {
+  it("keeps waiting, muted, while an ad is on screen", async () => {
     const ads = await load();
     const p = ads.requestWrapperAd();
+    fromWrapper({ type: ads.AD_ACK, id: 1 });
     fromWrapper({ type: ads.AD_PAUSE });
+    vi.advanceTimersByTime(ads.WRAPPER_AD_DEADLINE_MS * 3);
+    expect(await settled(p)).toBe(false);
+    expect(setAdPlaying).not.toHaveBeenCalledWith(false);
+  });
+
+  it("goes on after the deadline when an acked ad never starts", async () => {
+    const ads = await load();
+    const p = ads.requestWrapperAd();
+    fromWrapper({ type: ads.AD_ACK, id: 1 });
     vi.advanceTimersByTime(ads.WRAPPER_AD_DEADLINE_MS);
+    await p;
+  });
+
+  it("gives up and unmutes at the ceiling (a wrapper that died mid-ad)", async () => {
+    const ads = await load();
+    const p = ads.requestWrapperAd();
+    fromWrapper({ type: ads.AD_ACK, id: 1 });
+    fromWrapper({ type: ads.AD_PAUSE });
+    vi.advanceTimersByTime(ads.WRAPPER_AD_MAX_MS);
     await p;
     expect(setAdPlaying).toHaveBeenLastCalledWith(false);
   });
@@ -345,12 +403,50 @@ describe("Worker framing for GameMonetize", () => {
     method = "GET",
   ) => new Request(`${GAME_ORIGIN}${path}`, { method, headers });
 
-  it("opens framing for the wrapper's first load", () => {
-    expect(opensFraming(req("/?ref=gamemonetize"))).toBe(true);
-    expect(opensFraming(req("/index.html?ref=gamemonetize"))).toBe(true);
-    expect(opensFraming(req("/?ref=itch"))).toBe(false);
-    expect(opensFraming(req("/"))).toBe(false);
-    expect(opensFraming(req("/?ref=gamemonetize", {}, "POST"))).toBe(false);
+  const fromWrapper = {
+    "sec-fetch-dest": "iframe",
+    "sec-fetch-site": "cross-site",
+    referer: "https://html5.gamemonetize.co/",
+  };
+
+  it("opens framing for the wrapper's first load, framed by GameMonetize", () => {
+    expect(opensFraming(req("/?ref=gamemonetize", fromWrapper))).toBe(true);
+    expect(opensFraming(req("/index.html?ref=gamemonetize", fromWrapper))).toBe(
+      true,
+    );
+    expect(opensFraming(req("/?ref=itch", fromWrapper))).toBe(false);
+    expect(opensFraming(req("/", { ...fromWrapper }))).toBe(false);
+    expect(opensFraming(req("/?ref=gamemonetize", fromWrapper, "POST"))).toBe(
+      false,
+    );
+  });
+
+  it("keeps the ref closed to any other embedder", () => {
+    const noReferer = {
+      "sec-fetch-dest": "iframe",
+      "sec-fetch-site": "cross-site",
+    };
+    expect(opensFraming(req("/?ref=gamemonetize"))).toBe(false);
+    expect(opensFraming(req("/?ref=gamemonetize", noReferer))).toBe(false);
+    for (const referer of [
+      "https://evil.example/",
+      "https://gamemonetize.co.evil.example/",
+      "http://html5.gamemonetize.co/",
+      "not a url",
+    ]) {
+      expect(
+        opensFraming(req("/?ref=gamemonetize", { ...fromWrapper, referer })),
+        referer,
+      ).toBe(false);
+    }
+    expect(
+      opensFraming(
+        req("/?ref=gamemonetize", {
+          ...fromWrapper,
+          "sec-fetch-dest": "document",
+        }),
+      ),
+    ).toBe(false);
   });
 
   it("opens framing for our own page navigating inside its frame", () => {
@@ -391,7 +487,10 @@ describe("Worker framing for GameMonetize", () => {
           "content-type": "text/html",
         },
       });
-    const opened = withEmbedFraming(req("/?ref=gamemonetize"), asset());
+    const opened = withEmbedFraming(
+      req("/?ref=gamemonetize", fromWrapper),
+      asset(),
+    );
     expect(opened.headers.get("content-security-policy")).toContain(
       "frame-ancestors *",
     );

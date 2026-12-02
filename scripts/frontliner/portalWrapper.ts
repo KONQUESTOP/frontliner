@@ -45,44 +45,58 @@ function scriptJson(value: unknown): string {
  *
  * - Sets window.SDK_OPTIONS and loads https://api.gamemonetize.com/sdk.js
  *   (their documented snippet).
- * - SDK_GAME_PAUSE / SDK_GAME_START (every ad, the preroll included) are
- *   passed to the game, which mutes and unmutes.
- * - A game's "frontliner:ad-request" calls sdk.showBanner() and is answered
- *   with "frontliner:ad-done" once the ad ends, fails, or never starts (the
- *   SDK rate-limits its ads and then stays silent: NO_AD_MS covers that).
+ * - SDK_GAME_PAUSE / SDK_GAME_START (every ad, a preroll included) are
+ *   passed to the game, which mutes and unmutes. A game page that loads
+ *   while an ad is up says hello and is told to pause.
+ * - A game's "frontliner:ad-request" is acked at once, calls
+ *   sdk.showBanner(), and is answered with "frontliner:ad-done" once the ad
+ *   is over: SETTLE_MS after the SDK resumes (it can chain a second ad), or
+ *   when it fails, or when no ad starts within NO_AD_MS (the SDK rate-limits
+ *   its ads; its own ad start gives up after about 12 s).
  * - Only messages from the game frame at GAME_ORIGIN count.
  */
 export const GAMEMONETIZE_BRIDGE = `
-  var NO_AD_MS = 4000;
+  var NO_AD_MS = 15000;
+  var SETTLE_MS = 2500;
   var frame = document.getElementById("game");
   var pendingId = null;
   var adShowing = false;
   var noAdTimer = null;
+  var settleTimer = null;
 
   function toGame(msg) {
     try {
       frame.contentWindow.postMessage(msg, GAME_ORIGIN);
     } catch (e) {}
   }
-  function clearNoAd() {
+  function clearTimers() {
     if (noAdTimer !== null) {
       window.clearTimeout(noAdTimer);
       noAdTimer = null;
     }
+    if (settleTimer !== null) {
+      window.clearTimeout(settleTimer);
+      settleTimer = null;
+    }
   }
   function adDone() {
-    clearNoAd();
+    clearTimers();
     if (pendingId !== null) {
       toGame({ type: "frontliner:ad-done", id: pendingId });
       pendingId = null;
     }
   }
-  function adOver() {
+  function adOver(settle) {
     if (adShowing) {
       adShowing = false;
       toGame({ type: "frontliner:ad-resume" });
     }
-    adDone();
+    clearTimers();
+    if (settle && pendingId !== null) {
+      settleTimer = window.setTimeout(adDone, SETTLE_MS);
+    } else {
+      adDone();
+    }
   }
 
   window.SDK_OPTIONS = {
@@ -91,13 +105,15 @@ export const GAMEMONETIZE_BRIDGE = `
       switch (a && a.name) {
         case "SDK_GAME_PAUSE":
           adShowing = true;
-          clearNoAd();
+          clearTimers();
           toGame({ type: "frontliner:ad-pause" });
           break;
         case "SDK_GAME_START":
+          adOver(true);
+          break;
         case "SDK_ERROR":
         case "SDK_BLOCKED":
-          adOver();
+          adOver(false);
           break;
       }
     },
@@ -106,25 +122,36 @@ export const GAMEMONETIZE_BRIDGE = `
   window.addEventListener("message", function (e) {
     if (e.source !== frame.contentWindow || e.origin !== GAME_ORIGIN) return;
     var d = e.data;
-    if (!d || d.type !== "frontliner:ad-request" || typeof d.id !== "number") {
+    if (!d) return;
+    if (d.type === "frontliner:hello") {
+      if (adShowing) toGame({ type: "frontliner:ad-pause" });
+      return;
+    }
+    if (d.type !== "frontliner:ad-request" || typeof d.id !== "number") {
       return;
     }
     // A newer request replaces one still waiting: answer the old one.
-    adDone();
+    if (pendingId !== null) {
+      toGame({ type: "frontliner:ad-done", id: pendingId });
+    }
     pendingId = d.id;
+    toGame({ type: "frontliner:ad-ack", id: d.id });
+    if (adShowing) return; // an ad is on: its end answers.
+    clearTimers();
     var sdk = window.sdk;
     if (!sdk || typeof sdk.showBanner !== "function") {
       adDone();
       return;
     }
-    if (adShowing) return; // an ad (the preroll) is on: its end answers.
     try {
       sdk.showBanner();
     } catch (err) {
       adDone();
       return;
     }
-    if (!adShowing) noAdTimer = window.setTimeout(adDone, NO_AD_MS);
+    if (!adShowing && pendingId !== null) {
+      noAdTimer = window.setTimeout(adDone, NO_AD_MS);
+    }
   });
 
   (function (a, b, c) {
@@ -201,7 +228,12 @@ export function wrapperHtml(opts: WrapperOptions): string {
       id="game"
       title="Frontliner"
       src="${gameUrl(origin, ref)}"
-      allow="fullscreen; autoplay; clipboard-write"
+      allow="fullscreen; autoplay; clipboard-write"${
+        site === "gamemonetize"
+          ? `
+      referrerpolicy="origin"`
+          : ""
+      }
       allowfullscreen
       scrolling="no"
     ></iframe>

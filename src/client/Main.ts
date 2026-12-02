@@ -388,6 +388,10 @@ function setInGameSignal(inGame: boolean): void {
     ?.catch(() => {});
 }
 
+// Inside a GameMonetize upload: follow the wrapper's ad pause/resume from the
+// first moment, so an ad already playing (the preroll) mutes the game.
+installWrapperAds();
+
 class Client {
   private lobbyHandle: JoinLobbyResult | null = null;
   /** The game the replay viewer is showing, once it has replaced the menu. */
@@ -1323,9 +1327,6 @@ class Client {
     } else {
       void this.handleUrl();
     }
-
-    // Inside a GameMonetize upload: mute while the wrapper's ads play.
-    installWrapperAds();
 
     // CrazyGames: a friend's invite accepted while the game is open joins
     // without a reload; the portal's chat / mute settings are followed.

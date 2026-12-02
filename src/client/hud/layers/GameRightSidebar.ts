@@ -278,7 +278,8 @@ export class GameRightSidebar extends LitElement implements Controller {
       );
       if (!isConfirmed) return;
     }
-    await gamePortal.requestMidgameAd();
+    // Ads only between matches: never while the player is still in one.
+    if (!isAlive) await gamePortal.requestMidgameAd();
     await gamePortal.gameplayStop();
     // redirect to the home page
     exitGame();
