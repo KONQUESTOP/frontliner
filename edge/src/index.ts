@@ -3,6 +3,7 @@
 // run_worker_first paths (/papi/*, /api/*, /w0, /w0/*, /lobbies) reach it.
 
 import { ApiErrorCode } from "@openfront/shared/FrontlinerApiSchemas";
+import { register as frameAuth } from "./auth/frameSession";
 import { runCron } from "./cron";
 import { withEmbedFraming } from "./embedFraming";
 import { canonicalRedirect, type Env } from "./env";
@@ -31,6 +32,8 @@ export { UserInbox } from "./party/UserInbox";
 export const router = new Router();
 for (const mount of [
   auth,
+  // Sign-in for the game framed by another site (itch.io, GameMonetize).
+  frameAuth,
   // Before profile: the /papi/friends* paths are new (round 2).
   friends,
   profile,

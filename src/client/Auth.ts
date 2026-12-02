@@ -16,6 +16,12 @@ import {
   isDesktopShell,
   isSteamShell,
 } from "./DesktopShell";
+import {
+  clearFrameSession,
+  frameSession,
+  setFrameSession,
+  startFrameSignIn,
+} from "./FrameSession";
 import { gamePortal, type GamePortalName } from "./GamePortal";
 import { showInGameAlert } from "./InGameModal";
 import { isAcceptedJwtIssuer } from "./JwtIssuer";
@@ -135,13 +141,16 @@ function portalSignInInstead(): boolean {
 }
 
 /**
- * Inside an itch.io / Newgrounds upload our sign-in can't finish: Discord and
- * Google refuse to render in a frame, and the session cookie would be a
- * third-party cookie. Open the site itself in a new tab, where sign-in works,
- * and say so; the player can keep playing here as a guest.
+ * Inside an itch.io / Newgrounds / GameMonetize upload our sign-in can't run
+ * in place: Discord and Google refuse to render in a frame, and the session
+ * cookie would be a third-party cookie. Sign in in a pop-up on our own site
+ * instead, which hands this frame a session of its own (FrameSession.ts).
+ * If the browser blocks the pop-up, open the site itself in a new tab and say
+ * so; the player can keep playing here as a guest.
  */
 export function openWebFrameSignInInstead(): boolean {
   if (openWebFrameSite() === null) return false;
+  if (startFrameSignIn(getApiBase())) return true;
   window.open(topLevelSiteUrl(), "_blank", "noopener");
   void showInGameAlert(translateText("account_modal.framed_sign_in_new_tab"));
   return true;
@@ -285,6 +294,12 @@ export async function linkGoogle(): Promise<boolean> {
       "_blank",
       "noopener,noreferrer",
     );
+    return true;
+  }
+  // In an upload site's frame Google can't render: link on the site itself.
+  if (openWebFrameSite() !== null) {
+    window.open(topLevelSiteUrl(), "_blank", "noopener");
+    void showInGameAlert(translateText("account_modal.framed_sign_in_new_tab"));
     return true;
   }
   const authHeader = await getAuthHeader();
@@ -468,6 +483,7 @@ export function peekAuthHeader(): string {
 }
 
 export async function logOut(allSessions: boolean = false): Promise<boolean> {
+  if (openWebFrameSite() !== null) return frameLogOut();
   try {
     const response = await fetch(
       getApiBase() + (allSessions ? "/auth/revoke" : "/auth/logout"),
@@ -488,6 +504,72 @@ export async function logOut(allSessions: boolean = false): Promise<boolean> {
     return false;
   } finally {
     clearLocalSession();
+  }
+}
+
+/** logOut() inside an upload site's frame: ends the frame's own session. */
+async function frameLogOut(): Promise<boolean> {
+  const session = frameSession();
+  clearFrameSession();
+  try {
+    if (session === null) return true;
+    const response = await fetch(getApiBase() + "/auth/frame/logout", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ session }),
+    });
+    return response.ok;
+  } catch (e) {
+    console.warn("Logout failed", e);
+    return false;
+  } finally {
+    clearLocalSession();
+  }
+}
+
+/**
+ * doRefreshJwt() inside an upload site's frame: the session from the sign-in
+ * pop-up, sent in the body (the refresh cookie never reaches a cross-site
+ * frame). No session is a guest, settled, with nothing to call.
+ */
+async function doFrameRefresh(): Promise<void> {
+  const session = frameSession();
+  if (session === null) {
+    __jwt = null;
+    __lastExchange = "settled";
+    return;
+  }
+  try {
+    const response = await fetch(getApiBase() + "/auth/frame/refresh", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ session }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status === 401) {
+      console.warn("Frame session rejected", response);
+      clearFrameSession();
+      __lastExchange = "settled";
+      clearLocalSession();
+      return;
+    }
+    if (response.status !== 200) {
+      console.warn("Frame refresh failed", response);
+      __jwt = null;
+      __lastExchange = "unreachable";
+      return;
+    }
+    const json = await response.json();
+    const { jwt, expiresIn } = json;
+    if (typeof json.session === "string") setFrameSession(json.session);
+    __expiresAt = Date.now() + expiresIn * 1000;
+    __lastExchange = "settled";
+    __jwt = jwt;
+    updateUserSettingsForJwt(jwt);
+  } catch (e) {
+    console.warn("Frame refresh failed", e);
+    __jwt = null;
+    __lastExchange = "unreachable";
   }
 }
 
@@ -785,6 +867,8 @@ async function doRefreshJwt(): Promise<void> {
       return doPortalLogin(portal, token);
     }
   }
+  // Framed by an upload site: the pop-up's session, never the cookie.
+  if (openWebFrameSite() !== null) return doFrameRefresh();
   try {
     console.log("Refreshing jwt");
     // Bounded like doSteamLogin below: userAuth() awaits this, and every
