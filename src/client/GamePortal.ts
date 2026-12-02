@@ -1,6 +1,7 @@
 import { crazyGamesSDK } from "./CrazyGamesSDK";
 import { pokiSDK } from "./poki/PokiSDK";
 import { viverseSDK } from "./ViverseSDK";
+import { requestWrapperAd } from "./WrapperAds";
 
 /** A signed-in portal account. VIVERSE gives us no avatar. */
 export interface PortalUser {
@@ -65,11 +66,17 @@ export const gamePortal = {
   getInviteGameId: async (): Promise<string | null> =>
     (await active()?.getInviteGameId()) ?? null,
   /**
-   * Frontliner shows no ads the player did not ask for (owner's rule, 2026-11-30):
-   * no midgame or between-match ads on any portal. Only the optional
-   * "watch an ad for a reward" buttons play ads. Callers still await this.
+   * The between-match ad. Portals (CrazyGames, Poki, VIVERSE) and the open
+   * web still get none (owner's rule, 2026-11-30): there only the optional
+   * "watch an ad for a reward" buttons play ads. Ad distributors are the
+   * exception (owner, 2026-12-02): inside a GameMonetize upload this plays
+   * the wrapper's ad (WrapperAds.ts). Callers await it and call it only
+   * outside a running match. Resolves at once wherever no ad plays.
    */
-  requestMidgameAd: async (): Promise<void> => {},
+  requestMidgameAd: async (): Promise<void> => {
+    if (active() !== null) return;
+    await requestWrapperAd();
+  },
   /** A rewarded ad the player chose to watch (CrazyGames only). */
   requestRewardedAd: async (
     cb: { onStart?: () => void } = {},

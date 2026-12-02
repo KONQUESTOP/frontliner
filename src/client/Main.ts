@@ -112,6 +112,7 @@ import { showInGameAlert, showInGameConfirm } from "./InGameModal";
 import type { JoinLobbyModal } from "./JoinLobbyModal";
 import { syncPortalRoom } from "./PortalRoom";
 import { installPortalSettings } from "./PortalSettings";
+import { installWrapperAds } from "./WrapperAds";
 // The LangSelector class is used as a type; retain this for registration.
 // oxlint-disable-next-line import/no-duplicates -- Required custom-element registration.
 import "./LangSelector";
@@ -1322,6 +1323,9 @@ class Client {
     } else {
       void this.handleUrl();
     }
+
+    // Inside a GameMonetize upload: mute while the wrapper's ads play.
+    installWrapperAds();
 
     // CrazyGames: a friend's invite accepted while the game is open joins
     // without a reload; the portal's chat / mute settings are followed.

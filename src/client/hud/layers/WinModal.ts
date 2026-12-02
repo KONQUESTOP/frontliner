@@ -342,7 +342,7 @@ export class WinModal extends LitElement implements Controller {
             ${this.actionButton(
               "quiet",
               translateText("win_modal.exit"),
-              () => this._handleExit(),
+              () => void this._handleExit(),
               "exit",
             )}
             ${this.renderShare()}
@@ -1351,8 +1351,10 @@ export class WinModal extends LitElement implements Controller {
       : { provisional, notIn: confirmed.lifetimeXp };
   }
 
-  private _handleExit() {
+  private async _handleExit() {
     this.hide();
+    // Between matches: the ad distributors' ad, if any (none elsewhere).
+    await gamePortal.requestMidgameAd();
     exitGame();
   }
 

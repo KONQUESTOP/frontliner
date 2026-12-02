@@ -1,9 +1,11 @@
-// Frontliner framed by an upload site that is not a game portal: itch.io and
-// Newgrounds host a small wrapper page (dist-portal/index.html, built by
-// scripts/frontliner/buildPortalZip.ts) whose iframe loads
-// https://playfrontliner.com/?ref=itch (or ?ref=newgrounds). These sites have
-// no SDK, own no accounts and set no link rules, so the game must not take
-// them for CrazyGames (whose SDK check claims any iframe it can't identify).
+// Frontliner framed by an upload site that is not a game portal: itch.io,
+// Newgrounds and GameMonetize host a small wrapper page (dist-portal/
+// index.html, built by scripts/frontliner/buildPortalZip.ts) whose iframe
+// loads https://playfrontliner.com/?ref=itch (or ?ref=newgrounds,
+// ?ref=gamemonetize). These sites own no accounts and allow links to our own
+// site, so the game must not take them for CrazyGames (whose SDK check claims
+// any iframe it can't identify). GameMonetize's ad SDK lives in its wrapper,
+// not in our page: WrapperAds.ts asks the wrapper for an ad between matches.
 //
 // Our own sign-in can't work in such a frame: Discord and Google refuse to
 // render inside iframes, and the session cookie would be a third-party cookie
@@ -12,13 +14,15 @@
 // index.html repeats this check (window.__onOpenWebFrame) to keep the
 // CrazyGames SDK out; keep the two in step.
 
-export type OpenWebFrameSite = "itch" | "newgrounds";
+export type OpenWebFrameSite = "itch" | "newgrounds" | "gamemonetize";
 
 const SESSION_KEY = "openWebFrame";
 
 const SITE_HOSTS: Record<OpenWebFrameSite, RegExp> = {
   itch: /(^|\.)(itch\.io|itch\.zone)$/,
   newgrounds: /(^|\.)(newgrounds\.com|ngfiles\.com|ungrounded\.net)$/,
+  // Uploads play from html5.gamemonetize.co; partner sites frame that page.
+  gamemonetize: /(^|\.)gamemonetize\.(com|co)$/,
 };
 
 function siteOfUrl(url: string): OpenWebFrameSite | null {
@@ -35,7 +39,9 @@ function siteOfUrl(url: string): OpenWebFrameSite | null {
 }
 
 function siteOfRef(ref: string | null): OpenWebFrameSite | null {
-  return ref === "itch" || ref === "newgrounds" ? ref : null;
+  return ref === "itch" || ref === "newgrounds" || ref === "gamemonetize"
+    ? ref
+    : null;
 }
 
 export interface FrameContext {
@@ -75,7 +81,7 @@ export function openWebFrameSiteOf(ctx: FrameContext): OpenWebFrameSite | null {
 
 let cached: OpenWebFrameSite | null | undefined;
 
-/** The upload site (itch.io, Newgrounds) framing this page, or null. */
+/** The upload site (itch.io, Newgrounds, GameMonetize) framing us, or null. */
 export function openWebFrameSite(): OpenWebFrameSite | null {
   if (cached !== undefined) return cached;
   if (typeof window === "undefined") return null;

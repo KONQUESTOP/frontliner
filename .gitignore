@@ -58,3 +58,6 @@ scripts/frontliner/bots/.state/
 # itch.io / Newgrounds upload package (scripts/frontliner/buildPortalZip.ts)
 dist-portal/
 frontliner-web.zip
+# GameMonetize upload package (buildPortalZip.ts --site gamemonetize)
+dist-portal-gamemonetize/
+frontliner-gamemonetize.zip

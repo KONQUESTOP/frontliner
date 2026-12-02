@@ -290,20 +290,27 @@
           ? Array.prototype.some.call(ancestors, isViverseUrl)
           : isViverseUrl(document.referrer);
       })();
-      // Not inside an itch.io / Newgrounds upload either (our wrapper loads
-      // us with ?ref=itch or ?ref=newgrounds). Same check as
+      // Not inside an itch.io / Newgrounds / GameMonetize upload either (our
+      // wrapper loads us with ?ref=itch, ?ref=newgrounds or
+      // ?ref=gamemonetize). Same check as
       // OpenWebFrame.openWebFrameSite(), which keeps the answer in
       // sessionStorage for in-frame navigations.
       window.__onOpenWebFrame = (function () {
         if (window.self === window.top) return false;
         try {
           var kept = sessionStorage.getItem("openWebFrame");
-          if (kept === "itch" || kept === "newgrounds") return true;
+          if (
+            kept === "itch" ||
+            kept === "newgrounds" ||
+            kept === "gamemonetize"
+          )
+            return true;
         } catch (e) {}
         var ref = new URLSearchParams(location.search).get("ref");
-        if (ref === "itch" || ref === "newgrounds") return true;
+        if (ref === "itch" || ref === "newgrounds" || ref === "gamemonetize")
+          return true;
         var siteHost =
-          /(^|\.)(itch\.io|itch\.zone|newgrounds\.com|ngfiles\.com|ungrounded\.net)$/;
+          /(^|\.)(itch\.io|itch\.zone|newgrounds\.com|ngfiles\.com|ungrounded\.net|gamemonetize\.com|gamemonetize\.co)$/;
         function isSiteUrl(url) {
           try {
             return siteHost.test(new URL(url).hostname);
@@ -316,7 +323,7 @@
           ? Array.prototype.some.call(ancestors, isSiteUrl)
           : isSiteUrl(document.referrer);
       })();
-      // Inside a frame that isn't Poki, VIVERSE, itch.io or Newgrounds: load
+      // Inside a frame that isn't Poki, VIVERSE or an upload site: load
       // the CrazyGames SDK (CrazyGamesSDK.ts waits for it). On the open web
       // it never loads, so the site works exactly as before.
       if (

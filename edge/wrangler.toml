@@ -42,10 +42,11 @@ routes = [
 directory = "../static-edge"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-# "/" and "/index.html" run the Worker only so a visit on the old
-# workers.dev host can be redirected to the custom domain (src/env.ts
-# canonicalRedirect); they are then served from the assets as before.
-run_worker_first = ["/papi/*", "/api/*", "/w0", "/w0/*", "/lobbies", "/", "/index.html"]
+# Page loads ("/", "/index.html", "/game/*") run the Worker so a visit on
+# the old workers.dev host can be redirected to the custom domain (src/env.ts
+# canonicalRedirect) and so GameMonetize's partner sites may frame the game
+# (src/embedFraming.ts); they are then served from the assets as before.
+run_worker_first = ["/papi/*", "/api/*", "/w0", "/w0/*", "/lobbies", "/", "/index.html", "/game/*"]
 
 # Per-IP request limit checked first in src/index.ts fetch() for every path
 # that runs the Worker (audit #12). Key: the IPv4 address or the IPv6 /56.

@@ -4,6 +4,7 @@
 
 import { ApiErrorCode } from "@openfront/shared/FrontlinerApiSchemas";
 import { runCron } from "./cron";
+import { withEmbedFraming } from "./embedFraming";
 import { canonicalRedirect, type Env } from "./env";
 import { clientIp, error, ipLimitKey, json, Router } from "./http";
 import { register as admin } from "./routes/admin";
@@ -97,11 +98,12 @@ export default {
     const res = await router.handle(req, env, ctx);
     if (res !== null) return res;
     if (isWorkerPath(url.pathname)) return error(404, "not_found");
-    // Page paths reach the Worker only for the canonical-host redirect
-    // (run_worker_first "/" and "/index.html"); serve them as assets.
-    // Only reached for paths outside run_worker_first (e.g. wrangler dev
+    // Page paths reach the Worker for the canonical-host redirect and for
+    // framing by GameMonetize's partner sites (run_worker_first "/",
+    // "/index.html", "/game/*"; embedFraming.ts); serve them as assets.
+    // Also reached for paths outside run_worker_first (e.g. wrangler dev
     // without an assets match): hand over to the static assets.
-    return env.ASSETS.fetch(req);
+    return withEmbedFraming(req, await env.ASSETS.fetch(req));
   },
 
   async scheduled(
