@@ -10,6 +10,7 @@ import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { ClientEnv } from "src/client/ClientEnv";
 import { getDesktopSessionState } from "./Auth";
+import { bootcampDone } from "./BootCampFlags";
 import type { DetailedGameViewModal } from "./components/DetailedGameViewModal";
 import {
   canJoinTrustedLobby,
@@ -97,7 +98,10 @@ const ICON_LOCK = html`<svg viewBox="0 0 20 20" aria-hidden="true">
   />
 </svg>`;
 
-/** The Tutorial link shows in the quiet row until the player has played this many games. */
+/**
+ * The Boot Camp chip by PLAY SOLO shows until the player has played this many
+ * games, or has finished Boot Camp (Help keeps "Replay Boot Camp" for later).
+ */
 const TUTORIAL_CARD_MAX_GAMES = 5;
 
 /** A mode view's lead lobby card (the one counting down): grows with the viewport. */
@@ -1127,19 +1131,36 @@ export class GameModeSelector extends LitElement {
             <span class="scene-play-mode">${translateText(info.titleKey)}</span>
           </span>
         </button>
-        <button
-          class="scene-solo-btn"
-          @click=${this.openSinglePlayerModal}
-          ?disabled=${!this.inputValid || this.inLobby}
-          data-home-solo
-        >
-          <span class="scene-solo-label"
-            >${translateText("home.play_solo")}</span
+        <div class="scene-solo-wrap">
+          <button
+            class="scene-solo-btn"
+            @click=${this.openSinglePlayerModal}
+            ?disabled=${!this.inputValid || this.inLobby}
+            data-home-solo
           >
-          <span class="scene-solo-sub"
-            >${translateText("home.play_solo_sub")}</span
-          >
-        </button>
+            <span class="scene-solo-label"
+              >${translateText("home.play_solo")}</span
+            >
+            <span class="scene-solo-sub"
+              >${translateText("home.play_solo_sub")}</span
+            >
+          </button>
+          ${
+            // A badge on PLAY SOLO's top edge rather than a row of its own,
+            // so the cluster is no taller in a short portal frame.
+            this.showBootCampChip()
+              ? html`<button
+                  class="scene-bootcamp-chip"
+                  @click=${this.startTutorial}
+                  ?disabled=${!this.inputValid || this.inLobby}
+                  data-home-bootcamp
+                >
+                  <span class="scene-bootcamp-dot" aria-hidden="true"></span>
+                  ${translateText("ftut.chip_home")}
+                </button>`
+              : nothing
+          }
+        </div>
         ${
           target.reason !== undefined
             ? html`<p
@@ -1471,16 +1492,6 @@ export class GameModeSelector extends LitElement {
         gated: true,
         badge: this.hostedLobbyCount(),
       },
-      ...(getGamesPlayed() < TUTORIAL_CARD_MAX_GAMES
-        ? [
-            {
-              label: translateText("main.tutorial"),
-              onClick: this.startTutorial,
-              gated: false,
-              tone: "text-cyber-yellow/80 hover:text-cyber-yellow",
-            },
-          ]
-        : []),
     ];
     const disabled = !this.inputValid || this.inLobby;
     const apiBlocked = shouldBlockMultiplayerAction(
@@ -1609,7 +1620,12 @@ export class GameModeSelector extends LitElement {
     });
   };
 
-  // Handled in Main, which also serves the help page's tutorial button.
+  /** New players only: under TUTORIAL_CARD_MAX_GAMES games, Boot Camp not done. */
+  private showBootCampChip(): boolean {
+    return getGamesPlayed() < TUTORIAL_CARD_MAX_GAMES && !bootcampDone();
+  }
+
+  // Handled in Main, which also serves the help page's Boot Camp button.
   private startTutorial = () => {
     if (this.inLobby) return;
     if (!this.validateUsername()) return;

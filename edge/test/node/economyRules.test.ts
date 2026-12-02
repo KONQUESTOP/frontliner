@@ -36,18 +36,54 @@ import { describe, expect, it } from "vitest";
 const levels = (max: number) => Array.from({ length: max }, (_, i) => i + 1);
 
 describe("crate tickets come only from the pass tracks", () => {
-  it("free: common every 10th level, rare every 25th; premium: two of each", () => {
+  it("free: common every 5th level, rare at 13/25/38/50; premium: two of each", () => {
+    expect(BP_MAX_LEVEL).toBe(50);
     for (const track of PASS_TRACKS) {
       const n = track === "premium" ? 2 : 1;
       for (const level of levels(BP_MAX_LEVEL)) {
         const d = passRewardDelta(track, level);
-        const skinLevel = track === "premium" && level === 100;
-        const rare = level % 25 === 0 && !skinLevel;
-        const common = level % 25 !== 0 && level % 10 === 0;
+        const skinLevel = track === "premium" && level === 50;
+        if (level === 3) expect(d.skin, `${track} 3`).not.toBeNull();
+        const rareLevel = [13, 25, 38, 50].includes(level);
+        const rare = rareLevel && !skinLevel;
+        const common = !rareLevel && level % 5 === 0;
         expect(d.rare, `${track} ${level}`).toBe(rare ? n : 0);
         expect(d.common, `${track} ${level}`).toBe(common ? n : 0);
       }
     }
+  });
+
+  it("a 50-level season pays the tickets and Plutonium the 100-level one did, and a common skin at level 3", () => {
+    const totals = (track: "free" | "premium") => {
+      const t = { caps: 0, common: 0, rare: 0, plutonium: 0, skins: 0 };
+      for (const level of levels(BP_MAX_LEVEL)) {
+        const d = passRewardDelta(track, level);
+        t.caps += d.caps;
+        t.common += d.common;
+        t.rare += d.rare;
+        t.plutonium += d.plutonium;
+        if (d.skin) t.skins++;
+      }
+      return t;
+    };
+    // Was 4,400 / 13,200 CAPS over 100 levels (4,408 / 13,224 over 50);
+    // level 3 now pays a common skin instead of its 116 / 348 CAPS.
+    expect(totals("free")).toEqual({
+      caps: 4292,
+      common: 8,
+      rare: 4,
+      plutonium: 50,
+      skins: 1,
+    });
+    expect(totals("premium")).toEqual({
+      caps: 12876,
+      common: 16,
+      rare: 6,
+      plutonium: 400,
+      skins: 2,
+    });
+    // Past the last level nothing is paid.
+    expect(passPlutonium("premium", BP_MAX_LEVEL + 1)).toBe(0);
   });
 
   it("the ranked track never pays a ticket", () => {
@@ -63,7 +99,7 @@ describe("Plutonium (earn-only)", () => {
     const paying = levels(BP_MAX_LEVEL).filter(
       (l) => passPlutonium("free", l) > 0,
     );
-    expect(paying).toEqual([5, 15, 35, 45, 55, 65, 85, 95]);
+    expect(paying).toEqual([2, 8, 18, 23, 28, 33, 43, 48]);
     for (const l of paying) {
       expect(passPlutonium("free", l)).toBeGreaterThanOrEqual(5);
       expect(passPlutonium("free", l)).toBeLessThanOrEqual(10);
@@ -97,7 +133,7 @@ describe("Plutonium (earn-only)", () => {
       }
     }
     expect(passPlutonium("free", 0)).toBe(0);
-    expect(passPlutonium("free", 101)).toBe(0);
+    expect(passPlutonium("free", BP_MAX_LEVEL + 1)).toBe(0);
   });
 
   it("ranked pays 25 every 25 levels, 100 over the track", () => {

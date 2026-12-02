@@ -34,6 +34,7 @@ import {
   savedGameIdFrom,
 } from "./components/SavedGamesPanel";
 import { getPlayerCosmetics, prewarmCosmetics } from "./Cosmetics";
+import { markFieldGuideTips } from "./FieldGuideMode";
 import { gamePortal } from "./GamePortal";
 import { GameStartingModal } from "./GameStartingModal";
 import { showInGameAlert } from "./InGameModal";
@@ -138,6 +139,17 @@ const TUTORIAL_DISABLED_UNITS: UnitType[] = [
   UnitType.HydrogenBomb,
   UnitType.MIRV,
 ];
+
+/**
+ * The Quick Skirmish (startQuickSkirmish): Italia is the smallest listed map
+ * (680x636 at Compact size), with coasts for the boat tip. 8 tribes plus 2
+ * nations keeps it at 11 players or fewer.
+ */
+const QUICK_SKIRMISH_MAP = GameMapType.Italia;
+const QUICK_SKIRMISH_BOTS = 8;
+const QUICK_SKIRMISH_NATIONS = 2;
+/** 30 s (the default is 5 s), as the playlist's protected lobbies use. */
+const QUICK_SKIRMISH_SPAWN_IMMUNITY_TICKS = 30 * 10;
 
 const DEFAULT_OPTIONS = {
   selectedMap: GameMapType.World,
@@ -744,7 +756,7 @@ export class SinglePlayerModal extends BaseModal {
   }
 
   /**
-   * Starts the onboarding tutorial (docs/OnboardingTutorial.md) without
+   * Starts Boot Camp (docs/BootCamp.md) without
    * opening the modal: the Tutorial map, with OnboardingOverlay guiding the
    * player through spawning, attacking and boats.
    */
@@ -810,6 +822,57 @@ export class SinglePlayerModal extends BaseModal {
     await this.loadNationCount();
     new UserSettings().setTutorialDismissed(false);
     await this.startGame();
+  }
+
+  /**
+   * The Quick Skirmish (docs/BootCamp.md): Boot Camp's "Play a quick match",
+   * and where a portal player who skips Boot Camp lands. A short, easy game
+   * on a small listed map without opening the modal: Compact size, Easy,
+   * QUICK_SKIRMISH_BOTS tribes and QUICK_SKIRMISH_NATIONS nations, a longer
+   * spawn immunity, and the Field Guide in tips mode (a few first-time
+   * one-liners) instead of the 22-step panel.
+   */
+  public async startQuickSkirmish(): Promise<void> {
+    // The modal never opens on this path, so onOpen's prewarm never runs.
+    void prewarmCosmetics();
+    if (this.starting) return;
+    await this.launch(async ({ resolvedName, cosmetics }, usernameInput) => {
+      const gameID = generateSingleplayerGameID();
+      // Only this game: a later solo game gets the normal guide.
+      markFieldGuideTips(gameID);
+      return {
+        gameID,
+        gameStartInfo: {
+          gameID,
+          players: [
+            {
+              clientID: generateID(),
+              username: resolvedName.name,
+              clanTag: usernameInput?.getClanTag() ?? null,
+              cosmetics,
+            },
+          ],
+          config: {
+            gameMap: QUICK_SKIRMISH_MAP,
+            gameMapSize: GameMapSize.Compact,
+            gameType: GameType.Singleplayer,
+            gameMode: GameMode.FFA,
+            difficulty: Difficulty.Easy,
+            bots: QUICK_SKIRMISH_BOTS,
+            nations: QUICK_SKIRMISH_NATIONS,
+            infiniteGold: false,
+            donateGold: false,
+            donateTroops: false,
+            infiniteTroops: false,
+            instantBuild: false,
+            randomSpawn: false,
+            spawnImmunityDuration: QUICK_SKIRMISH_SPAWN_IMMUNITY_TICKS,
+          },
+          lobbyCreatedAt: Date.now(),
+        },
+        source: "singleplayer",
+      };
+    });
   }
 
   // Reset all transient form state to ensure clean slate

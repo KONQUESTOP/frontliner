@@ -9,11 +9,12 @@
 // src/client/battlepass/Skins.ts, keyed by the same ids.
 //
 // Where skins come from (FrontlinerRewards.ts, enforced by the edge):
-//   common     common crates, the ranked track every 10 levels, the store
+//   common     common crates, the ranked track every 10 levels, the store,
+//              pass level 3 on each track (PASS_COMMON_SKINS)
 //   rare       rare crates, the store
 //   epic       ONLY the ranked track's level 100 reward, the common crate's
 //              1% bonus roll, or the store (Plutonium)
-//   legendary  ONLY the Frontliner Pass (premium) level 100 reward, the rare
+//   legendary  ONLY the Frontliner Pass (premium) level 50 reward, the rare
 //              crate's 1% bonus roll, or the store (Plutonium)
 // A common crate never drops the legendary; a rare crate never the epic.
 //
@@ -50,7 +51,7 @@ export interface CatalogSkin {
 }
 
 /**
- * The one legendary skin (Molten Core): the Frontliner Pass level 100 reward
+ * The one legendary skin (Molten Core): the Frontliner Pass level 50 reward
  * and the rare crate's 1% bonus roll. Its id predates the tier swap (it was
  * the epic); ids are permanent, so it keeps it.
  */
@@ -194,7 +195,8 @@ export const SEASON_1: SeasonDef = {
   id: 1,
   startsAt: SEASON_1_START,
   endsAt: SEASON_1_START + 90 * DAY_MS,
-  maxLevel: 100,
+  // FrontlinerRewards.BP_MAX_LEVEL (100 until 2026-12-02: migration 0024).
+  maxLevel: 50,
   xpPerLevel: 1000,
   premiumPriceCaps: null,
 };

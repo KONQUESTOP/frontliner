@@ -2,8 +2,9 @@ import { assetUrl } from "@openfront/shared/AssetUrls";
 import { html } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { textDirection, translateText } from "../client/Utils";
-import { BaseModal } from "./components/BaseModal";
+import { bootcampDone } from "./BootCampFlags";
 import "./components/Difficulties";
+import { BaseModal } from "./components/BaseModal";
 import { pageHead } from "./components/page/PageKit";
 import { KeyboardLayoutController } from "./KeyboardLayout";
 import { KEYBOARD_DETECTED_EVENT, Platform } from "./Platform";
@@ -121,7 +122,8 @@ export class HelpModal extends BaseModal {
           [&_td:nth-child(2)]:[unicode-bidi:plaintext]
           [&_td:nth-child(3)]:[unicode-bidi:plaintext]"
       >
-          <!-- In-game tutorial: starts a default solo game with the guide on -->
+          <!-- Boot Camp: the 2-minute tutorial (docs/BootCamp.md); after it's
+               done the button replays it -->
           <section
             class="pg-panel flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 px-5 py-4 mb-8"
           >
@@ -138,7 +140,11 @@ export class HelpModal extends BaseModal {
               @click=${() =>
                 document.dispatchEvent(new CustomEvent("start-tutorial"))}
             >
-              ${translateText("help_modal.in_game_tutorial_start")}
+              ${translateText(
+                bootcampDone()
+                  ? "help_modal.in_game_tutorial_replay"
+                  : "help_modal.in_game_tutorial_start",
+              )}
             </button>
           </section>
 

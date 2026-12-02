@@ -87,24 +87,6 @@ export class DesktopNavBar extends LitElement {
               id="game-version"
               class="l-header__highlightText navhud-version text-center"
             ></div>
-            <!-- Required copyright notice (AGPL §7), kept small. -->
-            <div
-              class="text-[10px] leading-tight text-white/55 whitespace-nowrap"
-              data-i18n="main.copyright"
-            ></div>
-            <!-- AGPL §13 source offer: players can get this game's source. -->
-            <a
-              href="https://github.com/KONQUESTOP/frontliner"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="navhud-src text-[10px] leading-tight text-white/55 hover:text-white/85 underline no-game-portal"
-              data-i18n="main.source_code"
-            ></a>
-            <!-- Inside CrazyGames: the same offer as text, no outbound link. -->
-            <span
-              class="navhud-src text-[10px] leading-tight text-white/55 game-portal-only select-text"
-              data-i18n="main.source_code_portal"
-            ></span>
           </div>
         </div>
         <!-- Tab strip: the page links. -->

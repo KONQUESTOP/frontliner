@@ -27,6 +27,7 @@ import { UIState } from "../../UIState";
 import { UserSettings } from "../../UserSettings";
 import { resolveKeybindLabel, translateText } from "../../Utils";
 import { GameView } from "../../view";
+import { BootCampHud, BootCampHudEvent } from "../BootCampEvents";
 import { TutorialHighlight, TutorialHighlightEvent } from "../Tutorial";
 
 /** Why a unit can or cannot be picked: no gold for it, or something it needs is missing. */
@@ -144,6 +145,8 @@ export class UnitDisplay extends LitElement implements Controller {
   // render, since the tooltip cannot be measured before it exists.
   private _tooltipCenter: number | null = null;
   private tutorialHighlight: PlayerBuildableUnitType | null = null;
+  /** Boot Camp's HUD locks: the bar's visibility, dimmed slots; null outside it. */
+  private bootCamp: BootCampHud | null = null;
   // Whether the build bar has actions hidden off either edge. The fade on that
   // edge tells the player there is more to scroll to.
   private moreActionsStart = false;
@@ -173,6 +176,7 @@ export class UnitDisplay extends LitElement implements Controller {
     this.keybinds = userSettings.parsedUserKeybinds();
 
     this.tutorialMode = config.gameConfig().tutorial ?? false;
+    this.bootCamp = null;
     // The bar is hidden on small screens, where the radial menu builds, but
     // the onboarding tutorial fires its atom bomb from here on every screen.
     if (this.tutorialMode) this.classList.remove("hidden");
@@ -198,6 +202,10 @@ export class UnitDisplay extends LitElement implements Controller {
     };
     this.eventBus.on(TutorialHighlightEvent, (e) => {
       this.tutorialHighlight = (e.target && highlightUnits[e.target]) ?? null;
+      this.requestUpdate();
+    });
+    this.eventBus.on(BootCampHudEvent, (e) => {
+      this.bootCamp = e.hud;
       this.requestUpdate();
     });
     this.requestUpdate();
@@ -685,6 +693,8 @@ export class UnitDisplay extends LitElement implements Controller {
     ) {
       return null;
     }
+    // Boot Camp unlocks the build bar on its launch step.
+    if (this.bootCamp !== null && !this.bootCamp.buildBar) return null;
     const needs = this.buildNeeds();
     // A row in the bottom panel: below the control panel from lg up, above
     // it on landscape phones (index.html orders it), spread over the panel's
@@ -818,6 +828,10 @@ export class UnitDisplay extends LitElement implements Controller {
     const state = this.buildState(unitType, needs);
     const name = translateText("unit_type." + structureKey);
     const highlighted = this.tutorialHighlight === unitType;
+    // Boot Camp's launch step: every slot but the atom bomb is dimmed and
+    // inert, and the atom bomb's hotkey badge is hidden.
+    const bootCampDim = this.bootCamp?.dimBuild === true;
+    const dimmed = bootCampDim && !highlighted;
     // The label stands in for what the tile holds, so the count goes in it.
     const label = [
       name,
@@ -831,7 +845,9 @@ export class UnitDisplay extends LitElement implements Controller {
 
     return html`
       <div
-        class="flex flex-col items-center relative"
+        class="flex flex-col items-center relative ${
+          dimmed ? "pointer-events-none opacity-25 grayscale" : ""
+        }"
         data-unit=${structureKey}
         @mouseenter=${(event: MouseEvent) => {
           const item = event.currentTarget as HTMLElement;
@@ -854,7 +870,9 @@ export class UnitDisplay extends LitElement implements Controller {
       >
         <div
           class="${TILE} ${TILE_SELECTION[selected ? "selected" : "idle"]} ${
-            highlighted ? "tutorial-highlight" : ""
+            // Boot Camp outlines the icon itself: the tile's gold glow
+            // would stretch across a phone's whole bar.
+            highlighted && this.bootCamp === null ? "tutorial-highlight" : ""
           }"
           role="button"
           aria-label=${label}
@@ -869,7 +887,7 @@ export class UnitDisplay extends LitElement implements Controller {
             this.onUnitPointerLeave(event)}
         >
           ${
-            hotkey
+            hotkey && !bootCampDim
               ? html`<div class="unit-display-hotkey ${HOTKEY}">
                   ${displayHotkey}
                 </div>`

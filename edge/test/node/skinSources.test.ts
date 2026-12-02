@@ -1,6 +1,7 @@
-// Every way to earn a skin, enumerated: epic skins come ONLY from the ranked
+// Every way to earn a skin, enumerated: commons from crates, the ranked track
+// and pass level 3 (one per track), epic skins ONLY from the ranked
 // track's level 100 or a COMMON crate's 1% bonus band, legendary skins ONLY
-// from the Frontliner Pass (premium) level 100 reward or a RARE crate's 1%
+// from the Frontliner Pass (premium) level 50 reward or a RARE crate's 1%
 // bonus band, and crates otherwise drop only their own rarity. (The daily
 // store sells skins too: storeRotation.test.ts.) Also checks every catalog
 // skin has its territory texture (1024x1024 RGBA PNG, as SkinAtlasArray
@@ -42,6 +43,8 @@ import {
   BONUS_PPM,
   BP_MAX_LEVEL,
   NOTHING_PPM,
+  PASS_COMMON_SKIN_LEVEL,
+  PASS_COMMON_SKINS,
   PASS_LEGENDARY_LEVEL,
   PASS_TRACKS,
   passPlutonium,
@@ -128,7 +131,7 @@ describe("skin sources", () => {
     expect(EPIC_SKIN_ID).toBe("sovereign_aurum");
   });
 
-  it("legendary skins come only from Frontliner Pass level 100 or the rare crate's 1% roll", () => {
+  it("legendary skins come only from Frontliner Pass level 50 or the rare crate's 1% roll", () => {
     expect(sourcesOf("legendary").sort()).toEqual(
       [`pass:premium:${PASS_LEGENDARY_LEVEL}`, "crate:rare:bonus-band"].sort(),
     );
@@ -145,6 +148,7 @@ describe("skin sources", () => {
       plutonium: 0,
     });
     expect(PASS_LEGENDARY_LEVEL).toBe(BP_MAX_LEVEL);
+    expect(PASS_LEGENDARY_LEVEL).toBe(50);
   });
 
   it("a common crate never gives the legendary, a rare crate never the epic", () => {
@@ -156,11 +160,38 @@ describe("skin sources", () => {
       expect(rarityOf(s.skinId), s.source).not.toBe("epic");
   });
 
-  it("the free pass never pays a skin; premium only at level 100", () => {
+  it("the passes pay a common skin at level 3 on each track, and premium the legendary at 50", () => {
     const pass = sources.filter((s) => s.source.startsWith("pass:"));
-    expect(pass.map((s) => s.source)).toEqual([
-      `pass:premium:${PASS_LEGENDARY_LEVEL}`,
+    expect(pass).toEqual([
+      { source: `pass:free:${PASS_COMMON_SKIN_LEVEL}`, skinId: "field_olive" },
+      {
+        source: `pass:premium:${PASS_COMMON_SKIN_LEVEL}`,
+        skinId: "desert_ops",
+      },
+      {
+        source: `pass:premium:${PASS_LEGENDARY_LEVEL}`,
+        skinId: LEGENDARY_SKIN_ID,
+      },
     ]);
+    expect(PASS_COMMON_SKIN_LEVEL).toBe(3);
+    for (const track of PASS_TRACKS) {
+      const id = PASS_COMMON_SKINS[track];
+      const skin = catalogSkin(id)!;
+      // A crate common (not ranked-only, not exclusive): the level pays no
+      // CAPS or Plutonium of its own.
+      expect(skin.rarity, id).toBe("common");
+      expect(skin.rankedOnly, id).toBe(false);
+      expect(skin.exclusive, id).toBe(false);
+      expect(cratePoolSkins("common").map((s) => s.id)).toContain(id);
+      expect(passRewardDelta(track, PASS_COMMON_SKIN_LEVEL)).toEqual({
+        caps: 0,
+        common: 0,
+        rare: 0,
+        plutonium: 0,
+        skin: id,
+      });
+    }
+    expect(PASS_COMMON_SKINS.free).not.toBe(PASS_COMMON_SKINS.premium);
   });
 
   it("crate pools hold only their own rarity, never epic or legendary", () => {
@@ -245,7 +276,7 @@ describe("catalog size", () => {
 
 describe("prototype flags, crowns and effects", () => {
   const none = { passLevel: 0, passPremium: false, rankedLevel: 0 };
-  const max = { passLevel: 100, passPremium: true, rankedLevel: 100 };
+  const max = { passLevel: 50, passPremium: true, rankedLevel: 100 };
 
   it("has 6 flags, 5 crowns and 6 effects with art on disk", () => {
     expect(extrasOfKind("flag")).toHaveLength(6);
@@ -276,7 +307,7 @@ describe("prototype flags, crowns and effects", () => {
       else if (e.rarity === "epic")
         expect(s, e.id).toEqual({ type: "ranked", level: 100 });
       if (e.rarity === "legendary")
-        expect(s, e.id).toEqual({ type: "pass", level: 100, premium: true });
+        expect(s, e.id).toEqual({ type: "pass", level: 50, premium: true });
     }
   });
 
@@ -291,11 +322,11 @@ describe("prototype flags, crowns and effects", () => {
       ).map(extraFlare),
     );
     const sovereign = FRONTLINER_EXTRAS.find((e) => e.id === "flag_sovereign")!;
-    // The legendary needs the premium pass at level 100.
+    // The legendary needs the premium pass at level 50.
     expect(extraUnlocked(sovereign, { ...max, passPremium: false })).toBe(
       false,
     );
-    expect(extraUnlocked(sovereign, { ...max, passLevel: 99 })).toBe(false);
+    expect(extraUnlocked(sovereign, { ...max, passLevel: 49 })).toBe(false);
   });
 
   it("gives the Beta crown only with the exclusive beta skin", () => {
@@ -317,26 +348,26 @@ describe("prototype flags, crowns and effects", () => {
     expect(skinFlare(BETA_SKIN_ID)).toBe("skin:beta_tester");
   });
 
-  it("puts bomb effects on both passes, the legendary at Frontliner 100", () => {
+  it("puts bomb effects on both passes, the legendary at Frontliner 50", () => {
     const sources = Object.fromEntries(
       extrasOfKind("effect").map((e) => [e.id, [e.rarity, e.source]]),
     );
     expect(sources).toEqual({
       effect_spark: ["common", { type: "free" }],
-      effect_shockwave: ["common", { type: "pass", level: 17, premium: false }],
-      effect_comet: ["rare", { type: "pass", level: 33, premium: false }],
-      effect_fallout: ["rare", { type: "pass", level: 43, premium: true }],
-      effect_nova: ["epic", { type: "pass", level: 67, premium: true }],
+      effect_shockwave: ["common", { type: "pass", level: 5, premium: false }],
+      effect_comet: ["rare", { type: "pass", level: 17, premium: false }],
+      effect_fallout: ["rare", { type: "pass", level: 21, premium: true }],
+      effect_nova: ["epic", { type: "pass", level: 31, premium: true }],
       effect_stellar_core: [
         "legendary",
-        { type: "pass", level: 100, premium: true },
+        { type: "pass", level: 50, premium: true },
       ],
     });
     // Every effect is obtainable: none is "Coming soon" any more.
     for (const e of extrasOfKind("effect"))
       expect(e.source.type, e.id).not.toBe("soon");
     // The Free Pass alone unlocks the free-track effects, not the premium ones.
-    const freeMax = { passLevel: 100, passPremium: false, rankedLevel: 0 };
+    const freeMax = { passLevel: 50, passPremium: false, rankedLevel: 0 };
     expect(
       ownedExtraFlares(freeMax).filter((f) => f.startsWith("effect:")),
     ).toEqual([
@@ -344,14 +375,18 @@ describe("prototype flags, crowns and effects", () => {
       "effect:effect_shockwave",
       "effect:effect_comet",
     ]);
-    // Pass levels: on CAPS levels only (no ticket, no Plutonium), one item
-    // per level and track, except the level 100 legendaries.
+    // Pass levels: on CAPS levels, except Shockwave on Free 5 (a common
+    // ticket level: effects from level 5, owner's rule 2026-12-02); never on
+    // a Plutonium or skin level; one item per level and track, except the
+    // level 50 legendaries.
     const seen = new Set<string>();
     for (const e of FRONTLINER_EXTRAS) {
       const s = e.source;
-      if (s.type !== "pass" || e.kind !== "effect" || s.level === 100) continue;
+      if (s.type !== "pass" || e.kind !== "effect" || s.level === 50) continue;
       const track = s.premium ? "premium" : "free";
-      expect(passReward(track, s.level).type, e.id).toBe("caps");
+      expect(passReward(track, s.level).type, e.id).toBe(
+        s.level === 5 ? "ticket" : "caps",
+      );
       expect(passPlutonium(track, s.level), e.id).toBe(0);
       const key = `${track}:${s.level}`;
       expect(seen.has(key), e.id).toBe(false);

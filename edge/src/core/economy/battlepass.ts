@@ -9,6 +9,7 @@ import type {
 import { ApiErrorCode } from "@openfront/shared/FrontlinerApiSchemas";
 import {
   BP_DAILY_XP_CAP,
+  duplicateRefund,
   levelForXp,
   PASS_LEGENDARY_LEVEL,
   PASS_TRACKS,
@@ -89,7 +90,11 @@ interface ClaimItem {
   caps: number;
   common: number;
   rare: number;
-  /** The skin this level grants (the premium level 100 legendary), or null. */
+  /**
+   * The skin this level grants (a level 3 common, the premium level 50
+   * legendary), or null. A skin level's `caps` is 0, or the duplicate refund
+   * when a level 3 common is already owned.
+   */
   skin: string | null;
   /**
    * Plutonium paid instead of the skin's value when the caller already owns
@@ -140,9 +145,12 @@ function plutoniumLevels(
  * yet, so levels claimed before Plutonium existed are paid too (migration
  * 0013 back-paid those at deploy; this catches any claimed in between).
  *
- * The level 100 skin, when already owned (bought in the store or pulled from
+ * The level 50 skin, when already owned (bought in the store or pulled from
  * a crate), still lands as a duplicate and also pays its store price in
- * Plutonium (`granted.duplicates`).
+ * Plutonium (`granted.duplicates`). A level 3 common skin, when already
+ * owned, lands as a duplicate too (count + 1) and pays the crate duplicate
+ * refund in CAPS (duplicateRefund, 25), as a crate dropping an owned common
+ * does (`granted.refunded`).
  */
 export async function claimBattlePass(
   db: D1Database,
@@ -183,12 +191,15 @@ export async function claimBattlePass(
       dup: 0,
     });
   }
-  // The level 100 skin, already owned, pays its duplicate Plutonium. Read
-  // before the batch, as a crate open reads its duplicate.
+  // A skin level whose skin is already owned: the level 50 legendary pays its
+  // duplicate Plutonium, a level 3 common the crate duplicate refund in CAPS
+  // (duplicateRefund, 25; it pays no CAPS of its own, so `caps > 0` on a skin
+  // row marks a refund). Read before the batch, as a crate open reads its
+  // duplicate.
   const capstone = (i: ClaimItem) =>
     i.level === PASS_LEGENDARY_LEVEL && i.skin !== null;
   const skinIds = [
-    ...new Set(items.flatMap((i) => (capstone(i) ? [i.skin!] : []))),
+    ...new Set(items.flatMap((i) => (i.skin !== null ? [i.skin] : []))),
   ];
   if (skinIds.length > 0) {
     const owned = await all<{ skin_id: string }>(
@@ -199,9 +210,11 @@ export async function claimBattlePass(
       JSON.stringify(skinIds),
     );
     const have = new Set(owned.map((o) => o.skin_id));
-    for (const i of items)
-      if (capstone(i) && have.has(i.skin!))
-        i.dup = trackDuplicatePlutonium(i.skin!);
+    for (const i of items) {
+      if (i.skin === null || !have.has(i.skin)) continue;
+      if (capstone(i)) i.dup = trackDuplicatePlutonium(i.skin);
+      else i.caps = duplicateRefund(i.skin);
+    }
   }
 
   const rows = JSON.stringify(items);
@@ -293,6 +306,11 @@ export async function claimBattlePass(
     skin: string | null;
   }[];
   const paid = (results[5].results ?? []) as { plutonium: number }[];
+  // Listed only when a level 3 common was already owned, so the response is
+  // unchanged otherwise.
+  const refunded = credited.flatMap((r) =>
+    r.skin && r.caps > 0 ? [r.skin] : [],
+  );
   return {
     granted: {
       caps: credited.reduce((s, r) => s + r.caps, 0),
@@ -302,6 +320,7 @@ export async function claimBattlePass(
       duplicates: credited.flatMap((r) =>
         r.skin && r.dup > 0 ? [r.skin] : [],
       ),
+      ...(refunded.length > 0 ? { refunded } : {}),
       plutonium:
         credited.reduce((s, r) => s + r.dup, 0) +
         paid.reduce((s, r) => s + r.plutonium, 0),

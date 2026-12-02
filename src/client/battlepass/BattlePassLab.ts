@@ -6,6 +6,9 @@ import {
 } from "@openfront/shared/FrontlinerCosmetics";
 import {
   crateBonusSkin,
+  duplicateRefund,
+  PASS_COMMON_SKIN_LEVEL,
+  PASS_COMMON_SKINS,
   passPlutonium,
   RANKED_COMMON_SKINS,
   trackDuplicatePlutonium,
@@ -20,8 +23,9 @@ import { UserSettings } from "../UserSettings";
 import { battlePassStyles } from "./BattlePassStyles";
 import { CrateKind, crateArt, pedestalArt } from "./CrateArt";
 import "../AdRewardButton";
-import { CrateAudio } from "./CrateAudio";
+import { CrateAudio, preloadCrateSounds } from "./CrateAudio";
 import "./CrateOpening";
+import { attachDragScroll } from "./DragScroll";
 import { battlePassLabAvailable } from "./OpenLab";
 import {
   crateOddsLine,
@@ -192,7 +196,11 @@ export class BattlePassLab extends LitElement {
   @state() private helpOpen = false;
   /** Set by openBattlePassLab: made inside the nav click, for the door cue. */
   introAudioContext: AudioContext | null = null;
+  /** Set by openBattlePassLab: the door cue's file, downloading since the click. */
+  introSoundBytes: Promise<ArrayBuffer | null> | null = null;
   private introAudio: CrateAudio | null = null;
+  /** Claim / level-up cues: made in the first claim click. */
+  private passAudio: CrateAudio | null = null;
   private introTimers: ReturnType<typeof setTimeout>[] = [];
   @query(".caps-chip img") private capsEl!: HTMLElement;
   @query(".track-scroller") private scroller!: HTMLElement;
@@ -203,6 +211,9 @@ export class BattlePassLab extends LitElement {
   private scrolledOnce = false;
   private shownLevel = testState.level;
   private stopDust: (() => void) | null = null;
+  /** The track's drag-to-scroll, and the scroller it is on (re-made per tab). */
+  private dragScrollEl: HTMLElement | null = null;
+  private detachDragScroll: (() => void) | null = null;
 
   connectedCallback() {
     super.connectedCallback();
@@ -211,6 +222,8 @@ export class BattlePassLab extends LitElement {
     document.addEventListener("keydown", this.onKey);
     document.addEventListener("visibilitychange", this.onVisibility);
     window.addEventListener(EFFECTS_TIER_CHANGED_EVENT, this.onEffectsTier);
+    this.addEventListener("pointerdown", this.onLabPointerDown);
+    this.addEventListener("click", this.onLabPointerDown);
     this.onVisibility();
     this.onEffectsTier();
     this.startIntro();
@@ -234,9 +247,16 @@ export class BattlePassLab extends LitElement {
     this.introTimers = [];
     this.introAudio?.dispose();
     this.introAudio = null;
+    this.removeEventListener("pointerdown", this.onLabPointerDown);
+    this.removeEventListener("click", this.onLabPointerDown);
+    this.passAudio?.dispose();
+    this.passAudio = null;
     cancelAnimationFrame(this.countRaf);
     this.stopDust?.();
     this.stopDust = null;
+    this.detachDragScroll?.();
+    this.detachDragScroll = null;
+    this.dragScrollEl = null;
     // Closing the lab mid-opening silences it at once.
     this.opening?.audio.dispose();
   }
@@ -251,15 +271,37 @@ export class BattlePassLab extends LitElement {
   }
 
   protected updated(changed: PropertyValues) {
+    // The track scroller comes and goes with the Pass tab: follow it.
+    const scroller = this.scroller ?? null;
+    if (scroller !== this.dragScrollEl) {
+      this.detachDragScroll?.();
+      this.detachDragScroll = scroller ? attachDragScroll(scroller) : null;
+      this.dragScrollEl = scroller;
+    }
     if (this.tab === "pass" && (!this.scrolledOnce || changed.has("tab"))) {
       this.scrolledOnce = true;
       this.scrollToLevel(testState.level, "instant");
     }
     // A level gained (claims, XP, a sync): the hex badge flashes.
-    if (testState.level > this.shownLevel && !reducedMotion())
-      this.levelFlash++;
+    if (testState.level > this.shownLevel) {
+      if (!reducedMotion()) this.levelFlash++;
+      // Only once a click in the lab has made the context.
+      this.passAudio?.levelUp();
+    }
     this.shownLevel = testState.level;
   }
+
+  /**
+   * The claim / level-up cues' player, made by the first click in the lab
+   * (a user gesture, so its AudioContext may start). Silent when sound is off;
+   * a later click makes the context if sound was turned on since. Also on
+   * click: iOS only lets a context start from the tap's end, not its start.
+   */
+  private onLabPointerDown = () => {
+    this.passAudio ??= new CrateAudio();
+    // Makes the context if sound is on and there is none yet, else resumes.
+    this.passAudio.unlock();
+  };
 
   private onState = () => this.requestUpdate();
 
@@ -279,8 +321,8 @@ export class BattlePassLab extends LitElement {
   /**
    * The opening: the vault doors part (with their cue, if the nav click made
    * an AudioContext), the content slides in, and the doors leave the DOM.
-   * They never take a click. Reduced motion or low effects: a quick fade and
-   * no sound.
+   * They never take a click. Reduced motion or low effects: a quick fade
+   * with a softer, shorter cue (one latch and the lights' hum).
    * A first visit then opens the explainer.
    */
   private startIntro() {
@@ -288,24 +330,27 @@ export class BattlePassLab extends LitElement {
     // Escape skips it. Reduced motion or low effects: a quick fade instead.
     const reduced = reducedMotion() || isLowEffects();
     this.intro = reduced ? "fade" : "doors";
+    // The crate cues download now, so the first opening has them ready.
+    preloadCrateSounds();
     const ctx = this.introAudioContext;
+    const bytes = this.introSoundBytes ?? undefined;
     this.introAudioContext = null;
-    if (ctx && !reduced) {
+    this.introSoundBytes = null;
+    if (ctx) {
       const audio = new CrateAudio();
       audio.adopt(ctx);
       this.introAudio = audio;
+      // The cue's file is laid on the intro's own timeline from this moment.
       const started = performance.now();
-      // The vault-open file follows the doors from the intro's start; a late
-      // start catches up inside the file, or stays silent if too late.
-      const cue = () => audio.vaultOpen(started, false);
+      const cue = () => audio.vaultOpen(started, reduced, bytes);
       if (ctx.state === "running") cue();
       else void ctx.resume().then(cue, () => undefined);
       // Long after the cue's tail: close the context.
-      this.later(3400, () => {
+      this.later(reduced ? 1800 : 3400, () => {
         audio.dispose();
         if (this.introAudio === audio) this.introAudio = null;
       });
-    } else if (ctx) void ctx.close().catch(() => undefined);
+    }
     this.later(reduced ? 0 : VAULT_TIMING.doneAt, () => this.endIntro());
   }
 
@@ -572,9 +617,15 @@ export class BattlePassLab extends LitElement {
               name,
               n: trackDuplicatePlutonium(id).toLocaleString(),
             })
-          : name,
+          : got.refunded.includes(id)
+            ? t("duplicate_refund", {
+                name,
+                caps: duplicateRefund(id).toLocaleString(),
+              })
+            : name,
       );
     }
+    if (got.caps > 0 || parts.length) this.passAudio?.claim();
     if (parts.length) this.showToast(t("claimed", { list: parts.join(" · ") }));
   }
 
@@ -1632,7 +1683,6 @@ export class BattlePassLab extends LitElement {
                   game: xp.perGame,
                   win: xp.perWin,
                   level: xp.perLevel.toLocaleString(),
-                  cap: xp.dailyCap.toLocaleString(),
                 })}
               </p>
             </div>
@@ -1667,9 +1717,12 @@ export class BattlePassLab extends LitElement {
             <div>
               <h4>${t("help_tickets_title")}</h4>
               <p>
-                ${t("help_tickets_body", {
+                ${t("help_tickets_body_levels", {
                   common: firstTicketLevel("free", "common"),
-                  rare: firstTicketLevel("free", "rare"),
+                  rare: passOffer("free")
+                    .milestones.filter((m) => m.crate === "rare")
+                    .map((m) => m.level)
+                    .join(", "),
                 })}
               </p>
             </div>
@@ -1724,6 +1777,10 @@ export class BattlePassLab extends LitElement {
       parts.push(
         t(skin.rarity === "rare" ? "source_rare_crate" : "source_common_crate"),
       );
+    if (PASS_COMMON_SKINS.free === skin.id)
+      parts.push(t("source_free_level", { level: PASS_COMMON_SKIN_LEVEL }));
+    if (PASS_COMMON_SKINS.premium === skin.id)
+      parts.push(t("source_premium_level", { level: PASS_COMMON_SKIN_LEVEL }));
     const rankedIndex = (RANKED_COMMON_SKINS as readonly string[]).indexOf(
       skin.id,
     );
@@ -2188,7 +2245,10 @@ export class BattlePassLab extends LitElement {
  * (OpenLab.ts) for the vault doors' cue; the lab owns and closes it.
  */
 export function openBattlePassLab(
-  opts: { audioContext?: AudioContext | null } = {},
+  opts: {
+    audioContext?: AudioContext | null;
+    vaultSound?: Promise<ArrayBuffer | null> | null;
+  } = {},
 ): void {
   if (document.querySelector("bp-test-lab")) {
     void opts.audioContext?.close().catch(() => undefined);
@@ -2196,6 +2256,7 @@ export function openBattlePassLab(
   }
   const lab = document.createElement("bp-test-lab");
   lab.introAudioContext = opts.audioContext ?? null;
+  lab.introSoundBytes = opts.vaultSound ?? null;
   document.body.appendChild(lab);
 }
 

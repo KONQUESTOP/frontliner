@@ -161,13 +161,23 @@ export const BattlePassClaimResponseSchema = z.object({
     caps: Count,
     commonTickets: Count,
     rareTickets: Count,
-    /** Skins the claim granted (the Frontliner Pass level 100 legendary). */
+    /**
+     * Skins the claim granted (the level 3 commons, the Frontliner Pass level
+     * 50 legendary).
+     */
     skins: z.array(z.string()).optional(),
     /**
-     * Those of `skins` the player already owned: each also paid its store
-     * price in Plutonium (FrontlinerRewards.trackDuplicatePlutonium).
+     * Those of `skins` the player already owned that paid their store price
+     * in Plutonium (FrontlinerRewards.trackDuplicatePlutonium): the level 50
+     * legendary.
      */
     duplicates: z.array(z.string()).optional(),
+    /**
+     * Those of `skins` the player already owned that paid the crate
+     * duplicate refund in CAPS instead (FrontlinerRewards.duplicateRefund,
+     * counted in `caps`): the level 3 commons. Absent from older edges.
+     */
+    refunded: z.array(z.string()).optional(),
     /**
      * Plutonium the claim paid: the claimed levels' (passPlutonium), any
      * earlier claimed level's still owed, and duplicate skins'.
@@ -442,9 +452,10 @@ export const AdminVerificationRevokeSchema = z.object({
 export const AdminSeasonRequestSchema = z.object({
   startsAt: z.number().int().positive(),
   endsAt: z.number().int().positive(),
-  // 100 = FrontlinerRewards.BP_MAX_LEVEL: the Frontliner Pass legendary is
-  // the level 100 reward, so a shorter season would leave it unreachable.
-  maxLevel: z.number().int().min(1).max(200).default(100),
+  // 50 = FrontlinerRewards.BP_MAX_LEVEL: the Frontliner Pass legendary is
+  // the level 50 reward, so a shorter season would leave it unreachable (and
+  // the edge reads anything longer as 50: FrontlinerRewards.passMaxLevel).
+  maxLevel: z.number().int().min(1).max(200).default(50),
   xpPerLevel: z.number().int().min(1).default(1000),
   premiumPriceCaps: z.number().int().min(0).nullable().default(null),
 });

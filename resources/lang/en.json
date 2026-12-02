@@ -352,19 +352,19 @@
     "source_ranked_level": "Ranked track level {level}",
     "source_epic": "Ranked track level 100, or the common crate's 1% bonus roll",
     "source_beta_exclusive": "Exclusive · given only to beta testers",
-    "source_legendary": "Frontliner Pass level 100, or the rare crate's 1% bonus roll",
+    "source_legendary": "Frontliner Pass level 50, or the rare crate's 1% bonus roll",
     "help_button": "How it works",
     "help_title": "How the Battle Pass works",
     "help_sub": "Play, level up, claim rewards. Here's the short version.",
     "help_xp_title": "Play games, earn XP",
-    "help_xp_body_flat": "Every game you finish gives {game} XP, and every win gives {win} XP. Every {level} XP is a new level, up to {cap} XP a day. Private lobbies give half.",
+    "help_xp_body_flat": "Every game you finish gives {game} XP, and every win gives {win} XP. Every {level} XP is a new level, with no daily limit. Private lobbies give half.",
     "help_passes_title": "Two reward rows",
     "help_passes_body": "Every level has a reward on the Free Pass, open to everyone, and one on the Frontliner Pass. The Frontliner Pass pays more CAPS, twice the tickets, and the legendary {name} skin at level {level}.",
     "help_passes_plutonium": "Some levels on both rows also pay Plutonium for the Store.",
     "help_claim_title": "Claim what you unlock",
     "help_claim_body": "Reached a level? Its rewards wait on the Pass tab. Press Claim on a reward, or Claim all.",
     "help_tickets_title": "Tickets open crates",
-    "help_tickets_body": "Every {common}th level gives a common ticket and every {rare}th level a rare one. Spend a ticket on the Crates tab to open a crate of the same kind.",
+    "help_tickets_body_levels": "Every {common}th level gives a common ticket, and levels {rare} give a rare one instead. Spend a ticket on the Crates tab to open a crate of the same kind.",
     "help_odds_title": "Fair odds, always shown",
     "help_odds_body": "Every crate: {nothing} empty, {pool} a skin from that crate's own pool, and {bonus} a bonus skin: {common_bonus} ({common_rarity}) in common crates, {rare_bonus} ({rare_rarity}) in rare ones. No hidden weighting.",
     "help_odds_duplicates": "A skin you already own gives CAPS back instead.",
@@ -1626,6 +1626,104 @@
     "err_bad_request": "That doesn't look like a username",
     "err_generic": "Couldn't reach friends. Try again."
   },
+  "ftut": {
+    "army": {
+      "body": "More land, bigger army. The slider sets how much each click sends.",
+      "max": "Max army {before} → {after}",
+      "ok": "Set 40%",
+      "suggest": "Suggested 40%",
+      "title": "Your army"
+    },
+    "chip": {
+      "fast": "Fast-forwarding…"
+    },
+    "chip_home": "New? Boot Camp · 2 min",
+    "credit": "Built on OpenFront (AGPL-3.0)",
+    "done": {
+      "drop": "Landed.",
+      "grow": "Land {before} → {after}",
+      "launch": "Direct hit. Their fleet is gone.",
+      "silo": "Rustwall Pact defeated · +{gold} gold"
+    },
+    "drop": {
+      "body": "Click inside the ring to land your first base.",
+      "body_touch": "Tap inside the ring to land your first base.",
+      "title": "Drop in"
+    },
+    "gold_hint": "Gold buys weapons.",
+    "grow": {
+      "body": "Your land glows cyan. Click the empty land next to it to grow.",
+      "body_touch": "Your land glows cyan. Tap the empty land next to it to grow.",
+      "title": "Push the line"
+    },
+    "incoming": "Incoming! Rustwall fired a nuke.",
+    "intro": {
+      "body": "Two warlords hold the Proving Ground. Take it in two minutes. You can't lose.",
+      "start": "Deploy",
+      "title": "Welcome to the front line"
+    },
+    "key": "Key {n}",
+    "land": {
+      "boat": "Click the Tidebreaker coast to send a boat.",
+      "boat_touch": "Tap the Tidebreaker coast to send a boat.",
+      "en_route": "Boat en route…",
+      "to_coast": "Grow to the shore first. Boats leave from your coast.",
+      "push": "You're ashore. Click their land until they fall.",
+      "push_touch": "You're ashore. Tap their land until they fall.",
+      "title": "Cross the water"
+    },
+    "launch": {
+      "aim": "Aim at the Tidebreaker port. Click inside the ring.",
+      "aim_touch": "Aim at the Tidebreaker port. Tap inside the ring, then tap again to launch.",
+      "charging": "Silo captured. Charging…",
+      "pick": "Your silo is ready. Click the atom bomb below.",
+      "pick_touch": "Your silo is ready. Tap the atom bomb below.",
+      "title": "Launch"
+    },
+    "low_troops": "Troops low. Wait for them to grow.",
+    "nudge": {
+      "not_yet": "Not yet. Grow into empty land first.",
+      "ring": "Inside the ring."
+    },
+    "offer": {
+      "body": "A 2-minute Boot Camp. You can't lose.",
+      "close": "Close",
+      "later": "Not now",
+      "start": "Start Boot Camp",
+      "title": "New recruit?"
+    },
+    "paused": "‖ Paused: your move",
+    "pill": {
+      "attack": "Attack",
+      "bomb": "Atom bomb",
+      "drop": "Drop here",
+      "grow": "Grow",
+      "land": "Land here",
+      "launch": "Launch here"
+    },
+    "progress": "Step {current} of {total}",
+    "regroup": "Regroup! Restarting in {seconds}…",
+    "rook": "Rook",
+    "silo": {
+      "again": "Again! Push into their land.",
+      "approach": "Grow toward Rustwall's orange land. Then attack it until they fall.",
+      "body": "Click Rustwall land to attack. Keep going until they fall.",
+      "body_touch": "Tap Rustwall land to attack. Keep going until they fall.",
+      "title": "Take the silo"
+    },
+    "skip": "Skip Boot Camp",
+    "won": {
+      "badge": "Recruit",
+      "body": "Proving Ground secured. Welcome to the front line, Frontliner.",
+      "menu": "Main menu",
+      "play": "Play a quick match",
+      "replay": "Replay Boot Camp",
+      "stat_land": "Land taken",
+      "stat_rivals": "Rivals beaten",
+      "stat_time": "Time",
+      "title": "Stripes earned"
+    }
+  },
   "fullscreen": {
     "enter": "Enter fullscreen",
     "exit": "Exit fullscreen"
@@ -1891,9 +1989,9 @@
     "icon_embargo": "Dollar stop sign - Embargo. This player has stopped trading with you automatically or manually.",
     "icon_request": "Envelope - Alliance request. This player has sent you an alliance request.",
     "icon_traitor": "Broken shield - Traitor. This player attacked an ally.",
-    "in_game_tutorial": "In-Game Tutorial",
-    "in_game_tutorial_desc": "Learn by playing: a solo game with a step-by-step guide that walks you through spawning, attacking, building and nukes.",
-    "in_game_tutorial_start": "Start tutorial",
+    "in_game_tutorial": "Boot Camp",
+    "in_game_tutorial_desc": "A 2-minute guided match on the Proving Ground: drop in, grow your land, take a silo, launch a nuke and cross the water. You can't lose.",
+    "in_game_tutorial_start": "Start Boot Camp",
     "info_alliance": "Send an alliance request to the player. Allies can share resources and troops, but can't attack each other.",
     "info_ally_desc": "When you ally with a player, the following new icons become available:",
     "info_ally_panel": "Ally info panel",
@@ -1937,7 +2035,8 @@
     "ui_playeroverlay_desc": "When you hover over a country, the Player info overlay appears. It shows the player type (Human, Nation, or Tribe), a Nation's attitude toward you (Hostile to Friendly), defending troops, gold, and the number of Warships and buildings they have.",
     "ui_section": "Game UI",
     "ui_wilderness": "Wilderness",
-    "ui_your_team": "Your team:"
+    "ui_your_team": "Your team:",
+    "in_game_tutorial_replay": "Replay Boot Camp"
   },
   "host_lock": {
     "button": "Host panel 🔒",
@@ -2508,7 +2607,7 @@
     "tourney4": "Tourney 8 Teams",
     "tradersdream": "Traders Dream",
     "turkiye": "Türkiye",
-    "tutorial": "Tutorial",
+    "tutorial": "Proving Ground",
     "twolakes": "Two Lakes",
     "ukraine": "Ukraine",
     "unitedstates": "United States",
@@ -4310,7 +4409,7 @@
     "yes": "Yes"
   },
   "tutorial": {
-    "close": "Close tutorial",
+    "close": "Close Field Guide",
     "complete": "You're ready! Good luck out there.",
     "go_to": "Go to",
     "got_it": "Got it",
@@ -4362,7 +4461,14 @@
       "send_boat": "Boats send your troops across water. Tap an enemy coastline across the water to open the radial menu, then select the boat.",
       "spawn": "Tap anywhere on the map to pick where you spawn."
     },
-    "title": "Tutorial"
+    "tips": {
+      "coast": "You reached the coast. Click land across the water to send a boat.",
+      "coast_touch": "You reached the coast. Tap land across the water to send a boat.",
+      "defense_post": "Enemy defense post nearby. Attacks near it cost far more troops: hit them somewhere else.",
+      "label": "Tip",
+      "low_troops": "Troops running low. Wait a moment: they regrow fastest when your army is about half full."
+    },
+    "title": "Field Guide"
   },
   "unit_type": {
     "atom_bomb": "Atom Bomb",
@@ -4789,7 +4895,7 @@
     "earn_premium": "Frontliner Pass: {amount} more over the season, on {levels} levels",
     "earn_ranked": "Ranked track: {amount} every {every} levels",
     "earn_tournaments": "Tournaments: Plutonium prizes",
-    "earn_legendary_goal": "Everything one season pays comes to {total} Plutonium, so the legendary ({price}) takes saving across seasons or a tournament prize. The Frontliner Pass also gives it at level 100.",
+    "earn_legendary_goal": "Everything one season pays comes to {total} Plutonium, so the legendary ({price}) takes saving across seasons or a tournament prize. The Frontliner Pass also gives it at level {level}.",
     "prices_title": "Prices",
     "caps_line": "Some commons and rares can also be bought with CAPS: {common} CAPS for a common, {rare} CAPS for a rare. Epic and legendary skins are Plutonium only.",
     "with_plutonium": "{label} + {amount} Plutonium"

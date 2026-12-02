@@ -11,7 +11,7 @@
 // Tiers: commons are deliberately plain (stripes, grid, dots, checker),
 // rares are richer multi-colour patterns, the epic (Sovereign Aurum) comes
 // from ranked level 100 or a common crate's 1% bonus roll, and the legendary
-// (Molten Core) from the Frontliner Pass level 100 or a rare crate's 1% roll.
+// (Molten Core) from the Frontliner Pass level 50 or a rare crate's 1% roll.
 // Both are also sold in the daily store for Plutonium.
 
 import {
@@ -86,7 +86,7 @@ export function skinById(id: string): TestSkin | undefined {
   return TEST_SKINS.find((s) => s.id === id);
 }
 
-/** The one legendary skin: Frontliner Pass level 100, or 1% of a rare crate. */
+/** The one legendary skin: Frontliner Pass level 50, or 1% of a rare crate. */
 export const LEGENDARY_SKIN_ID = CATALOG_LEGENDARY_SKIN_ID;
 
 /**

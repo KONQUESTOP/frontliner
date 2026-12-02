@@ -81,10 +81,11 @@ function seededWords(seed: number): RandomWords {
 }
 
 describe("reward tables match the client", () => {
-  it("battle pass, both tracks, levels 1..100", () => {
+  it("battle pass, both tracks, levels 1..50", () => {
     expect(BP_MAX_LEVEL).toBe(CLIENT_BP_MAX);
+    expect(BP_MAX_LEVEL).toBe(50);
     expect(BP_XP_PER_LEVEL).toBe(CLIENT_BP_XP);
-    for (let level = 1; level <= 100; level++) {
+    for (let level = 1; level <= BP_MAX_LEVEL; level++) {
       for (const track of ["free", "premium"] as const) {
         expect(passReward(track, level), `${track} ${level}`).toEqual(
           clientPassReward(track, level),
@@ -129,19 +130,22 @@ describe("reward tables match the client", () => {
   it("game XP rules (§6.1)", () => {
     expect(
       gameBattlePassXp({ won: false, durationS: 0, privateLobby: false }),
-    ).toBe(100);
+    ).toBe(300);
     expect(
       gameBattlePassXp({ won: true, durationS: 59, privateLobby: false }),
-    ).toBe(300);
+    ).toBe(500);
     expect(
       gameBattlePassXp({ won: true, durationS: 3600, privateLobby: false }),
-    ).toBe(300);
+    ).toBe(500);
     expect(
       gameBattlePassXp({ won: true, durationS: 3600, privateLobby: true }),
+    ).toBe(250);
+    expect(
+      gameBattlePassXp({ won: false, durationS: 3600, privateLobby: true }),
     ).toBe(150);
     expect(
       gameBattlePassXp({ won: false, durationS: 3600, privateLobby: false }),
-    ).toBe(100);
+    ).toBe(300);
     expect(gameRankedXp({ won: true, durationS: 299 })).toBe(300);
     expect(gameRankedXp({ won: false, durationS: 300 })).toBe(150);
   });

@@ -620,8 +620,35 @@ export class NavAccountMenu extends LitElement {
             </button>
           `,
         )}
+        ${this.renderCredit()}
       </div>
     `;
+  }
+
+  // The OpenFront copyright notice (AGPL §7(b), with the loading screen) and
+  // the AGPL §13 source offer, in small print at the foot of the profile
+  // menu. Inside CrazyGames the offer is plain text: no outbound links.
+  private renderCredit(): TemplateResult {
+    const portal = gamePortal.isOnGamePortal();
+    return html`<div
+      data-menu-credit
+      class="px-4 py-2 border-t border-white/10 text-[10px] leading-snug text-white/45 normal-case tracking-normal"
+    >
+      <div>${translateText("main.copyright")}</div>
+      ${
+        portal
+          ? html`<div class="select-text">
+              ${translateText("main.source_code_portal")}
+            </div>`
+          : html`<a
+              href="https://github.com/KONQUESTOP/frontliner"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="underline hover:text-white/80"
+              >${translateText("main.source_code")}</a
+            >`
+      }
+    </div>`;
   }
 
   // The account level (Member / Verified ✓) and, until verified, which

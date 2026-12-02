@@ -10,7 +10,12 @@ import {
   BattlePassClaimResponseSchema,
   RankedClaimResponseSchema,
 } from "@openfront/shared/FrontlinerApiSchemas";
-import { utcDay } from "@openfront/shared/FrontlinerRewards";
+import {
+  BP_XP_PER_GAME,
+  BP_XP_PER_WIN,
+  PASS_CAPS_FREE,
+  utcDay,
+} from "@openfront/shared/FrontlinerRewards";
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
@@ -108,14 +113,14 @@ describe("audit #1: a repeated claim item credits once", () => {
     expect(res.status).toBe(200);
     const body = BattlePassClaimResponseSchema.parse(await res.json());
     expect(body.granted).toEqual({
-      caps: 50,
+      caps: PASS_CAPS_FREE,
       commonTickets: 0,
       rareTickets: 0,
       skins: [],
       duplicates: [],
       plutonium: 0,
     });
-    expect((await wallet(u.id))!.caps).toBe(50);
+    expect((await wallet(u.id))!.caps).toBe(PASS_CAPS_FREE);
     await expectLedgerMatchesWallet(u);
   });
 
@@ -174,8 +179,10 @@ describe("audit #4, #17: ranked credit caps", () => {
     const sb = (await stats(b.id, "1v1"))!;
     expect(sa.wins + sa.losses).toBe(RANKED_PAIR_DAILY_GAMES);
     expect(sb.wins + sb.losses).toBe(RANKED_PAIR_DAILY_GAMES);
-    // Battle-pass XP stays under its own daily cap.
-    expect((await bpXp(a.id))!.xp).toBeLessThanOrEqual(1500);
+    // Battle-pass XP has no daily limit: every game still counts in full.
+    expect((await bpXp(a.id))!.xp).toBe(
+      10 * BP_XP_PER_WIN + 10 * BP_XP_PER_GAME,
+    );
   });
 
   it("ranked XP is capped per UTC day across different opponents", async () => {

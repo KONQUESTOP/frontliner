@@ -22,12 +22,12 @@
     {
       "coordinates": [38, 49],
       "flag": "",
-      "name": "Iron Kingdom"
+      "name": "Rustwall Pact"
     },
     {
       "coordinates": [175, 84],
       "flag": "",
-      "name": "Red Empire"
+      "name": "Tidebreaker Fleet"
     }
   ],
   "translation_key": "map.tutorial"

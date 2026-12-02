@@ -18,10 +18,10 @@ import type {
 } from "@openfront/shared/ApiSchemas";
 import { PENDING_VERIFICATION_REASON } from "@openfront/shared/FrontlinerApiSchemas";
 import {
-  BP_MAX_LEVEL,
   BP_XP_PER_GAME,
   BP_XP_PER_WIN,
   levelForXp,
+  passMaxLevel,
   xpIntoLevel,
 } from "@openfront/shared/FrontlinerRewards";
 import type { z } from "zod";
@@ -357,7 +357,7 @@ export async function myGameXp(
     xp.s,
   );
   const perLevel = season?.xp_per_level ?? 1000;
-  const maxLevel = season?.max_level ?? BP_MAX_LEVEL;
+  const maxLevel = passMaxLevel(season?.max_level);
   const position = (total: number) => {
     const level = levelForXp(total, perLevel, maxLevel);
     const inLevel = xpIntoLevel(total, perLevel, maxLevel);

@@ -18,6 +18,7 @@ import {
   EPIC_SKIN_ID,
   LEGENDARY_SKIN_ID,
 } from "@openfront/shared/FrontlinerCatalog";
+import { BP_DAILY_XP_CAP } from "@openfront/shared/FrontlinerRewards";
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { adminGrant } from "../src/core/economy/admin";
@@ -79,7 +80,7 @@ describe("battle pass", () => {
     expect(bp).toMatchObject({
       level: 1,
       xp: 0,
-      maxLevel: 100,
+      maxLevel: 50,
       xpPerLevel: 1000,
       premium: false,
       premiumPriceCaps: null,
@@ -87,18 +88,18 @@ describe("battle pass", () => {
       caps: 0,
       plutonium: 0,
       xpToday: 0,
-      xpDailyCap: 1500,
+      xpDailyCap: BP_DAILY_XP_CAP,
     });
     expect((await call(null, "GET", "/papi/battlepass/@me")).status).toBe(401);
   });
 
   it("GET /battlepass/@me reports the Plutonium a claim paid", async () => {
     const u = await createUser();
-    await grant(u, { xp: 4500 }); // level 5: the free track's first Plutonium
+    await grant(u, { xp: 2500 }); // level 3; level 2 is the first Plutonium
     const claim = BattlePassClaimResponseSchema.parse(
       await (
         await call(u, "POST", "/papi/battlepass/claim", {
-          items: [{ track: "free", level: 5 }],
+          items: [{ track: "free", level: 2 }],
         })
       ).json(),
     );
@@ -131,13 +132,13 @@ describe("battle pass", () => {
     );
     const granted = parsed.map((p) => p.granted);
     expect(
-      granted.filter((g) => g.caps === 50 && g.commonTickets === 1),
+      granted.filter((g) => g.caps === 116 && g.commonTickets === 1),
     ).toHaveLength(1);
     expect(
       granted.filter((g) => g.caps === 0 && g.commonTickets === 0),
     ).toHaveLength(3);
     expect(await wallet(u.id)).toMatchObject({
-      caps: 50,
+      caps: 116,
       common_tickets: 1,
       rare_tickets: 0,
     });
@@ -154,7 +155,7 @@ describe("battle pass", () => {
       plutonium: 0,
     });
     expect(again.wallet).toEqual({
-      caps: 50,
+      caps: 116,
       commonTickets: 1,
       rareTickets: 0,
       plutonium: 0,
@@ -184,34 +185,35 @@ describe("battle pass", () => {
     const r3 = await call(u, "POST", "/papi/battlepass/claim", {
       items: [
         { track: "premium", level: 25 },
-        { track: "premium", level: 3 },
+        { track: "premium", level: 2 },
       ],
     });
     expect(
       BattlePassClaimResponseSchema.parse(await r3.json()).granted,
     ).toEqual({
-      caps: 150,
+      caps: 348,
       commonTickets: 0,
       rareTickets: 2,
       skins: [],
       duplicates: [],
-      plutonium: 0,
+      // Premium level 2 pays 25 Plutonium on top of its CAPS.
+      plutonium: 25,
     });
     expect(
       (await call(u, "POST", "/papi/battlepass/claim", { items: [] })).status,
     ).toBe(400);
   });
 
-  it("Frontliner Pass level 100 grants the legendary skin once", async () => {
+  it("Frontliner Pass level 50 grants the legendary skin once", async () => {
     const u = await createUser();
-    await grant(u, { premium: true, xp: 99_000 }); // level 100
+    await grant(u, { premium: true, xp: 49_000 }); // level 50
     const ownedRows = () =>
       env.DB.prepare(
         `SELECT skin_id, count, source FROM owned_skins WHERE user_id = ?`,
       )
         .bind(u.id)
         .all<{ skin_id: string; count: number; source: string }>();
-    const body = { items: [{ track: "premium", level: 100 }] };
+    const body = { items: [{ track: "premium", level: 50 }] };
     const racing = await Promise.all(
       Array.from({ length: 4 }, () =>
         call(u, "POST", "/papi/battlepass/claim", body),
@@ -242,11 +244,11 @@ describe("battle pass", () => {
     );
     expect(again.granted.skins).toEqual([]);
     expect((await ownedRows()).results).toHaveLength(1);
-    // The free track's level 100 is a rare ticket, never a skin.
+    // The free track's level 50 is a rare ticket, never a skin.
     const free = BattlePassClaimResponseSchema.parse(
       await (
         await call(u, "POST", "/papi/battlepass/claim", {
-          items: [{ track: "free", level: 100 }],
+          items: [{ track: "free", level: 50 }],
         })
       ).json(),
     );
@@ -262,22 +264,22 @@ describe("battle pass", () => {
     await expectLedgerMatchesWallet(u);
   });
 
-  it("the pass legendary needs the premium pass and level 100", async () => {
+  it("the pass legendary needs the premium pass and level 50", async () => {
     const free = await createUser();
-    await grant(free, { xp: 99_000 }); // level 100, no premium
+    await grant(free, { xp: 49_000 }); // level 50, no premium
     expect(
       (
         await call(free, "POST", "/papi/battlepass/claim", {
-          items: [{ track: "premium", level: 100 }],
+          items: [{ track: "premium", level: 50 }],
         })
       ).status,
     ).toBe(400);
     const short = await createUser();
-    await grant(short, { premium: true, xp: 98_999 }); // level 99
+    await grant(short, { premium: true, xp: 48_999 }); // level 49
     expect(
       (
         await call(short, "POST", "/papi/battlepass/claim", {
-          items: [{ track: "premium", level: 100 }],
+          items: [{ track: "premium", level: 50 }],
         })
       ).status,
     ).toBe(400);
@@ -288,6 +290,29 @@ describe("battle pass", () => {
         .bind(u.id)
         .first<{ n: number }>();
       expect(n!.n).toBe(0);
+    }
+  });
+
+  it("a season row still at 100 levels reads as 50 (before migration 0024)", async () => {
+    const u = await createUser();
+    await grant(u, { premium: true, xp: 99_000 }); // level 100 on the old table
+    await env.DB.prepare(`UPDATE seasons SET max_level = 100`).run();
+    try {
+      const me = BattlePassMeResponseSchema.parse(
+        await (await call(u, "GET", "/papi/battlepass/@me")).json(),
+      );
+      expect(me).toMatchObject({ level: 50, xp: 0, maxLevel: 50 });
+      for (const level of [51, 75, 100])
+        expect(
+          (
+            await call(u, "POST", "/papi/battlepass/claim", {
+              items: [{ track: "free", level }],
+            })
+          ).status,
+          `level ${level}`,
+        ).toBe(400);
+    } finally {
+      await env.DB.prepare(`UPDATE seasons SET max_level = 50`).run();
     }
   });
 
@@ -837,7 +862,7 @@ describe("admin", () => {
     expect(ok.status).toBe(201);
     expect(await ok.json()).toMatchObject({
       startsAt: latest!.e,
-      maxLevel: 100,
+      maxLevel: 50,
       premiumPriceCaps: 1000,
     });
   });

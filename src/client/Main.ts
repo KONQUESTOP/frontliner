@@ -43,13 +43,20 @@ import {
   type UserAuth,
 } from "./Auth";
 import {
+  bootcampDone,
+  bootcampOffered,
+  setBootcampOffered,
+} from "./BootCampFlags";
+import {
+  bootcampOfferDue,
   bootInterruptsAllowed,
+  bootInterruptsForBoot,
+  type BootInterrupt,
   CLAIM_PROMPT_KEY,
   claimPromptDue,
   claimPromptStringsReady,
   giftEndingStringsReady,
   joinOwnsInFlightFlag,
-  nextBootInterrupt,
   parseClaimPromptStore,
   renewalPushedDueThisLaunch,
   renewalPushedOf,
@@ -140,7 +147,10 @@ import { partySize, partyState } from "./party/PartyState";
 import { setPurchaseAccountRefresh, watchPlayPurchases } from "./Payments";
 import { fallbackPlayerName } from "./PlayerName";
 import { updatePortalNavButton } from "./PortalAccountButton";
-import { shouldStartPortalTutorial } from "./PortalTutorial";
+import {
+  portalBootCampAutostartOn,
+  shouldStartPortalTutorial,
+} from "./PortalTutorial";
 import {
   GroupTokenTracker,
   presenceLobbyId,
@@ -230,6 +240,7 @@ import {
   exitGame,
   flushReloadToast,
   homeHref,
+  getGamesPlayed,
   incrementGamesPlayed,
   presenceMapKey,
   reloadForUpdate,
@@ -437,6 +448,10 @@ class Client {
   // like a pristine homepage and a /users/@me landing in it would open a
   // confirm over a game that is starting.
   private joinInFlight = false;
+  /** The Boot Camp offer has opened this launch (it never opens twice). */
+  private bootCampOfferShown = false;
+  /** The offer's Start was pressed: no later interrupt opens over the join. */
+  private bootCampStartedFromOffer = false;
 
   // Presence inputs. A private, hosted or matchmade JoinLobbyEvent carries
   // nothing but the game id, so the server's lobby_info is the only place the
@@ -859,6 +874,11 @@ class Client {
     document.addEventListener("start-solo-guide", () =>
       startSolo((m) => m.startSoloWithGuide()),
     );
+    // Boot Camp's "Play a quick match", and a portal player's Skip: a small
+    // easy game with the Field Guide in tips mode (docs/BootCamp.md).
+    document.addEventListener("start-quick-skirmish", () =>
+      startSolo((m) => m.startQuickSkirmish()),
+    );
 
     this.storeModal = document.getElementById("page-item-store") as StoreModal;
 
@@ -1065,7 +1085,7 @@ class Client {
           Date.now(),
         );
         const paid = paidFactsOf(userMeResponse);
-        const interrupt = nextBootInterrupt({
+        const interrupts = bootInterruptsForBoot({
           cleanHomepage,
           usernameStatus,
           username,
@@ -1107,7 +1127,9 @@ class Client {
           ),
           promotionsPromptStringsReady:
             promotionsPromptStringsReady(translateText),
+          bootcampOfferDue: this.bootcampOfferDue(),
         });
+        const interrupt = interrupts[0] ?? null;
         // Only the payer's welcome names a daily amount, so only it waits on
         // the catalog.
         const catalog =
@@ -1127,71 +1149,100 @@ class Client {
         ) {
           return;
         }
-        await runBootInterrupt(
-          interrupt,
-          {
-            claimStore,
-            grantStore: grantStoreAfterDispatch,
-            publicId,
-            steamNotice,
-            paid,
-            renewalPushed: renewalPushedOf(userMeResponse),
-          },
-          {
-            translate: translateText,
-            confirm: (body, heading, confirmText, cancelText) =>
-              showInGameConfirm(body, {
-                heading,
-                // The dialog offers "danger" and "warning" only, and neither
-                // of these is a danger.
-                variant: "warning",
-                confirmText,
-                ...(cancelText !== undefined ? { cancelText } : {}),
-              }),
-            alert: async (body, heading) => {
-              await showInGameAlert(body, { heading });
+        const runOne = (next: BootInterrupt | null) =>
+          runBootInterrupt(
+            next,
+            {
+              claimStore,
+              grantStore: grantStoreAfterDispatch,
+              publicId,
+              steamNotice,
+              paid,
+              renewalPushed: renewalPushedOf(userMeResponse),
             },
-            tierName: (tier) => translateCosmetic("subscriptions", tier),
-            dailyPlutonium: (tier) =>
-              subscriptionTier(catalog, tier)?.dailyHardCurrency ?? null,
-            navigate: (hash) => {
-              window.location.hash = hash;
-            },
-            openRewards: () => {
-              // Signed in as for trustRequiredDialog: a linked identity, or a
-              // portal sign-in (only the SDK knows that one).
-              void (async () => {
-                const signedIn =
-                  responseHasLinkedIdentity(userMeResponse) ||
-                  (gamePortal.isOnGamePortal() &&
-                    (await gamePortal.getUserProfile()) !== null);
-                whenModalLoaded("rewards-modal", () =>
-                  this.rewardsModal?.openWithRewards(rewards, signedIn),
-                );
-              })();
-            },
-            storeClaimPrompt: (store) =>
-              localStorage.setItem(CLAIM_PROMPT_KEY, JSON.stringify(store)),
-            updateSteamGrant: (update) =>
-              localStorage.setItem(
-                STEAM_GRANT_NOTICE_KEY,
-                JSON.stringify(
-                  update(
-                    parseSteamGrantStore(
-                      localStorage.getItem(STEAM_GRANT_NOTICE_KEY),
+            {
+              translate: translateText,
+              confirm: (body, heading, confirmText, cancelText) =>
+                showInGameConfirm(body, {
+                  heading,
+                  // The dialog offers "danger" and "warning" only, and neither
+                  // of these is a danger.
+                  variant: "warning",
+                  confirmText,
+                  ...(cancelText !== undefined ? { cancelText } : {}),
+                }),
+              alert: async (body, heading) => {
+                await showInGameAlert(body, { heading });
+              },
+              tierName: (tier) => translateCosmetic("subscriptions", tier),
+              dailyPlutonium: (tier) =>
+                subscriptionTier(catalog, tier)?.dailyHardCurrency ?? null,
+              navigate: (hash) => {
+                window.location.hash = hash;
+              },
+              openRewards: () => {
+                // Signed in as for trustRequiredDialog: a linked identity, or a
+                // portal sign-in (only the SDK knows that one).
+                void (async () => {
+                  const signedIn =
+                    responseHasLinkedIdentity(userMeResponse) ||
+                    (gamePortal.isOnGamePortal() &&
+                      (await gamePortal.getUserProfile()) !== null);
+                  whenModalLoaded("rewards-modal", () =>
+                    this.rewardsModal?.openWithRewards(rewards, signedIn),
+                  );
+                })();
+              },
+              storeClaimPrompt: (store) =>
+                localStorage.setItem(CLAIM_PROMPT_KEY, JSON.stringify(store)),
+              updateSteamGrant: (update) =>
+                localStorage.setItem(
+                  STEAM_GRANT_NOTICE_KEY,
+                  JSON.stringify(
+                    update(
+                      parseSteamGrantStore(
+                        localStorage.getItem(STEAM_GRANT_NOTICE_KEY),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            markNoticeSeen: (notice) => void markNoticeSeen(notice),
-            markMessageSeen: (kind) => void markMessageSeen(kind),
-            markPromotionsPromptSeen: () =>
-              this.userSettings.markPromotionsPromptSeen(),
-            setHidePromotions: (hide) =>
-              this.userSettings.setHideSaleBanners(hide),
-            now: () => Date.now(),
-          },
-        );
+              markNoticeSeen: (notice) => void markNoticeSeen(notice),
+              markMessageSeen: (kind) => void markMessageSeen(kind),
+              markPromotionsPromptSeen: () =>
+                this.userSettings.markPromotionsPromptSeen(),
+              setHidePromotions: (hide) =>
+                this.userSettings.setHideSaleBanners(hide),
+              now: () => Date.now(),
+              ...this.bootCampOfferPorts(),
+            },
+          );
+        // At most two (BootInterrupts.MAX_BOOT_INTERRUPTS): the second is
+        // only ever the Boot Camp offer. The first can navigate (the rename
+        // form) or a join can start under it, so the gate is asked again.
+        for (const [i, next] of interrupts.entries()) {
+          if (
+            i > 0 &&
+            // Start Boot Camp dispatches a join that sets joinInFlight only
+            // once the solo modal's chunk has loaded: don't race it.
+            (this.bootCampStartedFromOffer ||
+              !bootInterruptsAllowed(
+                window.location,
+                isDesktopShell(),
+                {
+                  joinInFlight: this.joinInFlight,
+                  lobbyHandle: this.lobbyHandle,
+                },
+                getDesktopUpdateState(),
+              ))
+          ) {
+            break;
+          }
+          await runOne(next);
+        }
+      } else {
+        // No profile at all (signed out, the API unreachable): nothing else
+        // can interrupt, but a brand-new player still gets the offer.
+        await this.offerBootCampWithoutProfile();
       }
     };
 
@@ -1912,6 +1963,15 @@ class Client {
     if (this.consumeUrlFlag("solo_guide")) {
       document.dispatchEvent(new CustomEvent("start-solo-guide"));
     }
+    // Boot Camp's Replay and its Regroup restart come back through here.
+    if (this.consumeUrlFlag("bootcamp")) {
+      document.dispatchEvent(new CustomEvent("start-tutorial"));
+    }
+    // Boot Camp leaves its game for the Quick Skirmish through here, since
+    // start-quick-skirmish is ignored while a game is running.
+    if (this.consumeUrlFlag("quick_skirmish")) {
+      document.dispatchEvent(new CustomEvent("start-quick-skirmish"));
+    }
 
     const requeueMode = consumeRequeueUrl(window.location, (url) =>
       history.replaceState(null, "", url),
@@ -1966,6 +2026,57 @@ class Client {
   }
 
   // True (and drops it from the URL) when the URL carries ?<name>.
+  /** BootInterrupts.bootcampOfferDue, from this device's facts. */
+  private bootcampOfferDue(): boolean {
+    return (
+      !this.bootCampOfferShown &&
+      bootcampOfferDue({
+        gamesPlayed: getGamesPlayed(),
+        done: bootcampDone(),
+        offered: bootcampOffered(),
+        portalAutostart: portalBootCampAutostartOn(),
+      })
+    );
+  }
+
+  /** The Boot Camp offer's three boot-interrupt ports. */
+  private bootCampOfferPorts() {
+    return {
+      offerBootCamp: async (): Promise<boolean> => {
+        if (this.bootCampOfferShown) return false;
+        this.bootCampOfferShown = true;
+        // Its own chunk (see LazyModals): the homepage never carries it.
+        await loadModal("boot-camp-offer");
+        const { showBootCampOffer } = await import("./BootCampOffer");
+        return showBootCampOffer();
+      },
+      markBootCampOffered: () => setBootcampOffered(),
+      startBootCamp: () => {
+        this.bootCampStartedFromOffer = true;
+        document.dispatchEvent(new CustomEvent("start-tutorial"));
+      },
+    };
+  }
+
+  /** The offer alone, for a boot with no /users/@me profile. */
+  private async offerBootCampWithoutProfile(): Promise<void> {
+    if (!this.bootcampOfferDue()) return;
+    if (
+      !bootInterruptsAllowed(
+        window.location,
+        isDesktopShell(),
+        { joinInFlight: this.joinInFlight, lobbyHandle: this.lobbyHandle },
+        getDesktopUpdateState(),
+      )
+    ) {
+      return;
+    }
+    const ports = this.bootCampOfferPorts();
+    const start = await ports.offerBootCamp();
+    ports.markBootCampOffered();
+    if (start) ports.startBootCamp();
+  }
+
   private consumeUrlFlag(name: string): boolean {
     const searchParams = new URLSearchParams(window.location.search);
     if (!searchParams.has(name)) return false;

@@ -8,7 +8,9 @@ import {
   BP_MAX_LEVEL,
   BP_XP_PER_LEVEL,
   crateBonusSkin,
+  duplicateRefund,
   NOTHING_PPM,
+  PASS_LEGENDARY_LEVEL,
   passPlutonium,
   trackDuplicatePlutonium,
   ROLL_RANGE,
@@ -62,10 +64,10 @@ export type PassReward = SharedPassReward;
 
 /**
  * What each level pays on each track: the server's own table
- * (FrontlinerRewards.passReward). Normal levels pay CAPS, every 10th level a
- * common ticket and every 25th a rare ticket. The Frontliner Pass pays the
- * same schedule with more CAPS and two tickets, and its level 100 pays the
- * legendary skin; the free track never pays a skin.
+ * (FrontlinerRewards.passReward). Normal levels pay CAPS, level 3 a common
+ * skin, every 5th level a common ticket and levels 13, 25, 38 and 50 a rare
+ * ticket. The Frontliner Pass pays the same schedule with more CAPS, two
+ * tickets and its own level 3 common, and its level 50 pays the legendary.
  */
 export function passReward(track: Track, level: number): PassReward {
   return sharedPassReward(track, level);
@@ -125,8 +127,16 @@ export interface ClaimResult {
    */
   plutonium: number;
   skins: string[];
-  /** Those of `skins` that were already owned. */
+  /**
+   * Those of `skins` that were already owned and paid their store price in
+   * Plutonium (the level 50 legendary).
+   */
   duplicates: string[];
+  /**
+   * Those of `skins` that were already owned and paid the crate duplicate
+   * refund in CAPS instead, counted in `caps` (the level 3 commons).
+   */
+  refunded: string[];
 }
 
 const claimKey = (track: Track, level: number) => `${track}:${level}`;
@@ -240,6 +250,7 @@ export class BattlePassTestState extends EventTarget {
       plutonium: 0,
       skins: [],
       duplicates: [],
+      refunded: [],
     };
     for (const { track, level } of list) {
       if (!this.canClaim(track, level)) continue;
@@ -252,10 +263,16 @@ export class BattlePassTestState extends EventTarget {
         else got.common += r.count;
       } else {
         got.skins.push(r.skinId);
-        // As the server does: an owned level 100 skin also pays its price.
+        // As the server does: an owned level 50 skin also pays its price, an
+        // owned level 3 common the crate duplicate refund in CAPS.
         if (this.owned.has(r.skinId)) {
-          got.duplicates.push(r.skinId);
-          got.plutonium += trackDuplicatePlutonium(r.skinId);
+          if (level === PASS_LEGENDARY_LEVEL) {
+            got.duplicates.push(r.skinId);
+            got.plutonium += trackDuplicatePlutonium(r.skinId);
+          } else {
+            got.refunded.push(r.skinId);
+            got.caps += duplicateRefund(r.skinId);
+          }
         }
       }
     }
@@ -381,6 +398,7 @@ export class BattlePassTestState extends EventTarget {
         plutonium: 0,
         skins: [],
         duplicates: [],
+        refunded: [],
       };
     const api = await import("../FrontlinerApi");
     const res = await api.claimBattlePass(items);
@@ -406,6 +424,7 @@ export class BattlePassTestState extends EventTarget {
       plutonium: g.plutonium,
       skins,
       duplicates: g.duplicates ?? [],
+      refunded: g.refunded ?? [],
     };
   }
 

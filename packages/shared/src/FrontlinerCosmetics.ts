@@ -16,14 +16,17 @@
 //            comes with the beta tester skin)
 //
 // Tier rules: legendary items come only from Frontliner Pass (premium) level
-// 100, like the legendary skin. Epic items come from ranked level 100 or from
+// 50 (PASS_LEGENDARY_LEVEL), like the legendary skin. Epic items come from ranked level 100 or from
 // the Frontliner Pass (the paid track, any level), never from the Free Pass.
 // Commons and rares can sit on either pass track or the ranked track.
 //
-// Bomb effects are spread over both passes at odd levels that pay CAPS (no
-// ticket level, no Plutonium level, no other item): Shockwave (Free 17),
-// Comet Trail (Free 33), Fallout (Frontliner 43), Nova Burst (Frontliner 67)
-// and the legendary Stellar Core (Frontliner 100). Spark stays free.
+// Bomb effects are spread over both passes, one item per level and track, on
+// levels with no Plutonium and no skin: Shockwave (Free 5, a common-ticket
+// level, owner's rule 2026-12-02: effects from level 5), Comet Trail (Free
+// 17), Fallout (Frontliner 21), Nova Burst (Frontliner 31) and the legendary
+// Stellar Core (Frontliner 50). The others sit on CAPS levels. Spark stays
+// free. (The 100-level season had them at 17, 33, 43, 67 and 100; Shockwave
+// was at Free 9, where the Vanguard flag now is.)
 //
 // Prototype limits: a pass unlock follows the CURRENT season's level, so it
 // re-locks when a new season starts. Flags and crowns show in game next to
@@ -33,6 +36,7 @@
 import type { Cosmetics } from "./CosmeticSchemas";
 import { BETA_SKIN_ID, type SkinRarity } from "./FrontlinerCatalog";
 import { effectCatalogEntries } from "./FrontlinerEffects";
+import { PASS_LEGENDARY_LEVEL } from "./FrontlinerRewards";
 
 export type ExtraKind = "flag" | "crown" | "effect";
 export const EXTRA_KINDS = ["flag", "crown", "effect"] as const;
@@ -86,9 +90,15 @@ function extra(
     rarity === "legendary" &&
     source.type !== "soon" &&
     source.type !== "exclusive" &&
-    !(source.type === "pass" && source.premium && source.level === 100)
+    !(
+      source.type === "pass" &&
+      source.premium &&
+      source.level === PASS_LEGENDARY_LEVEL
+    )
   )
-    throw new Error(`${id}: legendary items come only from pass level 100`);
+    throw new Error(
+      `${id}: legendary items come only from pass level ${PASS_LEGENDARY_LEVEL}`,
+    );
   return {
     id,
     kind,
@@ -102,21 +112,31 @@ function extra(
 export const FRONTLINER_EXTRAS: readonly CatalogExtra[] = [
   extra("flag", "flag_frontline", "common", free),
   extra("flag", "flag_outpost", "common", free),
-  extra("flag", "flag_vanguard", "common", pass(10)),
-  extra("flag", "flag_sentinel", "rare", pass(40)),
+  extra("flag", "flag_vanguard", "common", pass(9)),
+  extra("flag", "flag_sentinel", "rare", pass(20)),
   extra("flag", "flag_meridian", "epic", ranked(100)),
-  extra("flag", "flag_sovereign", "legendary", pass(100, true)),
+  extra(
+    "flag",
+    "flag_sovereign",
+    "legendary",
+    pass(PASS_LEGENDARY_LEVEL, true),
+  ),
   extra("crown", "crown_bronze", "common", free),
-  extra("crown", "crown_silver", "rare", pass(50)),
+  extra("crown", "crown_silver", "rare", pass(25)),
   extra("crown", "crown_ember", "epic", ranked(100)),
-  extra("crown", "crown_aurum", "legendary", pass(100, true)),
+  extra("crown", "crown_aurum", "legendary", pass(PASS_LEGENDARY_LEVEL, true)),
   extra("crown", BETA_CROWN_ID, "epic", withSkin(BETA_SKIN_ID)),
   extra("effect", "effect_spark", "common", free),
-  extra("effect", "effect_shockwave", "common", pass(17)),
-  extra("effect", "effect_comet", "rare", pass(33)),
-  extra("effect", "effect_fallout", "rare", pass(43, true)),
-  extra("effect", "effect_nova", "epic", pass(67, true)),
-  extra("effect", "effect_stellar_core", "legendary", pass(100, true)),
+  extra("effect", "effect_shockwave", "common", pass(5)),
+  extra("effect", "effect_comet", "rare", pass(17)),
+  extra("effect", "effect_fallout", "rare", pass(21, true)),
+  extra("effect", "effect_nova", "epic", pass(31, true)),
+  extra(
+    "effect",
+    "effect_stellar_core",
+    "legendary",
+    pass(PASS_LEGENDARY_LEVEL, true),
+  ),
 ];
 
 export function extrasOfKind(kind: ExtraKind): readonly CatalogExtra[] {

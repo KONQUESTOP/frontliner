@@ -20,6 +20,12 @@ import {
 } from "./StatsConstants";
 // DesktopShell.ts imports nothing, so this cannot introduce an import cycle
 // (verified with madge: 58 cycles before and after, none involving it).
+import {
+  bootcampDone,
+  bootcampOffered,
+  setBootcampDone,
+  setBootcampOffered,
+} from "./BootCampFlags";
 import type { RandomNameStyle } from "./PlayerName";
 
 export function getDefaultKeybinds(isMac: boolean): Record<string, string> {
@@ -632,6 +638,24 @@ export class UserSettings {
 
   setTutorialDismissed(value: boolean) {
     this.setBool("settings.tutorialDismissed", value);
+  }
+
+  /** Boot Camp finished on this device (BootCampFlags; never throws). */
+  bootcampDone(): boolean {
+    return bootcampDone();
+  }
+
+  setBootcampDone(): void {
+    setBootcampDone();
+  }
+
+  /** Boot Camp offered (or skipped) on this device; never throws. */
+  bootcampOffered(): boolean {
+    return bootcampOffered();
+  }
+
+  setBootcampOffered(): void {
+    setBootcampOffered();
   }
 
   toggleRandomName() {

@@ -78,6 +78,8 @@ export function buildReplayPalette(
       id: () => p.id,
       type: () => playerTypeFromEnum(p.playerType),
       team: () => p.team,
+      // Replays never pin Boot Camp's colours (ThemeProvider.tutorialColor).
+      inTutorialGame: () => false,
     } as unknown as PlayerView);
     const { territory: fill, border } = resolvePlayerColors(
       theme,

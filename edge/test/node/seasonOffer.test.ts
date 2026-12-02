@@ -5,9 +5,13 @@
 import {
   cratePoolSkins,
   FRONTLINER_SKINS,
+  LEGENDARY_SKIN_ID,
 } from "@openfront/shared/FrontlinerCatalog";
 import { FRONTLINER_EXTRAS } from "@openfront/shared/FrontlinerCosmetics";
 import {
+  BP_DAILY_XP_CAP,
+  BP_DAILY_XP_UNLIMITED,
+  BP_MAX_LEVEL,
   CRATE_BONUS,
   CRATE_ODDS,
   passReward,
@@ -30,7 +34,7 @@ describe("seasonOffer", () => {
     for (const track of ["free", "premium"] as const) {
       const o = passOffer(track);
       let caps = 0;
-      for (let level = 1; level <= 100; level++) {
+      for (let level = 1; level <= BP_MAX_LEVEL; level++) {
         const r = passReward(track, level);
         if (r.type === "skin")
           expect(o.cosmetics).toContainEqual({ level, skinId: r.skinId });
@@ -43,14 +47,21 @@ describe("seasonOffer", () => {
         else caps += r.amount;
       }
       expect(o.capsTotal).toBe(caps);
-      expect(o.cosmetics.length + o.milestones.length + o.capsLevels).toBe(100);
+      expect(o.cosmetics.length + o.milestones.length + o.capsLevels).toBe(
+        BP_MAX_LEVEL,
+      );
     }
   });
 
-  it("puts the pass skin at Frontliner Pass level 100 only", () => {
-    expect(passOffer("free").cosmetics).toEqual([]);
+  it("puts a common skin at level 3 on both passes, the legendary at Frontliner Pass level 50", () => {
+    expect(passOffer("free").cosmetics).toEqual([
+      { level: 3, skinId: "field_olive" },
+    ]);
     const premium = passOffer("premium").cosmetics;
-    expect(premium.map((c) => c.level)).toEqual([100]);
+    expect(premium).toEqual([
+      { level: 3, skinId: "desert_ops" },
+      { level: 50, skinId: LEGENDARY_SKIN_ID },
+    ]);
   });
 
   it("lists every pass flag, crown and bomb effect on its track and level", () => {
@@ -71,10 +82,11 @@ describe("seasonOffer", () => {
           passExtrasAt(track, e.source.type === "pass" ? e.source.level : 0),
         ).toContain(e);
     }
-    expect(passExtrasAt("free", 17).map((e) => e.id)).toEqual([
+    expect(passExtrasAt("free", 5).map((e) => e.id)).toEqual([
       "effect_shockwave",
     ]);
-    expect(passExtrasAt("premium", 100).map((e) => e.id)).toContain(
+    expect(passExtrasAt("free", 9).map((e) => e.id)).toEqual(["flag_vanguard"]);
+    expect(passExtrasAt("premium", 50).map((e) => e.id)).toContain(
       "effect_stellar_core",
     );
     expect(passExtrasAt("free", 1)).toEqual([]);
@@ -102,6 +114,7 @@ describe("seasonOffer", () => {
       for (const s of cratePoolSkins(kind)) expected.add(s.id);
       expected.add(CRATE_BONUS[kind].skinId);
     }
+    for (const c of passOffer("free").cosmetics) expected.add(c.skinId);
     for (const c of passOffer("premium").cosmetics) expected.add(c.skinId);
     expect(new Set(ids)).toEqual(expected);
     // Ranked-only skins are earned elsewhere: never in the season list.
@@ -110,19 +123,25 @@ describe("seasonOffer", () => {
   });
 
   it("quotes the ticket levels and XP rule the server uses", () => {
-    expect(firstTicketLevel("free", "common")).toBe(10);
-    expect(firstTicketLevel("free", "rare")).toBe(25);
+    expect(firstTicketLevel("free", "common")).toBe(5);
+    expect(firstTicketLevel("free", "rare")).toBe(13);
     // The Crates tab's "next ticket" hint: 25 and 50 pay rare, not common.
-    expect(nextTicketLevel("free", "common", 1)).toBe(10);
-    expect(nextTicketLevel("free", "common", 10)).toBe(20);
+    expect(nextTicketLevel("free", "common", 1)).toBe(5);
+    expect(nextTicketLevel("free", "common", 5)).toBe(10);
     expect(nextTicketLevel("free", "common", 20)).toBe(30);
-    expect(nextTicketLevel("free", "rare", 25)).toBe(50);
-    expect(nextTicketLevel("free", "rare", 75)).toBe(100);
-    expect(nextTicketLevel("free", "common", 90)).toBe(0);
+    expect(nextTicketLevel("free", "rare", 13)).toBe(25);
+    expect(nextTicketLevel("free", "rare", 38)).toBe(50);
+    expect(nextTicketLevel("free", "rare", 50)).toBe(0);
+    expect(nextTicketLevel("free", "common", 45)).toBe(0);
     expect(xpRules()).toMatchObject({
-      perGame: 100,
-      perWin: 300,
+      perGame: 300,
+      perWin: 500,
+      perLevel: 1000,
+      dailyCap: BP_DAILY_XP_CAP,
     });
+    // No daily limit (owner's rule, 2026-12-02): far above a day of wins.
+    expect(BP_DAILY_XP_UNLIMITED).toBe(true);
+    expect(BP_DAILY_XP_CAP).toBeGreaterThanOrEqual(1_000_000_000);
   });
 
   it("formats chances the way the crate cards print them", () => {

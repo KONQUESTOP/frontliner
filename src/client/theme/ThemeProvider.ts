@@ -5,6 +5,11 @@ import {
 } from "@openfront/engine-api/game/GameTypes";
 import { simpleHash } from "@openfront/engine-lib/Util";
 import { Colord, colord, LabaColor } from "colord";
+import {
+  PINNED_COLORS,
+  RUSTWALL_NAME,
+  TIDEBREAKER_NAME,
+} from "../hud/BootCamp";
 import { PALETTE_NAMES } from "../render/gl/GraphicsOverrides";
 import {
   createThemeSettings,
@@ -14,6 +19,16 @@ import {
 import { UserSettings } from "../UserSettings";
 import { PlayerView } from "../view";
 import { ColorAllocator } from "./ColorAllocator";
+
+/** Boot Camp's pinned colour for a player, or null to use the usual pools. */
+function tutorialColor(player: PlayerView): Colord | null {
+  if (player.type() === PlayerType.Human) return colord(PINNED_COLORS.player);
+  if (player.type() !== PlayerType.Nation) return null;
+  const name = player.name();
+  if (name === RUSTWALL_NAME) return colord(PINNED_COLORS.rustwall);
+  if (name === TIDEBREAKER_NAME) return colord(PINNED_COLORS.tidebreaker);
+  return null;
+}
 
 /**
  * The color surface consumed by PlayerView and HUD components. Built from
@@ -153,6 +168,16 @@ export class SettingsTheme implements Theme {
    * allocated from the matching pool (human / nation).
    */
   territoryColor(player: PlayerView): Colord {
+    // Boot Camp pins its three colours, so the cards' names and colours
+    // always agree. Client-only: the simulation never sees colours.
+    // Guarded: replay palettes pass a bare stub, not a PlayerView.
+    if (
+      typeof player.inTutorialGame === "function" &&
+      player.inTutorialGame()
+    ) {
+      const pinned = tutorialColor(player);
+      if (pinned !== null) return pinned;
+    }
     const team = player.team();
     if (team !== null) {
       return this.teamColorForPlayer(team, player.id());

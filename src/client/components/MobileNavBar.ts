@@ -104,24 +104,6 @@ export class MobileNavBar extends LitElement {
               id="game-version"
               class="relative l-header__highlightText navhud-version text-center"
             ></div>
-            <!-- Required copyright notice (AGPL §7), kept small. -->
-            <div
-              class="relative text-[10px] leading-tight text-white/55 text-center"
-              data-i18n="main.copyright"
-            ></div>
-            <!-- AGPL §13 source offer: players can get this game's source. -->
-            <a
-              href="https://github.com/KONQUESTOP/frontliner"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="relative navhud-src text-[10px] leading-tight text-white/55 hover:text-white/85 underline no-game-portal"
-              data-i18n="main.source_code"
-            ></a>
-            <!-- Inside CrazyGames: the same offer as text, no outbound link. -->
-            <span
-              class="relative navhud-src text-[10px] leading-tight text-white/55 game-portal-only select-text"
-              data-i18n="main.source_code_portal"
-            ></span>
           </div>
         </div>
         <!-- Mobile Navigation Menu Items (same order as the desktop bar) -->

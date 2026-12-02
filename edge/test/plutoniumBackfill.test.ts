@@ -1,6 +1,7 @@
 // Plutonium on levels claimed before Plutonium existed (migration 0013 and
-// the claim paths' own back-pay), and level 100 skins that are already owned
-// when their level is claimed.
+// the claim paths' own back-pay), capstone skins (Frontliner Pass level 50,
+// ranked level 100) that are already owned when their level is claimed, and
+// the pass level 3 common skins (first copy and duplicate).
 
 import {
   BattlePassClaimResponseSchema,
@@ -12,6 +13,9 @@ import {
 } from "@openfront/shared/FrontlinerCatalog";
 import {
   BP_MAX_LEVEL,
+  DUPLICATE_REFUND_CAPS,
+  duplicateRefund,
+  PASS_COMMON_SKINS,
   PASS_TRACKS,
   passPlutonium,
   RANKED_MAX_LEVEL,
@@ -83,6 +87,27 @@ async function claimRanked(u: TestUser, levels: number[]) {
   return RankedClaimResponseSchema.parse(await res.json()).granted;
 }
 
+/**
+ * The pass Plutonium table of the 100-level season, as migration 0013 froze
+ * it (FrontlinerRewards.passPlutonium before the 50-level pass).
+ */
+const LEGACY_FREE_PU: Record<number, number> = {
+  5: 5,
+  15: 5,
+  35: 5,
+  45: 10,
+  55: 5,
+  65: 5,
+  85: 5,
+  95: 10,
+};
+function legacyPassPlutonium(track: string, level: number): number {
+  if (track === "free") return LEGACY_FREE_PU[level] ?? 0;
+  if (LEGACY_FREE_PU[level] !== undefined) return 25;
+  return level % 10 === 8 ? 20 : 0;
+}
+const LEGACY_MAX_LEVEL = 100;
+
 /** A pass claim as the code before migration 0012 wrote it: no Plutonium. */
 async function legacyPassClaim(u: TestUser, track: string, level: number) {
   const season = await currentSeason(env.DB, Date.now());
@@ -119,18 +144,18 @@ async function runBackfill() {
 }
 
 describe("Plutonium on levels claimed before it existed", () => {
-  it("a pass claim pays a level 5 claimed earlier, once", async () => {
+  it("a pass claim pays a level 2 claimed earlier, once", async () => {
     const u = await createUser();
     await grant(u, { xp: 5_500 }); // level 6
-    await legacyPassClaim(u, "free", 5);
+    await legacyPassClaim(u, "free", 2);
     expect((await wallet(u.id))!.plutonium).toBe(0);
-    // Claiming level 6 (no Plutonium of its own) also pays level 5's.
+    // Claiming level 6 (no Plutonium of its own) also pays level 2's.
     const g = await claimPass(u, [{ track: "free", level: 6 }]);
-    expect(g.plutonium).toBe(passPlutonium("free", 5));
+    expect(g.plutonium).toBe(passPlutonium("free", 2));
     expect((await wallet(u.id))!.plutonium).toBe(5);
-    // Claiming level 5 again changes nothing.
+    // Claiming level 2 again changes nothing.
     const again = await claimPass(u, [
-      { track: "free", level: 5 },
+      { track: "free", level: 2 },
       { track: "free", level: 6 },
     ]);
     expect(again).toMatchObject({ caps: 0, plutonium: 0 });
@@ -142,7 +167,7 @@ describe("Plutonium on levels claimed before it existed", () => {
       .bind(u.id)
       .all();
     expect(rows.results).toEqual([
-      { reason: "bp_pu", ref: "s1:free:5", d_plutonium: 5 },
+      { reason: "bp_pu", ref: "s1:free:2", d_plutonium: 5 },
     ]);
     await expectLedgerMatchesWallet(u);
   });
@@ -165,17 +190,19 @@ describe("Plutonium on levels claimed before it existed", () => {
     const grants = await Promise.all(
       [7, 9, 11, 12].map((level) => claimPass(u, [{ track: "free", level }])),
     );
-    expect(grants.reduce((s, g) => s + g.plutonium, 0)).toBe(20);
-    expect((await wallet(u.id))!.plutonium).toBe(20);
+    const owed = passPlutonium("premium", 18);
+    expect(owed).toBeGreaterThan(0);
+    expect(grants.reduce((s, g) => s + g.plutonium, 0)).toBe(owed);
+    expect((await wallet(u.id))!.plutonium).toBe(owed);
     await expectLedgerMatchesWallet(u);
   });
 
-  it("migration 0013 back-pays every claimed level, at the rewards table's amounts", async () => {
+  it("migration 0013 back-pays every claimed level, at the 100-level table's amounts", async () => {
     const u = await createUser();
     const other = await createUser();
     await grant(u, { premium: true });
     for (const track of PASS_TRACKS)
-      for (let level = 1; level <= BP_MAX_LEVEL; level++)
+      for (let level = 1; level <= LEGACY_MAX_LEVEL; level++)
         await legacyPassClaim(u, track, level);
     for (let level = 1; level <= RANKED_MAX_LEVEL; level++)
       await legacyRankedClaim(u, level);
@@ -194,8 +221,8 @@ describe("Plutonium on levels claimed before it existed", () => {
     );
     const want = new Map<string, number>();
     for (const track of PASS_TRACKS)
-      for (let level = 1; level <= BP_MAX_LEVEL; level++) {
-        const p = passPlutonium(track, level);
+      for (let level = 1; level <= LEGACY_MAX_LEVEL; level++) {
+        const p = legacyPassPlutonium(track, level);
         if (p > 0) want.set(`bp_pu/s${season.id}:${track}:${level}`, p);
       }
     for (let level = 1; level <= RANKED_MAX_LEVEL; level++) {
@@ -203,30 +230,44 @@ describe("Plutonium on levels claimed before it existed", () => {
       if (p > 0) want.set(`ranked_pu/shared:${level}`, p);
     }
     expect(got).toEqual(want);
-    const total = seasonPlutonium("free") + seasonPlutonium("premium") + 4 * 25;
+    // The 100-level season paid 50 + 400 on the pass, as the 50-level does.
+    expect(seasonPlutonium("free") + seasonPlutonium("premium")).toBe(450);
+    const total = 450 + 4 * 25;
     expect((await wallet(u.id))!.plutonium).toBe(total);
     expect((await wallet(other.id))!.plutonium).toBe(5);
 
-    // Idempotent: a second run, and a later claim, pay nothing more.
+    // Idempotent: a second run pays nothing more, and neither does a later
+    // claim on any level the migration paid.
     await runBackfill();
     expect((await wallet(u.id))!.plutonium).toBe(total);
+    // A later claim does pay the 50-level table's Plutonium levels that were
+    // claimed under the 100-level table and paid nothing then (a level's
+    // Plutonium is owed by its ref): the carry-over of the remap.
+    let carry = 0;
+    for (const track of PASS_TRACKS)
+      for (let level = 1; level <= BP_MAX_LEVEL; level++)
+        if (legacyPassPlutonium(track, level) === 0)
+          carry += passPlutonium(track, level);
     await grant(u, { xp: 99_000, rankedXp: { xp: 99_000 } });
+    expect((await claimPass(u, [{ track: "free", level: 5 }])).plutonium).toBe(
+      carry,
+    );
     expect((await claimPass(u, [{ track: "free", level: 5 }])).plutonium).toBe(
       0,
     );
     expect((await claimRanked(u, [100])).plutonium).toBe(0);
-    expect((await wallet(u.id))!.plutonium).toBe(total);
+    expect((await wallet(u.id))!.plutonium).toBe(total + carry);
     await expectLedgerMatchesWallet(u);
     await expectLedgerMatchesWallet(other);
   });
 });
 
-describe("a level 100 skin that is already owned", () => {
+describe("a capstone skin that is already owned", () => {
   it("the Frontliner Pass legendary pays its store price in Plutonium", async () => {
     const u = await createUser();
     // Already owned: from the store, a crate or a grant, all the same row.
-    await grant(u, { xp: 99_000, premium: true, skin: LEGENDARY_SKIN_ID });
-    const g = await claimPass(u, [{ track: "premium", level: 100 }]);
+    await grant(u, { xp: 49_000, premium: true, skin: LEGENDARY_SKIN_ID });
+    const g = await claimPass(u, [{ track: "premium", level: 50 }]);
     expect(g.skins).toEqual([LEGENDARY_SKIN_ID]);
     expect(g.duplicates).toEqual([LEGENDARY_SKIN_ID]);
     expect(g.plutonium).toBe(STORE_PRICES.legendary);
@@ -239,21 +280,21 @@ describe("a level 100 skin that is already owned", () => {
     expect(owned?.count).toBe(2);
     // The refund rides on the level's own ledger row; a repeat pays nothing.
     const row = await env.DB.prepare(
-      `SELECT d_plutonium FROM ledger WHERE user_id = ? AND reason = 'bp' AND ref = 's1:premium:100'`,
+      `SELECT d_plutonium FROM ledger WHERE user_id = ? AND reason = 'bp' AND ref = 's1:premium:50'`,
     )
       .bind(u.id)
       .first<{ d_plutonium: number }>();
     expect(row?.d_plutonium).toBe(STORE_PRICES.legendary);
     expect(
-      (await claimPass(u, [{ track: "premium", level: 100 }])).plutonium,
+      (await claimPass(u, [{ track: "premium", level: 50 }])).plutonium,
     ).toBe(0);
     await expectLedgerMatchesWallet(u);
   });
 
   it("a first copy pays no refund", async () => {
     const u = await createUser();
-    await grant(u, { xp: 99_000, premium: true });
-    const g = await claimPass(u, [{ track: "premium", level: 100 }]);
+    await grant(u, { xp: 49_000, premium: true });
+    const g = await claimPass(u, [{ track: "premium", level: 50 }]);
     expect(g).toMatchObject({
       skins: [LEGENDARY_SKIN_ID],
       duplicates: [],
@@ -280,6 +321,79 @@ describe("a level 100 skin that is already owned", () => {
     expect(g.duplicates).toEqual([EPIC_SKIN_ID]);
     // Level 100 also pays its own 25 (owed: 25, 50 and 75 were never claimed).
     expect(g.plutonium).toBe(STORE_PRICES.epic + rankedPlutonium(100));
+    await expectLedgerMatchesWallet(u);
+  });
+});
+
+describe("the level 3 common skins", () => {
+  async function ownedSkin(u: TestUser, skinId: string) {
+    return env.DB.prepare(
+      `SELECT count, source FROM owned_skins WHERE user_id = ? AND skin_id = ?`,
+    )
+      .bind(u.id, skinId)
+      .first<{ count: number; source: string }>();
+  }
+
+  it("a first copy lands on both tracks, with no CAPS", async () => {
+    const u = await createUser();
+    await grant(u, { xp: 2_000, premium: true }); // level 3
+    const g = await claimPass(u, [
+      { track: "free", level: 3 },
+      { track: "premium", level: 3 },
+    ]);
+    expect(g).toMatchObject({
+      caps: 0,
+      commonTickets: 0,
+      rareTickets: 0,
+      skins: [PASS_COMMON_SKINS.free, PASS_COMMON_SKINS.premium],
+      duplicates: [],
+      plutonium: 0,
+    });
+    // Listed only when a skin was already owned.
+    expect(g.refunded).toBeUndefined();
+    expect(await ownedSkin(u, "field_olive")).toEqual({
+      count: 1,
+      source: "pass",
+    });
+    expect(await ownedSkin(u, "desert_ops")).toEqual({
+      count: 1,
+      source: "pass",
+    });
+    await expectLedgerMatchesWallet(u);
+  });
+
+  it("already owned (e.g. from a crate) it lands as a duplicate and pays the crate refund in CAPS", async () => {
+    const u = await createUser();
+    await grant(u, { xp: 2_000, skin: "field_olive" }); // level 3
+    const before = (await wallet(u.id))!.caps;
+    const g = await claimPass(u, [{ track: "free", level: 3 }]);
+    expect(g).toMatchObject({
+      caps: DUPLICATE_REFUND_CAPS.common,
+      skins: ["field_olive"],
+      duplicates: [],
+      refunded: ["field_olive"],
+      plutonium: 0,
+    });
+    expect(duplicateRefund("field_olive")).toBe(25);
+    expect((await wallet(u.id))!.caps).toBe(before + 25);
+    expect((await ownedSkin(u, "field_olive"))?.count).toBe(2);
+    // A repeat pays nothing and adds no copy.
+    const again = await claimPass(u, [{ track: "free", level: 3 }]);
+    expect(again).toMatchObject({ caps: 0, skins: [] });
+    expect(again.refunded).toBeUndefined();
+    expect((await ownedSkin(u, "field_olive"))?.count).toBe(2);
+    await expectLedgerMatchesWallet(u);
+  });
+
+  it("level 2 pays the Plutonium that level 3 used to", async () => {
+    const u = await createUser();
+    await grant(u, { xp: 2_000, premium: true }); // level 3
+    const g = await claimPass(u, [
+      { track: "free", level: 2 },
+      { track: "premium", level: 2 },
+    ]);
+    expect(g.plutonium).toBe(5 + 25);
+    expect(g.caps).toBe(116 + 348);
     await expectLedgerMatchesWallet(u);
   });
 });

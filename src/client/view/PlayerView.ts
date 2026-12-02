@@ -434,6 +434,11 @@ export class PlayerView implements PlayerLike {
   deathPosition(): number | null {
     return this.state.deathPosition;
   }
+  /** Whether this player is in the Boot Camp tutorial game (pinned colours). */
+  inTutorialGame(): boolean {
+    return this.game.config().gameConfig().tutorial === true;
+  }
+
   isPlayer(): this is PlayerView {
     return true;
   }

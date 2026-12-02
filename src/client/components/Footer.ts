@@ -41,8 +41,8 @@ export class Footer extends LitElement {
         class="[.in-game_&]:hidden bg-transparent flex flex-col items-center justify-center gap-1 pt-1 pb-3 text-white/75 [text-shadow:0_1px_3px_rgb(0_0_0/0.9)] w-full shrink-0 relative z-50 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:items-center lg:gap-0 sm:compact:[zoom:0.75]"
       >
         <!-- Owner's decision: no links in the footer. The required copyright
-             notice (AGPL §7) is shown under the logo in the desktop nav bar
-             and in the phone menu (the main menu) instead. Only the language
+             notice (AGPL §7) is shown on the loading screen and at the foot
+             of the profile menu (NavAccountMenu) instead. Only the language
              selector and the Steam build's version line remain here. -->
         <div
           class="flex w-full flex-col items-center gap-1 lg:col-start-2 lg:w-auto"

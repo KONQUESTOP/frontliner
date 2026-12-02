@@ -6,9 +6,13 @@
 //   passReward   <- src/client/battlepass/TestState.ts passReward
 //   rankedReward <- src/client/ranked/RankedProgress.ts rankedReward
 // edge/test/node/rewardsParity.test.ts checks both against the client at
-// levels 1..100, and the crate odds over 10^6 seeded rolls.
+// every level (pass 1..BP_MAX_LEVEL, ranked 1..RANKED_MAX_LEVEL), and the
+// crate odds over 10^6 seeded rolls.
 //
 // Skin sources (edge/test/node/skinSources.test.ts enumerates them):
+//   common    common crates, the ranked track every 10 levels, the store,
+//             and pass level PASS_COMMON_SKIN_LEVEL (3) on each track
+//             (PASS_COMMON_SKINS: Free Field Olive, Frontliner Desert Ops)
 //   epic      ONLY rankedReward(RANKED_MAX_LEVEL) and the BONUS_PPM band of
 //             a COMMON crate
 //   legendary ONLY passReward("premium", PASS_LEGENDARY_LEVEL) and the
@@ -40,15 +44,28 @@ import { STORE_PRICES } from "./FrontlinerStore";
 export type PassTrack = "free" | "premium";
 export const PASS_TRACKS = ["free", "premium"] as const;
 
-export const BP_MAX_LEVEL = 100;
+// 50 levels of 1,000 XP (owner's rule, 2026-12-02; was 100 levels of 1,000
+// XP with 100 per game and 300 per win). There is no daily XP limit any more
+// (BP_DAILY_XP_UNLIMITED, owner's rule 2026-12-02). The season row (seasons.max_level, see
+// edge/migrations/0024_bp_50_levels.sql) must match BP_MAX_LEVEL.
+export const BP_MAX_LEVEL = 50;
 /** The Frontliner Pass (premium track) level that pays the legendary skin. */
-export const PASS_LEGENDARY_LEVEL = 100;
+export const PASS_LEGENDARY_LEVEL = 50;
 export const BP_XP_PER_LEVEL = 1000;
-/** Battle-pass XP one account can earn per UTC day. */
-export const BP_DAILY_XP_CAP = 1500;
+/**
+ * Battle-pass XP one account can earn per UTC day. Unlimited since
+ * 2026-12-02 (owner's rule): the cap code paths stay (gameCredit binds it as
+ * a SQL parameter, /battlepass/@me reports it) with a cap no account can
+ * reach, a SQL-safe integer (well inside 2^31). The client says nothing
+ * about a daily limit while BP_DAILY_XP_UNLIMITED. The ranked daily cap
+ * (gameCredit.RANKED_DAILY_XP_CAP) is unchanged.
+ */
+export const BP_DAILY_XP_CAP = 1_000_000_000;
+/** True while BP_DAILY_XP_CAP is effectively no limit. */
+export const BP_DAILY_XP_UNLIMITED = true;
 /** Battle-pass XP for finishing a game, and for winning one. */
-export const BP_XP_PER_GAME = 100;
-export const BP_XP_PER_WIN = 300;
+export const BP_XP_PER_GAME = 300;
+export const BP_XP_PER_WIN = 500;
 
 export type PassReward =
   | { type: "caps"; amount: number }
@@ -56,53 +73,87 @@ export type PassReward =
   | { type: "skin"; skinId: string };
 
 /**
- * What each level pays on each track: CAPS on normal levels, a common ticket
- * every 10th level and a rare ticket every 25th (25, 50, 75 and 100 are rare,
- * not common). Premium pays 150 CAPS instead of 50 and two tickets instead of
- * one, and its level 100 pays the legendary skin. The free track never pays
- * a skin.
+ * The levels that pay a rare ticket instead of a common one: a quarter of the
+ * way through the season each (the 100-level season's 25, 50, 75 and 100,
+ * halved and rounded up).
+ */
+export const PASS_RARE_LEVELS: readonly number[] = [13, 25, 38, 50];
+
+/**
+ * The pass level that pays a common skin on each track (owner's rule,
+ * 2026-12-02), instead of its CAPS. Commons in the crate pool, so a player may
+ * already own one: the claim then lands it as a duplicate (count + 1) and
+ * pays the crate duplicate refund (duplicateRefund, 25 CAPS), as a crate
+ * that drops an owned common does.
+ */
+export const PASS_COMMON_SKIN_LEVEL = 3;
+export const PASS_COMMON_SKINS: Readonly<Record<PassTrack, string>> = {
+  free: "field_olive",
+  premium: "desert_ops",
+};
+
+/** CAPS a normal (non-ticket) level pays on the Free and Frontliner Pass. */
+export const PASS_CAPS_FREE = 116;
+export const PASS_CAPS_PREMIUM = 348;
+
+/**
+ * What each level pays on each track: CAPS on normal levels, a common skin
+ * at PASS_COMMON_SKIN_LEVEL (3), a common ticket every 5th level and a rare
+ * ticket at PASS_RARE_LEVELS (25 and 50 are rare, not common). Premium pays
+ * 348 CAPS instead of 116 and two tickets instead of one, and its level 50
+ * pays the legendary skin. The only skins the passes pay are the two level 3
+ * commons and the premium level 50 legendary. Over a season: Free 8 common +
+ * 4 rare tickets, 4,292 CAPS and Field Olive; Frontliner 16 common + 6 rare,
+ * 12,876 CAPS, Desert Ops and the legendary. (Before the level 3 skins, 4,408
+ * and 13,224 CAPS.)
  */
 export function passReward(track: PassTrack, level: number): PassReward {
   const premium = track === "premium";
   if (premium && level === PASS_LEGENDARY_LEVEL)
     return { type: "skin", skinId: LEGENDARY_SKIN_ID };
+  if (level === PASS_COMMON_SKIN_LEVEL)
+    return { type: "skin", skinId: PASS_COMMON_SKINS[track] };
   const tickets = premium ? 2 : 1;
-  if (level % 25 === 0)
+  if (PASS_RARE_LEVELS.includes(level))
     return { type: "ticket", crate: "rare", count: tickets };
-  if (level % 10 === 0)
+  if (level % 5 === 0)
     return { type: "ticket", crate: "common", count: tickets };
-  return { type: "caps", amount: premium ? 150 : 50 };
+  return {
+    type: "caps",
+    amount: premium ? PASS_CAPS_PREMIUM : PASS_CAPS_FREE,
+  };
 }
 
 /**
- * Free Pass levels that also pay Plutonium, on top of their CAPS: the 5s that
- * are not ticket levels. 50 Plutonium over the season.
+ * Free Pass levels that also pay Plutonium, on top of their CAPS (never a
+ * ticket or skin level). 50 Plutonium over the season. (Level 2's was level
+ * 3's until level 3 paid a skin, 2026-12-02.)
  */
 const FREE_PLUTONIUM: Readonly<Record<number, number>> = {
-  5: 5,
-  15: 5,
-  35: 5,
-  45: 10,
-  55: 5,
-  65: 5,
-  85: 5,
-  95: 10,
+  2: 5,
+  8: 5,
+  18: 5,
+  23: 10,
+  28: 5,
+  33: 5,
+  43: 5,
+  48: 10,
 };
 
 /**
  * Frontliner Pass levels that also pay Plutonium: 25 on the same eight levels
- * as the free track, 20 on every level ending in 8. 400 over the season, so
- * both tracks together (450) buy two rares and the epic (2 x 100 + 250).
+ * as the free track, 20 on every level ending in 4 or 9. 400 over the season,
+ * so both tracks together (450) buy two rares and the epic (2 x 100 + 250).
  */
 function premiumPlutonium(level: number): number {
   if (FREE_PLUTONIUM[level] !== undefined) return 25;
-  if (level % 10 === 8) return 20;
+  if (level % 5 === 4) return 20;
   return 0;
 }
 
 /**
  * The Plutonium a pass level pays, in addition to its passReward (0 on most
- * levels). Never on ticket levels or the level 100 skin.
+ * levels). Never on ticket levels or skin levels (3, and premium 50).
  */
 export function passPlutonium(track: PassTrack, level: number): number {
   if (!Number.isInteger(level) || level < 1 || level > BP_MAX_LEVEL) return 0;
@@ -145,6 +196,17 @@ export function passRewardDelta(
 }
 
 /**
+ * A season's battle-pass max level as the edge uses it: the season row's
+ * max_level, never above BP_MAX_LEVEL, since passReward has no table past it
+ * (a season row still at the 100-level value reads as 50).
+ */
+export function passMaxLevel(
+  seasonMaxLevel: number | null | undefined,
+): number {
+  return Math.min(seasonMaxLevel ?? BP_MAX_LEVEL, BP_MAX_LEVEL);
+}
+
+/**
  * The level a total XP reaches. A new account is level 1 with 0 XP, as in the
  * client sandbox (whose level-1 rewards are claimable at once), and every
  * `xpPerLevel` XP adds a level up to `maxLevel`.
@@ -184,7 +246,10 @@ export function gameBattlePassXp(args: {
   return args.privateLobby ? Math.floor(base / 2) : base;
 }
 
-/** How much of `xp` fits under the daily cap after `alreadyToday`. */
+/**
+ * How much of `xp` fits under the daily cap after `alreadyToday` (all of it
+ * while BP_DAILY_XP_UNLIMITED).
+ */
 export function capDailyXp(xp: number, alreadyToday: number): number {
   return Math.max(0, Math.min(xp, BP_DAILY_XP_CAP - alreadyToday));
 }
@@ -340,11 +405,13 @@ export function rollCrateOutcome(
 }
 
 /**
- * Plutonium a reward track pays instead when its skin (the Frontliner Pass
- * level 100 legendary, the ranked level 100 epic) is already owned, e.g.
- * bought in the store or pulled from a crate first: the skin's store price,
- * so the capstone is never worth nothing. The skin still lands (count + 1),
- * as a crate duplicate does.
+ * Plutonium a reward track pays instead when its capstone skin (the
+ * Frontliner Pass level 50 legendary, the ranked level 100 epic) is already
+ * owned, e.g. bought in the store or pulled from a crate first: the skin's
+ * store price, so the capstone is never worth nothing. The skin still lands
+ * (count + 1), as a crate duplicate does. Not for the pass level 3 commons,
+ * which pay the crate refund (duplicateRefund) instead, nor the ranked
+ * commons, which pay nothing extra.
  */
 export function trackDuplicatePlutonium(skinId: string): number {
   const s = catalogSkin(skinId);

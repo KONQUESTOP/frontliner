@@ -40,6 +40,7 @@ export type BootInterrupt =
   | "username-temporary"
   | "steam-notice"
   | "grant-welcome"
+  | "bootcamp-offer"
   | "renewal-pushed"
   | "username-claim"
   | "grant-ended"
@@ -112,6 +113,12 @@ export interface BootInterruptInputs {
   promotionsPromptDue: boolean;
   /** promotionsPromptStringsReady(...), as grantStringsReady. */
   promotionsPromptStringsReady: boolean;
+  /**
+   * bootcampOfferDue(...) — a brand-new player who has never been offered
+   * Boot Camp. Optional: absent reads as not due. Only bootInterruptsForBoot
+   * looks at it; nextBootInterrupt keeps its one-per-boot ranking.
+   */
+  bootcampOfferDue?: boolean;
 }
 
 /**
@@ -298,6 +305,66 @@ export function nextBootInterrupt(
     return "report-thanks";
 
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Boot Camp offer
+// ---------------------------------------------------------------------------
+
+/** At most this many interrupts on one boot (the Boot Camp offer's slot). */
+export const MAX_BOOT_INTERRUPTS = 2;
+
+/** The interrupts the Boot Camp offer ranks below; it goes ahead of the rest. */
+const RANKED_ABOVE_BOOTCAMP_OFFER: ReadonlySet<BootInterrupt> = new Set([
+  "username-temporary",
+  "steam-notice",
+  "grant-welcome",
+]);
+
+/**
+ * Is the first-visit Boot Camp offer (docs/BootCamp.md) due? Only for a
+ * brand-new player: no game played, Boot Camp never finished and never
+ * offered (or skipped) on this device. Not when the portal autostart flag
+ * drops the player into Boot Camp anyway.
+ */
+export function bootcampOfferDue(facts: {
+  gamesPlayed: number;
+  done: boolean;
+  offered: boolean;
+  portalAutostart: boolean;
+}): boolean {
+  return (
+    facts.gamesPlayed === 0 &&
+    !facts.done &&
+    !facts.offered &&
+    !facts.portalAutostart
+  );
+}
+
+/**
+ * Every interrupt this boot gets, in order: nextBootInterrupt's one, plus the
+ * Boot Camp offer when it's due, ranked after `grant-welcome` (ahead of the
+ * claim prompt, notices and rewards: a new player's first two minutes decide
+ * whether there is a second session). At most MAX_BOOT_INTERRUPTS. The other
+ * interrupts keep their one-per-boot rule; only the offer adds a second.
+ *
+ * Main runs them one after the other and re-checks bootInterruptsAllowed
+ * between them, since the first can navigate away (the rename form).
+ */
+export function bootInterruptsForBoot(
+  inputs: BootInterruptInputs,
+): BootInterrupt[] {
+  if (!inputs.cleanHomepage) return [];
+  const first = nextBootInterrupt(inputs);
+  const out: BootInterrupt[] = first === null ? [] : [first];
+  if (inputs.bootcampOfferDue === true) {
+    if (first !== null && RANKED_ABOVE_BOOTCAMP_OFFER.has(first)) {
+      out.push("bootcamp-offer");
+    } else {
+      out.unshift("bootcamp-offer");
+    }
+  }
+  return out.slice(0, MAX_BOOT_INTERRUPTS);
 }
 
 // ---------------------------------------------------------------------------
@@ -696,6 +763,15 @@ export interface BootInterruptPorts {
   markPromotionsPromptSeen(): void;
   /** UserSettings.setHideSaleBanners: turns store promotions off. */
   setHidePromotions(hide: boolean): void;
+  /**
+   * Opens the Boot Camp offer (BootCampOffer.ts, loaded on demand); resolves
+   * true for Start Boot Camp, false for Not now or the X.
+   */
+  offerBootCamp?(): Promise<boolean>;
+  /** Records the offer as made (fl_bootcamp_offered). */
+  markBootCampOffered?(): void;
+  /** Starts Boot Camp (the start-tutorial event). */
+  startBootCamp?(): void;
   now(): number;
 }
 
@@ -742,10 +818,14 @@ export async function runBootInterrupt(
   if (interrupt !== null && interrupt !== "promotions-prompt") {
     otherInterruptShownThisLaunch = true;
   }
+  const offer = ports.offerBootCamp;
   await runInterrupt(interrupt, context, {
     ...ports,
     confirm: (...args) => whileDialogOpen(() => ports.confirm(...args)),
     alert: (...args) => whileDialogOpen(() => ports.alert(...args)),
+    ...(offer !== undefined
+      ? { offerBootCamp: () => whileDialogOpen(() => offer()) }
+      : {}),
   });
 }
 
@@ -969,6 +1049,15 @@ async function runInterrupt(
       );
       ports.markPromotionsPromptSeen();
       if (hide) ports.setHidePromotions(true);
+      return;
+    }
+    case "bootcamp-offer": {
+      if (ports.offerBootCamp === undefined) return;
+      // Recorded once answered, like the other one-shot prompts: a reload
+      // under the open offer must not spend its only showing.
+      const start = await ports.offerBootCamp();
+      ports.markBootCampOffered?.();
+      if (start) ports.startBootCamp?.();
       return;
     }
     case "rewards":

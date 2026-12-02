@@ -8,6 +8,7 @@ import { EventBus } from "@openfront/shared/EventBus";
 import { LitElement, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { Controller } from "../../Controller";
+import { fieldGuideTipsFor } from "../../FieldGuideMode";
 import { KeyboardLayoutController } from "../../KeyboardLayout";
 import { Platform } from "../../Platform";
 import { GoToPlayerEvent } from "../../TransformHandler";
@@ -16,6 +17,7 @@ import { UserSettings } from "../../UserSettings";
 import { resolveKeybindLabel, textDirection, translateText } from "../../Utils";
 import { GameView } from "../../view";
 import { PlayerView } from "../../view/PlayerView";
+import { FieldGuideTip, FieldGuideTips } from "../FieldGuideTips";
 import { HUD_ICON_BUTTON } from "../HudModal";
 import {
   TutorialContext,
@@ -132,6 +134,13 @@ export class TutorialPanel extends LitElement implements Controller {
   @state() private attackNations = false;
   private completeTicks: number | null = null;
   private highlight: TutorialHighlight | null = null;
+  /**
+   * Tips mode (the Quick Skirmish after Boot Camp, see FieldGuideMode): at
+   * most three first-time one-liners instead of the step list.
+   */
+  private tipsMode = false;
+  private tips = new FieldGuideTips();
+  @state() private tip: FieldGuideTip | null = null;
 
   createRenderRoot() {
     return this;
@@ -145,11 +154,14 @@ export class TutorialPanel extends LitElement implements Controller {
       // The steps walk a new game from its spawn; a resumed save is well
       // past that, and would hold the spawn ring up until the next attack.
       // The onboarding tutorial has its own guide (OnboardingOverlay).
+      this.tipsMode = fieldGuideTipsFor(this.game.gameID());
       this.setActive(
-        !this.userSettings.tutorialDismissed() &&
+        (this.tipsMode || !this.userSettings.tutorialDismissed()) &&
           !this.game.resumedFromSave() &&
           this.game.config().gameConfig().tutorial !== true,
       );
+      // Tips mode stays out of the layout until a tip is due.
+      if (this.tipsMode) this.classList.add("hidden");
     }
     if (!this.active) return;
 
@@ -160,6 +172,11 @@ export class TutorialPanel extends LitElement implements Controller {
       (player.hasSpawned() && !player.isAlive())
     ) {
       this.setActive(false);
+      return;
+    }
+
+    if (this.tipsMode) {
+      this.tickTips(player);
       return;
     }
 
@@ -197,6 +214,38 @@ export class TutorialPanel extends LitElement implements Controller {
     this.setHighlight(target);
     this.syncMapMarkers(target);
     this.game.setOwnSpawnRing(target === "territory");
+  }
+
+  /** Tips mode: feed this tick's facts to the tips and show what's due. */
+  private tickTips(player: PlayerView) {
+    this.refreshBordering(player);
+    const bordering = this.borderingIds;
+    const maxTroops = this.game.config().maxTroops(player);
+    const tip = this.tips.update({
+      playing:
+        player.hasSpawned() && player.isAlive() && !this.game.inSpawnPhase(),
+      troopShare: player.troops() / Math.max(maxTroops, 1),
+      enemyDefensePost:
+        bordering !== null &&
+        bordering.size > 0 &&
+        this.game
+          .units(UnitType.DefensePost)
+          .some((u) => bordering.has(u.owner().smallID())),
+      coast:
+        this.hasCoast === true &&
+        !this.game.config().isUnitDisabled(UnitType.TransportShip),
+    });
+    if (tip !== this.tip) {
+      this.tip = tip;
+      // Out of the HUD column's flow while there's nothing to say.
+      this.classList.toggle("hidden", tip === null);
+    }
+  }
+
+  private closeTip() {
+    this.tips.dismiss();
+    this.tip = null;
+    this.classList.add("hidden");
   }
 
   /**
@@ -441,6 +490,7 @@ export class TutorialPanel extends LitElement implements Controller {
 
   render() {
     if (!this.active) return nothing;
+    if (this.tipsMode) return this.renderTip();
     // One DOM, two layouts, CSS only: a wrapping row where progress and step
     // take full rows. Below sm the actions and the close share a wrapper put
     // right after the title (-order-1) that wraps as one piece, end-aligned;
@@ -482,6 +532,39 @@ export class TutorialPanel extends LitElement implements Controller {
             <of-icon name="close" size="16"></of-icon>
           </button>
         </div>
+      </div>
+    `;
+  }
+
+  /** Tips mode: one line, "Field Guide · Tip", and a close. */
+  private renderTip() {
+    const tip = this.tip;
+    if (tip === null) return nothing;
+    const key =
+      tip === "coast" && Platform.isTouch
+        ? "tutorial.tips.coast_touch"
+        : `tutorial.tips.${tip}`;
+    return html`
+      <div
+        dir=${textDirection()}
+        class="hud-panel pointer-events-auto flex w-full items-center gap-2 p-2 text-sm text-white sm:mb-1 sm:rounded-xl"
+        role="status"
+        data-field-guide-tip=${tip}
+        @contextmenu=${(e: MouseEvent) => e.preventDefault()}
+      >
+        <span
+          class="hud-caps shrink-0 ps-2 text-[11px] font-bold uppercase tracking-[0.12em] text-cyber-yellow"
+          >${translateText("tutorial.tips.label")}</span
+        >
+        <span class="min-w-0 flex-1" dir="auto">${translateText(key)}</span>
+        <button
+          class="${HUD_ICON_BUTTON} shrink-0"
+          title=${translateText("tutorial.close")}
+          aria-label=${translateText("tutorial.close")}
+          @click=${() => this.closeTip()}
+        >
+          <of-icon name="close" size="16"></of-icon>
+        </button>
       </div>
     `;
   }

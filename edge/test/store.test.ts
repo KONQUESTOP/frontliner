@@ -397,18 +397,18 @@ describe("Plutonium sources", () => {
     const u = await createUser();
     await grant(u, { premium: true, xp: 17_000 }); // level 18
     const items = [
-      { track: "free", level: 5 },
-      { track: "free", level: 15 },
-      { track: "premium", level: 5 },
-      { track: "premium", level: 8 },
-      { track: "premium", level: 18 },
+      { track: "free", level: 2 },
+      { track: "free", level: 8 },
+      { track: "premium", level: 2 },
+      { track: "premium", level: 4 },
+      { track: "premium", level: 9 },
       { track: "free", level: 10 },
     ];
     const res = await call(u, "POST", "/papi/battlepass/claim", { items });
     const body = BattlePassClaimResponseSchema.parse(await res.json());
     // Free 5 + 5; premium 25 + 20 + 20.
     expect(body.granted.plutonium).toBe(5 + 5 + 25 + 20 + 20);
-    expect(body.granted.caps).toBe(50 * 2 + 150 * 3);
+    expect(body.granted.caps).toBe(116 * 2 + 348 * 3);
     expect(body.granted.commonTickets).toBe(1);
     expect(body.wallet.plutonium).toBe(75);
     const again = BattlePassClaimResponseSchema.parse(

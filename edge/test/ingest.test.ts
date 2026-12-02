@@ -8,6 +8,7 @@ import {
 import { GameXpResponseSchema } from "@openfront/shared/ApiSchemas";
 import {
   BP_DAILY_XP_CAP,
+  BP_DAILY_XP_UNLIMITED,
   BP_XP_PER_GAME,
   BP_XP_PER_WIN,
 } from "@openfront/shared/FrontlinerRewards";
@@ -318,17 +319,19 @@ describe("who gets credit", () => {
 });
 
 describe("battle-pass XP", () => {
-  it("the daily cap holds across games", async () => {
+  it("has no daily limit: every game counts in full", async () => {
+    expect(BP_DAILY_XP_UNLIMITED).toBe(true);
     const [a, b] = await users(2);
     for (let i = 0; i < 6; i++) {
-      // 300 XP per win: the 1,500 cap stops the sixth
+      // 500 XP per win, 300 per loss, all of it (was capped at 1,500 a day).
       await ingest({ players: [{ user: a }, { user: b }], winner: 0 });
     }
     const x = (await bpXp(a.id))!;
-    expect(x.xp).toBe(BP_DAILY_XP_CAP);
-    expect(x.xp_today).toBe(BP_DAILY_XP_CAP);
+    expect(x.xp).toBe(6 * BP_XP_PER_WIN);
+    expect(x.xp_today).toBe(6 * BP_XP_PER_WIN);
     expect((await bpXp(b.id))!.xp).toBe(6 * BP_XP_PER_GAME);
-    // The cap resets on a new UTC day.
+    expect(x.xp_today).toBeLessThan(BP_DAILY_XP_CAP);
+    // xp_today still restarts on a new UTC day.
     const tomorrow = Date.now() + 86_400_000;
     const g = buildGame(
       { players: [{ user: a }, { user: b }], winner: 0 },
@@ -336,7 +339,7 @@ describe("battle-pass XP", () => {
     );
     await ingestGameRecord(env.DB, g.record, g.opts);
     const y = (await bpXp(a.id))!;
-    expect(y.xp).toBe(BP_DAILY_XP_CAP + BP_XP_PER_WIN);
+    expect(y.xp).toBe(7 * BP_XP_PER_WIN);
     expect(y.xp_today).toBe(BP_XP_PER_WIN);
   });
 
@@ -361,14 +364,14 @@ describe("battle-pass XP", () => {
     expect(body).toMatchObject({
       eligible: true,
       breakdown: {
-        played: 100,
+        played: 300,
         win: 200,
         time: 0,
-        total: 300,
+        total: 500,
         gamePermille: 1000,
       },
       before: { level: 1, xpInLevel: 900 },
-      after: { level: 2, xpInLevel: 200, lifetimeXp: 1200 },
+      after: { level: 2, xpInLevel: 400, lifetimeXp: 1400 },
       levelsReached: [{ prestige: 0, level: 2 }],
     });
     // Not in the game: 404. Ineligible game: a reason.

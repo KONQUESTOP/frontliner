@@ -819,7 +819,84 @@
   text-transform: uppercase;
   color: rgb(186 230 253 / 0.8);
 }
+/* Boot Camp: a visible chip on PLAY SOLO's top edge for new players (hidden
+   once done or after a few games; Help keeps Replay Boot Camp). Positioned
+   on the wrapper, since the button's clip-path would cut it off, and out of
+   the flow, so the cluster is no taller in a short portal frame. */
+.scene-solo-wrap {
+  position: relative;
+  margin-top: 10px;
+}
+.scene-solo-wrap > .scene-solo-btn {
+  margin-top: 0;
+}
+.scene-bootcamp-chip {
+  position: absolute;
+  top: -13px;
+  right: 14px;
+  z-index: 1;
+  display: inline-flex;
+  height: 22px;
+  max-width: calc(100% - 28px);
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #0b1220;
+  background: linear-gradient(180deg, #67e8f9, #22d3ee);
+  border-radius: 999px;
+  box-shadow:
+    0 0 14px rgb(34 225 255 / 0.5),
+    inset 0 -2px 0 rgb(8 145 178 / 0.6);
+  transition:
+    filter 0.15s,
+    transform 0.1s;
+}
+/* A slightly larger hit area for touch; any more would take clicks from
+   PLAY just above it. */
+.scene-bootcamp-chip::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+.scene-bootcamp-chip:hover:not(:disabled),
+.scene-bootcamp-chip:focus-visible {
+  outline: none;
+  filter: brightness(1.1) drop-shadow(0 0 10px rgb(34 225 255 / 0.6));
+}
+.scene-bootcamp-chip:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.scene-bootcamp-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.scene-bootcamp-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: #0b1220;
+  animation: scene-bootcamp-pulse 1.6s ease-in-out infinite;
+}
+@keyframes scene-bootcamp-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene-bootcamp-dot {
+    animation: none;
+  }
+}
 @media (max-width: 1023px) {
+  .scene-solo-wrap {
+    margin-top: 8px;
+  }
   .scene-solo-btn {
     height: 48px;
     margin-top: 8px;
@@ -1108,10 +1185,6 @@ html[data-fx="low"] .scene-play-glow {
   .navhud-brand .navhud-version.navhud-beta {
     margin-top: 1px;
     font-size: 11px;
-  }
-  .navhud-brand > div > :is([data-i18n="main.copyright"], .navhud-src) {
-    padding-left: 12px;
-    border-left: 1px solid rgb(var(--hud) / 0.3);
   }
   .navhud-tab {
     height: 46px;

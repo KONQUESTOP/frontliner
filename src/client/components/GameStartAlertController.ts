@@ -115,7 +115,7 @@ export class GameStartAlertController implements ReactiveController {
 
   private loadSound(): Howl {
     this.sound ??= new Howl({
-      src: [assetUrl("sounds/effects/game-start.mp3")],
+      src: [assetUrl("sounds/effects/game-start.m4a")],
     });
     return this.sound;
   }

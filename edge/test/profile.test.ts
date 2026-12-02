@@ -217,12 +217,13 @@ describe("buildUserMe", () => {
       "skin:field_olive",
       "skin:sovereign_aurum",
       // Derived from progress: the free items, and pass level 13 unlocks the
-      // level 10 flag (nothing at ranked level 3).
+      // level 5 effect and the level 9 flag (nothing at ranked level 3).
       "flag:flag_frontline",
       "flag:flag_outpost",
       "flag:flag_vanguard",
       "crown:crown_bronze",
       "effect:effect_spark",
+      "effect:effect_shockwave",
     ]);
     expect(parsed.player.currency).toEqual({ soft: 1234, hard: 0 });
     expect(parsed.player.clans).toEqual([

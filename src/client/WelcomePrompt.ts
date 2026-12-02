@@ -123,6 +123,12 @@ function onTimer(): void {
   if (shownThisPage || !isGuest(latest)) return;
   // Never over a game: the next visit (or the chip) gets another chance.
   if (inGame()) return;
+  // A brand-new player's Boot Camp offer (BootCampOffer.ts) goes first: try
+  // again once it has been answered (Start leads into a game, see above).
+  if (document.querySelector("boot-camp-offer") !== null) {
+    timer = setTimeout(onTimer, WELCOME_PROMPT_DELAY_MS);
+    return;
+  }
   const last = Number(readLocal(LAST_SHOWN_KEY) ?? NaN);
   const now = Date.now();
   if (

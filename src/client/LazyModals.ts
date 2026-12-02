@@ -13,6 +13,8 @@ import { whenPageIdle } from "./WhenPageIdle";
 const modules: Record<string, () => Promise<unknown>> = {
   "account-modal": () => import("./AccountModal"),
   "account-settings-modal": () => import("./AccountSettingsModal"),
+  // Not in index.html: BootCampOffer.showBootCampOffer creates it.
+  "boot-camp-offer": () => import("./BootCampOffer"),
   "change-username-modal": () => import("./ChangeUsernameModal"),
   "clan-modal": () => import("./ClanModal"),
   "detailed-view-modal": () => import("./components/DetailedGameViewModal"),

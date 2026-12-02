@@ -1361,7 +1361,7 @@ export const battlePassStyles = css`
     --tile-glow: rgb(34 197 94 / 0.5);
     gap: 3px;
   }
-  .tile.is-skin,
+  .tile.is-skin.is-rare,
   .tile.has-extra.extra-epic,
   .tile.has-extra.extra-legendary {
     filter: drop-shadow(

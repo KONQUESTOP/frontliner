@@ -8,7 +8,12 @@ import {
   extraUnlocked,
 } from "@openfront/shared/FrontlinerCosmetics";
 import { EFFECT_SLOTS } from "@openfront/shared/FrontlinerEffects";
-import { RANKED_COMMON_SKINS } from "@openfront/shared/FrontlinerRewards";
+import {
+  PASS_COMMON_SKIN_LEVEL,
+  PASS_COMMON_SKINS,
+  PASS_LEGENDARY_LEVEL,
+  RANKED_COMMON_SKINS,
+} from "@openfront/shared/FrontlinerRewards";
 import { isStoreSkin } from "@openfront/shared/FrontlinerStore";
 import {
   partyLandOrNull,
@@ -177,7 +182,7 @@ export function skinSources(id: string): string[] {
   const store = isStoreSkin(id) ? [t("src_store")] : [];
   if (s.rarity === "legendary")
     return [
-      t("src_pass_level", { level: 100 }),
+      t("src_pass_level", { level: PASS_LEGENDARY_LEVEL }),
       t("src_rare_crate_bonus"),
       ...store,
     ];
@@ -190,6 +195,10 @@ export function skinSources(id: string): string[] {
   const parts: string[] = [];
   if (s.cratePool === "common") parts.push(t("src_common_crate"));
   if (s.cratePool === "rare") parts.push(t("src_rare_crate"));
+  if (PASS_COMMON_SKINS.free === id)
+    parts.push(t("src_free_pass_level", { level: PASS_COMMON_SKIN_LEVEL }));
+  if (PASS_COMMON_SKINS.premium === id)
+    parts.push(t("src_pass_level", { level: PASS_COMMON_SKIN_LEVEL }));
   const rankedIndex = (RANKED_COMMON_SKINS as readonly string[]).indexOf(id);
   if (rankedIndex >= 0)
     parts.push(t("src_ranked_level", { level: (rankedIndex + 1) * 10 }));

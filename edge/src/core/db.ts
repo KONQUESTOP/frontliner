@@ -3,6 +3,7 @@
 // INTEGER, clan tags are stored UPPERCASE, booleans are 0/1.
 
 import { SEASONS, type SeasonDef } from "@openfront/shared/FrontlinerCatalog";
+import { passMaxLevel } from "@openfront/shared/FrontlinerRewards";
 
 export type Bool01 = 0 | 1;
 export type UserRole = "user" | "mod" | "admin" | "root" | "flagged" | "banned";
@@ -381,7 +382,7 @@ export function seasonFromRow(r: SeasonRow): SeasonDef {
     id: r.id,
     startsAt: r.starts_at,
     endsAt: r.ends_at,
-    maxLevel: r.max_level,
+    maxLevel: passMaxLevel(r.max_level),
     xpPerLevel: r.xp_per_level,
     premiumPriceCaps: r.premium_price_caps,
   };

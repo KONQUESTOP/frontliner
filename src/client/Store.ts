@@ -28,6 +28,7 @@ import {
   passPlutonium,
   seasonPlutonium,
   BP_MAX_LEVEL,
+  PASS_LEGENDARY_LEVEL,
 } from "@openfront/shared/FrontlinerRewards";
 import {
   DEFAULT_STORE_ROTATION_SEED,
@@ -664,6 +665,7 @@ export class StoreModal extends BaseModal {
                 ${t("earn_legendary_goal", {
                   total: fmt(seasonTotal),
                   price: fmt(STORE_PRICES.legendary),
+                  level: PASS_LEGENDARY_LEVEL,
                 })}
               </p>`
             : nothing

@@ -21,6 +21,7 @@ import { getGamesPlayed, translateText } from "../../Utils";
 import { GameView } from "../../view";
 import { PlayerView } from "../../view/PlayerView";
 import "../../components/OfIcon";
+import { BootCampHud, BootCampHudEvent } from "../BootCampEvents";
 import { TICKS_PER_SECOND, ticksToSeconds } from "../GameTicks";
 import { OnboardingLowTroopsEvent } from "../Onboarding";
 import { TutorialHighlight, TutorialHighlightEvent } from "../Tutorial";
@@ -183,6 +184,9 @@ export class ControlPanel extends LitElement implements Controller {
   /** The onboarding tutorial's low-troops warning is up: flash the bar. */
   @state()
   private _lowTroopsAlert = false;
+  /** Boot Camp's HUD locks (gold, slider) and its slider bubble; null outside it. */
+  @state()
+  private _bootCamp: BootCampHud | null = null;
 
   /** The trend the rate chip shows, and the ticks in a row against it. */
   private _rateTrendUp = true;
@@ -248,6 +252,9 @@ export class ControlPanel extends LitElement implements Controller {
     });
     this.onBus(OnboardingLowTroopsEvent, (e) => {
       this._lowTroopsAlert = e.low;
+    });
+    this.onBus(BootCampHudEvent, (e) => {
+      this._bootCamp = e.hud;
     });
     this.onBus(AttackRatioEvent, (event) => {
       let newAttackRatio = this.attackRatio + event.attackRatio / 100;
@@ -642,6 +649,7 @@ export class ControlPanel extends LitElement implements Controller {
     this._notification = null;
     this._tutorialHighlight = null;
     this._lowTroopsAlert = false;
+    this._bootCamp = null;
     this._ratioPopupOpen = false;
     this._borderRefreshCounter = 0;
     this._borderGeneration++;
@@ -806,6 +814,15 @@ export class ControlPanel extends LitElement implements Controller {
   }
 
   private renderGold() {
+    // Boot Camp shows the gold counter once the silo falls.
+    // An empty cell keeps its grid slot: without it the slider would fall
+    // into the gold's auto-sized column and collapse to nothing.
+    if (this._bootCamp !== null && !this._bootCamp.gold) {
+      return html`<span
+        aria-hidden="true"
+        class="lg:col-start-3 lg:row-start-1"
+      ></span>`;
+    }
     return html`
       <span
         data-gold
@@ -821,7 +838,30 @@ export class ControlPanel extends LitElement implements Controller {
     `;
   }
 
+  /** Boot Camp hides the slider until its army step. */
+  private ratioLocked(): boolean {
+    return this._bootCamp !== null && !this._bootCamp.slider;
+  }
+
+  /**
+   * Boot Camp's "Suggested 40%" bubble, over the slider where the thumb
+   * should go.
+   */
+  private renderSuggestBubble() {
+    const ratio = this._bootCamp?.suggestRatio ?? null;
+    if (ratio === null) return nothing;
+    return html`<span
+      data-bootcamp-suggest
+      class="pointer-events-none absolute bottom-full z-20 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md border border-sky-300/70 bg-[rgb(8_14_30/0.92)] px-2 py-0.5 text-[11px] font-bold text-sky-200 shadow-[0_0_12px_rgb(34_225_255/0.35)]"
+      style="left: ${ratio * 100}%"
+      >${translateText("ftut.army.suggest")}<i
+        class="absolute top-full left-1/2 -translate-x-1/2 border-x-4 border-t-4 border-x-transparent border-t-sky-300/70"
+      ></i
+    ></span>`;
+  }
+
   private renderRatioLabel() {
+    if (this.ratioLocked()) return nothing;
     return html`
       <span
         data-attack-ratio-label
@@ -852,6 +892,7 @@ export class ControlPanel extends LitElement implements Controller {
   }
 
   private renderRatioSlider() {
+    if (this.ratioLocked()) return nothing;
     return html`
       <div
         class="relative min-w-0 side-bar:hidden lg:col-span-2 lg:col-start-2 lg:row-start-2 ${SLIDER} ${this.tutorialHighlightClass(
@@ -859,7 +900,7 @@ export class ControlPanel extends LitElement implements Controller {
         )}"
         translate="no"
       >
-        ${this.renderRatioRange()}
+        ${this.renderRatioRange()} ${this.renderSuggestBubble()}
       </div>
     `;
   }
@@ -905,6 +946,7 @@ export class ControlPanel extends LitElement implements Controller {
   }
 
   private renderRatioButton() {
+    if (this.ratioLocked()) return nothing;
     return html`
       <button
         type="button"
@@ -948,7 +990,7 @@ export class ControlPanel extends LitElement implements Controller {
           >
         </span>
         <div class="relative min-w-0 flex-1 ${SLIDER}">
-          ${this.renderRatioRange()}
+          ${this.renderRatioRange()} ${this.renderSuggestBubble()}
         </div>
       </div>
     `;

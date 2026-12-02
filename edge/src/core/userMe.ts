@@ -8,6 +8,7 @@ import { SEASONS, skinFlare } from "@openfront/shared/FrontlinerCatalog";
 import { ownedExtraFlares } from "@openfront/shared/FrontlinerCosmetics";
 import {
   levelForXp,
+  passMaxLevel,
   RANKED_MAX_LEVEL,
   RANKED_XP_PER_LEVEL,
   xpIntoLevel,
@@ -140,7 +141,7 @@ export const buildUserMe: BuildUserMe = async (db, userId, opts = {}) => {
   const fallback = SEASONS[SEASONS.length - 1];
   const season = {
     id: seasonRow?.id ?? fallback.id,
-    maxLevel: seasonRow?.max_level ?? fallback.maxLevel,
+    maxLevel: passMaxLevel(seasonRow?.max_level ?? fallback.maxLevel),
     xpPerLevel: seasonRow?.xp_per_level ?? fallback.xpPerLevel,
   };
   const bpXp = seasonRow?.bp_xp ?? 0;

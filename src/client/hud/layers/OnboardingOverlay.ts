@@ -32,6 +32,14 @@ import {
   TROOPS_AFTER_TICKS,
 } from "../Onboarding";
 import { TutorialHighlight, TutorialHighlightEvent } from "../Tutorial";
+import "./bootcamp/BootCampOverlay";
+import type { BootCampOverlay } from "./bootcamp/BootCampOverlay";
+
+/**
+ * Boot Camp (bootcamp/BootCampOverlay.ts) replaces this overlay's own
+ * steps on tutorial games. False brings the old overlay back.
+ */
+export const USE_BOOT_CAMP = true;
 
 /** How often (in ticks) to re-read the map for the step and its target. */
 const SCAN_TICKS = 5;
@@ -162,6 +170,8 @@ export class OnboardingOverlay extends LitElement implements Controller {
   private lastKey = "";
   /** Troops of the attacks and boats let through lately, with when. */
   private inFlight: { troops: number; at: number }[] = [];
+  /** Boot Camp, when it runs this tutorial instead of the old steps. */
+  private bootCamp: BootCampOverlay | null = null;
 
   createRenderRoot() {
     return this;
@@ -169,6 +179,10 @@ export class OnboardingOverlay extends LitElement implements Controller {
 
   init() {
     if (this.game.config().gameConfig().tutorial !== true) return;
+    if (USE_BOOT_CAMP) {
+      this.startBootCamp();
+      return;
+    }
     this.active = true;
     this.eventBus.emit(new SetIntentGateEvent(this.gate));
     this.followTarget();
@@ -178,9 +192,41 @@ export class OnboardingOverlay extends LitElement implements Controller {
     super.disconnectedCallback();
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
+    this.bootCamp?.dispose();
+  }
+
+  /**
+   * Hands the game to Boot Camp. It lives in its own element beside this
+   * one's (empty) render, so the old overlay's code stays as it was.
+   */
+  private startBootCamp() {
+    if (this.bootCamp !== null) return;
+    const bc = document.createElement("boot-camp-overlay") as BootCampOverlay;
+    bc.game = this.game;
+    bc.eventBus = this.eventBus;
+    bc.transformHandler = this.transformHandler;
+    bc.uiState = this.uiState;
+    bc.inputHandler = this.inputHandler;
+    this.appendChild(bc);
+    this.bootCamp = bc;
+    bc.start();
+  }
+
+  /**
+   * For the test bot (spec section 14): Boot Camp's step, beat, progress,
+   * pause state and where to click; null outside Boot Camp.
+   */
+  get debug() {
+    return this.bootCamp?.debug ?? null;
   }
 
   tick() {
+    if (this.bootCamp !== null) {
+      // Set after init by ClientGameRunner.
+      this.bootCamp.inputHandler ??= this.inputHandler;
+      this.bootCamp.tick();
+      return;
+    }
     if (!this.active) return;
     const me = this.game.myPlayer();
     if (me === null) return;
