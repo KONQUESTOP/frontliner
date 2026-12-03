@@ -10,7 +10,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { GameMapType } from "../../packages/engine-api/src/game/GameTypes";
+import {
+  GameMapType,
+  mapAssetFolder,
+} from "../../packages/engine-api/src/game/GameTypes";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const OUT = join(ROOT, "edge/src/generated/landTiles.json");
@@ -23,7 +26,7 @@ export function landTiles(): Record<string, number> {
     const file = join(
       ROOT,
       "resources/maps",
-      key.toLowerCase(),
+      mapAssetFolder(map),
       "manifest.json",
     );
     if (!existsSync(file)) {

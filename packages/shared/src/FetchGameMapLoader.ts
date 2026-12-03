@@ -2,6 +2,7 @@ import {
   CustomGameMap,
   GameMapId,
   GameMapType,
+  mapAssetFolder,
 } from "@openfront/engine-api/game/GameTypes";
 import { MapFiles } from "@openfront/engine-api/game/MapFiles";
 import { GameMapLoader, MapData } from "./GameMapLoader";
@@ -49,14 +50,8 @@ export class FetchGameMapLoader implements GameMapLoader {
       return cachedMap;
     }
 
-    const key = Object.keys(GameMapType).find(
-      (k) => GameMapType[k as keyof typeof GameMapType] === map,
-    );
-    const fileName = key?.toLowerCase();
-
-    if (!fileName) {
-      throw new Error(`Unknown map: ${map}`);
-    }
+    // Throws on an unknown map. A map can reuse another's files (3D World).
+    const fileName = mapAssetFolder(map as GameMapType);
 
     const mapData = {
       mapBin: () => this.loadBinaryFromUrl(this.url(fileName, "map.bin")),

@@ -1,6 +1,7 @@
 import {
   formatPlayerDisplayName,
   GameMode,
+  mapAssetAlias,
   maps,
 } from "@openfront/engine-api/game/GameTypes";
 import { ClanTagSchema, UsernameSchema } from "@openfront/engine-api/Schemas";
@@ -199,8 +200,10 @@ export async function buildPreview(
   // Asset dirs are the map id lowercased; display names usually normalize to
   // the same string, but not always (e.g. "Tourney 2 Teams" → maps/tourney1/).
   const mapId = map ? (maps.find((m) => m.type === map)?.id ?? map) : null;
-  const normalizedMap = mapId
-    ? mapId.toLowerCase().replace(/[\s.()]+/g, "")
+  // ...and a map can reuse another's files (3D World is World's).
+  const normalizedMap = map
+    ? (mapAssetAlias(map) ??
+      (mapId ? mapId.toLowerCase().replace(/[\s.()]+/g, "") : null))
     : null;
 
   const mapThumbnail = normalizedMap

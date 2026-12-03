@@ -28,6 +28,8 @@ export class TrailPass {
   private uTrailAlpha: WebGLUniformLocation;
   private uTime: WebGLUniformLocation;
   private uAltView: WebGLUniformLocation;
+  private uHideNukeTrails: WebGLUniformLocation | null;
+  private hideNukeTrails = false;
 
   private vao: WebGLVertexArrayObject;
   private trailTex: WebGLTexture;
@@ -92,6 +94,10 @@ export class TrailPass {
     this.uTrailAlpha = gl.getUniformLocation(this.program, "uTrailAlpha")!;
     this.uTime = gl.getUniformLocation(this.program, "uTime")!;
     this.uAltView = gl.getUniformLocation(this.program, "uAltView")!;
+    this.uHideNukeTrails = gl.getUniformLocation(
+      this.program,
+      "uHideNukeTrails",
+    );
 
     gl.useProgram(this.program);
     gl.uniform1i(gl.getUniformLocation(this.program, "uTrailTex"), 0);
@@ -103,6 +109,11 @@ export class TrailPass {
   }
 
   /** Toggle alternate view mode (hides boat trails). */
+  /** The 3D globe draws nukes as arcs: leave their map trails out. */
+  setHideNukeTrails(hide: boolean): void {
+    this.hideNukeTrails = hide;
+  }
+
   setAltView(active: boolean): void {
     this.altView = active;
   }
@@ -245,6 +256,7 @@ export class TrailPass {
     gl.uniform1f(this.uTrailAlpha, this.settings.mapOverlay.trailAlpha);
     gl.uniform1f(this.uTime, (performance.now() - this.startTime) / 1000);
     gl.uniform1i(this.uAltView, this.altView ? 1 : 0);
+    gl.uniform1i(this.uHideNukeTrails, this.hideNukeTrails ? 1 : 0);
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.trailTex);

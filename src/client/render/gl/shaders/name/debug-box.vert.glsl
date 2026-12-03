@@ -56,6 +56,12 @@ void main() {
 
   // Zoom-based culling
   float cameraScale = length(vec2(uCamera[0][0], uCamera[1][0]));
+  // On the globe's texture (see globeWiden) the x scale is squeezed by
+  // cos(latitude) where names are widened back: undo it for the cull.
+  if (uCamera[0][2] != 0.0) {
+    float cullLat = radians(90.2 - 175.8 * wy * uCamera[0][2]);
+    cameraScale /= max(cos(cullLat), 0.2);
+  }
   float screenSize  = nameWorldScale * uFontBase * cameraScale;
   if (screenSize < uCullThreshold) {
     gl_Position = vec4(0.0);

@@ -14,6 +14,7 @@
 import type { MapLayer } from "@openfront/engine-api/game/MapFiles";
 import type { Config } from "@openfront/engine-lib/configuration/Config";
 import type { SpiralRibbon } from "../frame/SpiralTrails";
+import type { GlobePassFactory, GlobeRenderState } from "../globe/GlobeTypes";
 import type {
   AttackRingInput,
   BonusEvent,
@@ -45,6 +46,11 @@ export class MapRenderer {
   private layerVisibility = new Map<string, boolean>();
   private layerAlpha = new Map<string, number>();
   private layerDestroyedMasks = new Map<string, Uint8Array>();
+  // The globe view's pass factory (render/globe), kept to re-enable it on
+  // a renderer recreated after context loss. Null: no globe (the default).
+  private globeFactory: GlobePassFactory | null = null;
+  /** Called when the globe can't be rebuilt after a context restore. */
+  onGlobeUnavailable: (() => void) | null = null;
 
   /**
    * Called after a lost WebGL context is restored and the renderer has been
@@ -146,6 +152,16 @@ export class MapRenderer {
         this.renderer?.setLayerDestroyedMask(id, mask);
       }
     }
+    if (this.globeFactory) {
+      try {
+        this.renderer?.enableGlobe(this.globeFactory);
+      } catch (err) {
+        // The flat map still works; never let the globe block the restore.
+        this.globeFactory = null;
+        console.error("[Renderer] globe view unavailable after restore", err);
+        this.onGlobeUnavailable?.();
+      }
+    }
     this.onContextRestored?.();
   };
 
@@ -162,6 +178,19 @@ export class MapRenderer {
 
   setCameraState(x: number, y: number, z: number): void {
     this.renderer?.setCameraState(x, y, z);
+  }
+
+  /** Turns on the 3D globe view (World map, opt-in). */
+  enableGlobe(factory: GlobePassFactory): void {
+    // Throws (e.g. the shader won't compile here): then remember nothing,
+    // so a context restore doesn't trip over it again.
+    this.renderer?.enableGlobe(factory);
+    this.globeFactory = factory;
+  }
+
+  /** The globe to draw this frame, or null for the flat map. */
+  setGlobeState(state: GlobeRenderState | null): void {
+    this.renderer?.setGlobeState(state);
   }
 
   // ---- Data upload ----

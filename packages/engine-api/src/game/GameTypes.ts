@@ -138,6 +138,36 @@ export type GameMapId = GameMapType | typeof CustomGameMap;
  */
 export const listedMaps: readonly MapInfo[] = maps.filter((m) => !m.hidden);
 
+/**
+ * Maps that reuse another map's files instead of having their own folder
+ * (by GameMapType key -> folder). 3D World is the World map on a globe.
+ */
+const MAP_ASSET_ALIASES: Partial<Record<keyof typeof GameMapType, string>> = {
+  World3D: "world",
+};
+
+function mapKey(map: string): keyof typeof GameMapType | undefined {
+  return (Object.keys(GameMapType) as (keyof typeof GameMapType)[]).find(
+    (k) => GameMapType[k] === map,
+  );
+}
+
+/**
+ * The folder under resources/maps (and the CDN's maps/) holding a map's
+ * files: its key lowercased, unless it reuses another map's.
+ */
+export function mapAssetFolder(map: GameMapType): string {
+  const key = mapKey(map);
+  if (!key) throw new Error(`Unknown map: ${map}`);
+  return MAP_ASSET_ALIASES[key] ?? key.toLowerCase();
+}
+
+/** The other map's folder a map reuses, or undefined if it has its own. */
+export function mapAssetAlias(map: string): string | undefined {
+  const key = mapKey(map);
+  return key === undefined ? undefined : MAP_ASSET_ALIASES[key];
+}
+
 export enum GameType {
   Singleplayer = "Singleplayer",
   Public = "Public",

@@ -88,6 +88,16 @@ vec4 cellUV(int idx) {
   return vec4(u0, v0, u1, v1);
 }
 
+// On the 3D globe's map texture (uCamera[0][2] = 1 / map height; always 0
+// for the flat map), widen around the anchor by 1/cos(latitude): the globe
+// narrows the map east-west towards the poles, and this keeps the shape.
+vec2 globeWiden(vec2 p, vec2 anchor) {
+  float invH = uCamera[0][2];
+  if (invH == 0.0) return p;
+  float lat = radians(90.2 - 175.8 * anchor.y * invH);
+  return vec2(anchor.x + (p.x - anchor.x) / max(cos(lat), 0.2), p.y);
+}
+
 void main() {
   // Decode instance ID → playerIdx + iconSlot (0..8 status row)
   int playerIdx = gl_InstanceID / 9;
@@ -153,6 +163,12 @@ void main() {
 
   // Zoom-based culling (same as name shader)
   float cameraScale = length(vec2(uCamera[0][0], uCamera[1][0]));
+  // On the globe's texture (see globeWiden) the x scale is squeezed by
+  // cos(latitude) where names are widened back: undo it for the cull.
+  if (uCamera[0][2] != 0.0) {
+    float cullLat = radians(90.2 - 175.8 * wy * uCamera[0][2]);
+    cameraScale /= max(cos(cullLat), 0.2);
+  }
   float screenSize  = nameWorldScale * uFontBase * cameraScale;
   // Targeted players' icons (incl. the crosshair) stay visible at any zoom,
   // boosted in lockstep with name.vert.glsl so the layout stays aligned.
@@ -231,6 +247,7 @@ void main() {
   vec2 worldPos = iconOrigin + aPos * vec2(quadSize, quadSize);
 
   // Camera transform
+  worldPos = globeWiden(worldPos, vec2(wx, wy));
   vec3 clip = uCamera * vec3(worldPos, 1.0);
   gl_Position = vec4(clip.xy, 0.0, 1.0);
 

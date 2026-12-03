@@ -148,6 +148,12 @@ type PlaylistKey = "ffa" | "team" | "specialFfa" | "specialTeam";
 // every map until the first fetch lands (or with no API, in dev).
 export const DEFAULT_MAP_WEIGHT = 5;
 
+/**
+ * Maps that rotate only in public FFA lobbies: 3D World (the World map on a
+ * 3D globe) is an FFA showcase, not a team or special map.
+ */
+const FFA_ONLY_MAPS: ReadonlySet<GameMapType> = new Set([GameMapType.World3D]);
+
 const WEIGHT_KEYS = {
   ffa: "ffaWeight",
   team: "teamWeight",
@@ -751,6 +757,7 @@ export class MapPlaylist {
     const maps: GameMapType[] = [];
     let heaviest: { map: GameMapType; weight: number } | undefined;
     for (const { type: map } of listedMaps) {
+      if (type !== "ffa" && FFA_ONLY_MAPS.has(map)) continue;
       const weight = weights[map]?.[WEIGHT_KEYS[type]] ?? DEFAULT_MAP_WEIGHT;
       if (weight > (heaviest?.weight ?? 0)) heaviest = { map, weight };
       const copies = Math.floor(weight) + (rand.next() < weight % 1 ? 1 : 0);

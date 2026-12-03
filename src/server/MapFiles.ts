@@ -1,4 +1,7 @@
-import { GameMapType } from "@openfront/engine-api/game/GameTypes";
+import {
+  GameMapType,
+  mapAssetFolder,
+} from "@openfront/engine-api/game/GameTypes";
 import { normalizeAssetPath } from "@openfront/shared/AssetPaths";
 import fs from "fs/promises";
 import path from "path";
@@ -11,11 +14,8 @@ const staticDir = path.join(__dirname, "../../static");
 const resourcesDir = path.join(__dirname, "../../resources");
 
 function mapDirName(map: GameMapType): string {
-  const key = (
-    Object.keys(GameMapType) as Array<keyof typeof GameMapType>
-  ).find((k) => GameMapType[k] === map);
-  if (!key) throw new Error(`Unknown map: ${map}`);
-  return key.toLowerCase();
+  // A map can reuse another map's files (3D World is World's).
+  return mapAssetFolder(map);
 }
 
 // Reads one of a map's files (manifest.json, map.bin, ...).

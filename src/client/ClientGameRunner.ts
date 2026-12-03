@@ -4,6 +4,7 @@ import {
   PlayerType,
   Structures,
   UnitType,
+  GameMapType,
 } from "@openfront/engine-api/game/GameTypes";
 import {
   ErrorUpdate,
@@ -628,6 +629,45 @@ function createWebGLView(
   return { view, glCanvas, cachedWebGLFrameCallback };
 }
 
+/**
+ * The 3D globe view: the 3D World map (the World map's terrain on a globe),
+ * in live games. Every other map stays flat and never loads its code.
+ */
+function globeViewWanted(gameMap: string, isReplay: boolean): boolean {
+  return gameMap === GameMapType.World3D && !isReplay;
+}
+
+function startGlobeView(
+  transformHandler: import("./TransformHandler").TransformHandler,
+  view: MapRenderer,
+  gameMap: TerrainMapData["gameMap"],
+): void {
+  const mapW = gameMap.width();
+  const mapH = gameMap.height();
+  void import("./render/globe")
+    .then(
+      ({ GlobeController, globePassFactory, poleFrameRows, seamWidths }) => {
+        const impassable = (x: number, y: number) =>
+          gameMap.isImpassable(gameMap.ref(x, y));
+        const seam = seamWidths(impassable, mapW, mapH);
+        const poleFrame = poleFrameRows(impassable, mapW, mapH);
+        // If a restored GL context can't draw the globe, input has to drop
+        // back to the flat map too, or clicks would pick through the globe.
+        view.onGlobeUnavailable = () => {
+          transformHandler.setGlobeEnabled(false);
+          transformHandler.globe = null;
+          view.setGlobeState(null);
+        };
+        view.enableGlobe(globePassFactory(mapW, mapH, seam, poleFrame));
+        transformHandler.globe = new GlobeController(mapW, mapH);
+        transformHandler.setGlobeEnabled(true);
+      },
+    )
+    .catch((err: unknown) => {
+      console.warn("[globe] could not start the globe view", err);
+    });
+}
+
 function mountWebGLFrameLoop(
   terrainMap: TerrainMapData,
   view: MapRenderer,
@@ -670,6 +710,13 @@ function mountWebGLFrameLoop(
       mapHeight / 2 +
       (cachedCanvasH - mapHeight) / (2 * scale);
     view.setCameraState(centerX, centerY, scale * dpr);
+    // The 3D globe view (World map, opt-in): null for everyone else.
+    const globe = transformHandler.globe;
+    if (globe !== null) {
+      view.setGlobeState(
+        globe.renderState(transformHandler, cachedCanvasW, cachedCanvasH, dpr),
+      );
+    }
     // Invoke the WebGL renderer's frame callback synchronously, with the just-
     // updated camera state. The callback re-arms itself via captureRaf, so
     // we'll get a fresh callback ready for the next canvas2D frame.
@@ -943,6 +990,15 @@ async function createClientGame(
       mapLayerController,
       lobbyConfig.gameStartInfo.visibleAt,
     );
+
+    if (
+      globeViewWanted(
+        lobbyConfig.gameStartInfo.config.gameMap,
+        lobbyConfig.gameRecord !== undefined,
+      )
+    ) {
+      startGlobeView(gameRenderer.transformHandler, view, gameMap.gameMap);
+    }
 
     const metrics = new GameMetrics(lobbyConfig.gameID, clientID);
     const health = new GameHealth();

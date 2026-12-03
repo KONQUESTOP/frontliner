@@ -446,6 +446,16 @@ export class UnitPass {
     this.frameTick = frameTick;
   }
 
+  /**
+   * Unit types left out (the globe view draws nukes as 3D arcs itself).
+   * Null for the flat map: everything shows.
+   */
+  private hiddenTypes: ReadonlySet<string> | null = null;
+
+  setHiddenTypes(types: ReadonlySet<string> | null): void {
+    this.hiddenTypes = types;
+  }
+
   updateUnits(units: Map<number, UnitState>, gameTick: number): void {
     if (gameTick !== this.lastGameTick) {
       this.lastGameTick = gameTick;
@@ -457,6 +467,7 @@ export class UnitPass {
 
     for (const unit of units.values()) {
       if (!unit.isActive || unit.waitTicks > 0) continue;
+      if (this.hiddenTypes?.has(unit.unitType)) continue;
 
       let atlasIdx = this.typeToAtlasCol.get(unit.unitType);
 

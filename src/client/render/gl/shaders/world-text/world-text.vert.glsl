@@ -24,6 +24,16 @@ flat out float vAlpha;
 flat out vec3 vColor;
 flat out float vOutlineWidth;
 
+// On the 3D globe's map texture (uCamera[0][2] = 1 / map height; always 0
+// for the flat map), widen around the anchor by 1/cos(latitude): the globe
+// narrows the map east-west towards the poles, and this keeps the shape.
+vec2 globeWiden(vec2 p, vec2 anchor) {
+  float invH = uCamera[0][2];
+  if (invH == 0.0) return p;
+  float lat = radians(90.2 - 175.8 * anchor.y * invH);
+  return vec2(anchor.x + (p.x - anchor.x) / max(cos(lat), 0.2), p.y);
+}
+
 void main() {
   float worldX  = aInst.x;
   float worldY  = aInst.y;
@@ -79,6 +89,7 @@ void main() {
 
   vec2 worldPos = center + glyphOrigin + aPos * glyphSize;
 
+  worldPos = globeWiden(worldPos, center);
   vec3 clip = uCamera * vec3(worldPos, 1.0);
   gl_Position = vec4(clip.xy, 0.0, 1.0);
 

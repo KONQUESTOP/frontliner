@@ -6,6 +6,7 @@ import {
   ZOOM_DELTA_DIVISOR,
   ZoomEvent,
 } from "./InputHandler";
+import type { GlobeController } from "./render/globe/GlobeController";
 import { GameView, PlayerView, UnitView } from "./view";
 
 export class GoToPlayerEvent implements GameEvent {
@@ -41,6 +42,12 @@ export class TransformHandler {
   private targetScale: number | null = null;
   private intervalID: NodeJS.Timeout | null = null;
   private changed = false;
+  /**
+   * The 3D globe view of the World map (render/globe), set only when the
+   * player opted in. While it is active, picking, zoom and drag go through
+   * it; null (the default) leaves every method here exactly as before.
+   */
+  public globe: GlobeController | null = null;
 
   constructor(
     private game: GameView,
@@ -102,6 +109,8 @@ export class TransformHandler {
   }
 
   worldToCanvasCoordinates(cell: Cell): { x: number; y: number } {
+    if (this.globe?.active)
+      return this.globe.tileToCanvas(this, cell.x, cell.y);
     // Step 1: Convert from Cell coordinates to game coordinates
     // (reverse of Math.floor operation - we'll use the exact values)
     const gameX = cell.x;
@@ -142,6 +151,9 @@ export class TransformHandler {
     screenY: number,
   ): { x: number; y: number } {
     const canvasCoords = this.screenToCanvasCoordinates(screenX, screenY);
+    if (this.globe?.active) {
+      return this.globe.canvasToTile(this, canvasCoords.x, canvasCoords.y);
+    }
     const gameX =
       (canvasCoords.x - this.game.width() / 2) / this.scale +
       this.offsetX +
@@ -173,6 +185,14 @@ export class TransformHandler {
   }
 
   screenBoundingRect(): [Cell, Cell] {
+    if (this.globe?.active) {
+      // The globe shows the half of the map facing the viewer; treat the
+      // whole map as on screen.
+      return [
+        new Cell(-1, -1),
+        new Cell(this.game.width(), this.game.height()),
+      ];
+    }
     const canvasRect = this.boundingRect();
     const canvasWidth = canvasRect.width;
     const canvasHeight = canvasRect.height;
@@ -208,6 +228,10 @@ export class TransformHandler {
   }
 
   screenCenter(): { screenX: number; screenY: number } {
+    if (this.globe?.active) {
+      const c = this.globe.centerTile(this);
+      return { screenX: Math.floor(c.x), screenY: Math.floor(c.y) };
+    }
     const [upperLeft, bottomRight] = this.screenBoundingRect();
     return {
       screenX: upperLeft.x + Math.floor((bottomRight.x - upperLeft.x) / 2),
@@ -277,14 +301,19 @@ export class TransformHandler {
 
     const r = 1 - Math.pow(CAMERA_SMOOTHING, dt / 1000);
 
-    this.offsetX += Math.max(
-      Math.min((this.target.x - screenX) * r, CAMERA_MAX_SPEED),
-      -CAMERA_MAX_SPEED,
-    );
-    this.offsetY += Math.max(
-      Math.min((this.target.y - screenY) * r, CAMERA_MAX_SPEED),
-      -CAMERA_MAX_SPEED,
-    );
+    if (this.globe?.active) {
+      // On the globe a fly-to turns it towards the target.
+      this.globe.stepToward(this, this.target, r, CAMERA_MAX_SPEED);
+    } else {
+      this.offsetX += Math.max(
+        Math.min((this.target.x - screenX) * r, CAMERA_MAX_SPEED),
+        -CAMERA_MAX_SPEED,
+      );
+      this.offsetY += Math.max(
+        Math.min((this.target.y - screenY) * r, CAMERA_MAX_SPEED),
+        -CAMERA_MAX_SPEED,
+      );
+    }
 
     if (this.targetScale !== null) {
       const oldScale = this.scale;
@@ -305,6 +334,12 @@ export class TransformHandler {
       this.offsetY +=
         (canvasHeight - this.game.height()) *
         (1 / (2 * oldScale) - 1 / (2 * this.scale));
+      if (this.globe?.active) {
+        this.globe.onZoom(this, canvasWidth / 2, canvasHeight / 2, oldScale);
+        if (!this.globe.active) this.clampOffsets();
+      } else {
+        this.globe?.maybeEnter(this);
+      }
     }
 
     this.changed = true;
@@ -320,6 +355,12 @@ export class TransformHandler {
     this.scale = Math.max(0.2, Math.min(20, this.scale));
 
     const canvasCoords = this.screenToCanvasCoordinates(event.x, event.y);
+    if (this.globe?.active) {
+      this.globe.onZoom(this, canvasCoords.x, canvasCoords.y, oldScale);
+      if (!this.globe.active) this.clampOffsets();
+      this.changed = true;
+      return;
+    }
 
     // Calculate the world point we want to zoom towards
     const zoomPointX =
@@ -333,6 +374,26 @@ export class TransformHandler {
     this.offsetY =
       zoomPointY - (canvasCoords.y - this.game.height() / 2) / this.scale;
     this.clampOffsets();
+    this.globe?.maybeEnter(this);
+    this.changed = true;
+  }
+
+  /** Drops from the globe to the flat map. */
+  private leaveGlobe() {
+    if (!this.globe?.active) return;
+    this.globe.exitToFlat(this);
+    this.clampOffsets();
+    this.changed = true;
+  }
+
+  /** Turns the globe view on or off (the hidden setting). */
+  setGlobeEnabled(enabled: boolean) {
+    if (this.globe === null) return;
+    // A camera fly-to in progress would fight the globe's own centre.
+    this.clearTarget();
+    if (!enabled) this.leaveGlobe();
+    this.globe.enabled = enabled;
+    if (enabled) this.globe.maybeEnter(this);
     this.changed = true;
   }
 
@@ -374,6 +435,11 @@ export class TransformHandler {
 
   onMove(event: DragEvent) {
     this.clearTarget();
+    if (this.globe?.active) {
+      this.globe.onDrag(this, event.deltaX, event.deltaY);
+      this.changed = true;
+      return;
+    }
     this.offsetX -= event.deltaX / this.scale;
     this.offsetY -= event.deltaY / this.scale;
     this.clampOffsets();
@@ -395,6 +461,12 @@ export class TransformHandler {
     this.offsetX = x;
     this.offsetY = y;
     this.scale = s;
+    // A hard-set flat view replaces the globe; zoomed out far enough, the
+    // globe comes back centred on it.
+    if (this.globe !== null) {
+      this.globe.active = false;
+      this.globe.maybeEnter(this);
+    }
     this.changed = true;
   }
 

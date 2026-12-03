@@ -14,6 +14,12 @@ import type { Config } from "@openfront/engine-lib/configuration/Config";
 import { translateText } from "../../Utils";
 import type { SpiralRibbon } from "../frame/SpiralTrails";
 import type {
+  GlobeDetail,
+  GlobePassFactory,
+  GlobePassLike,
+  GlobeRenderState,
+} from "../globe/GlobeTypes";
+import type {
   AttackRingInput,
   BonusEvent,
   ConquestFx,
@@ -29,6 +35,7 @@ import type {
   TerrainRect,
   UnitState,
 } from "../types";
+import { NUKE_TYPES, UT_MIRV_WARHEAD } from "../types";
 import { Camera } from "./Camera";
 import { GLUnavailableError, initGL } from "./initGL";
 import { BarPass } from "./passes/BarPass";
@@ -79,6 +86,7 @@ import {
 } from "./utils/ColorUtils";
 import { renderDpr } from "./utils/Dpr";
 import {
+  createRenderTarget,
   createTexture2D,
   toScreen,
   toTarget,
@@ -108,6 +116,22 @@ const SAM_RADIUS_HIGHLIGHT_TYPES = new Set([
 ]);
 
 const GRID_VIEW_KEY = "renderer:grid_view_enabled";
+
+/** The globe's map texture is redrawn every this many frames (30 Hz). */
+const GLOBE_TEXTURE_EVERY = 2;
+/** ...and this often while the close-up texture covers the screen. */
+const GLOBE_TEXTURE_EVERY_DETAIL = 4;
+/** Units the globe draws as 3D arcs instead of sprites on its map. */
+const GLOBE_ARC_TYPES: ReadonlySet<string> = new Set([
+  ...NUKE_TYPES,
+  UT_MIRV_WARHEAD,
+]);
+/** How much wider than tall (or the reverse) a close-up texel may be. */
+const GLOBE_DETAIL_ANISO = 6;
+/** Widest close-up texture (it is redrawn every frame). */
+const GLOBE_DETAIL_MAX_W = 3072;
+
+type Bounds = { minX: number; minY: number; maxX: number; maxY: number };
 
 export class GPURenderer {
   private gl: WebGL2RenderingContext;
@@ -204,6 +228,7 @@ export class GPURenderer {
 
   // Last-uploaded unit/structure maps (selection box + bar pass inputs)
   private lastUnits: Map<number, UnitState> = new Map();
+  private lastUnitsTick = 0;
   private lastStructures: Map<number, UnitState> = new Map();
 
   // Local player relationship data (for SAM radius coloring)
@@ -225,6 +250,29 @@ export class GPURenderer {
   private readonly selectionBoxEntries: import("./passes/SelectionBoxPass").SelectionEntry[] =
     [];
   private readonly textBoundsScratch = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+
+  // 3D globe view of the World map (opt-in, see render/globe). All null until
+  // enableGlobe(); while null, renderFrame draws the flat map exactly as
+  // before.
+  private globe: {
+    pass: GlobePassLike;
+    target: RenderTarget;
+    cam: Float32Array;
+    zoom: number;
+    bounds: Bounds;
+    frame: number;
+    /** Close-up of the visible area, sized to the canvas on demand. */
+    detail: {
+      target: RenderTarget | null;
+      cam: Float32Array;
+      bounds: Bounds;
+      zoom: number;
+      view: GlobeDetail | null;
+    };
+  } | null = null;
+  private globeState: GlobeRenderState | null = null;
+  /** Set while the map is being drawn into a globe texture: its text bounds. */
+  private globeCapture: Bounds | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -704,6 +752,90 @@ export class GPURenderer {
     this.camera.setCameraState(x, y, z);
   }
 
+  /**
+   * Turns on the globe view: a texture holding the whole map (2 pixels per
+   * tile where the GPU allows) and the pass that wraps it on a sphere. The
+   * globe only shows while setGlobeState() has a state.
+   */
+  enableGlobe(factory: GlobePassFactory): void {
+    if (this.globe !== null) return;
+    const gl = this.gl;
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const factor =
+      this.glLimited === null &&
+      this.mapW * 2 <= maxTex &&
+      this.mapH * 2 <= maxTex
+        ? 2
+        : 1;
+    const w = Math.min(this.mapW * factor, maxTex);
+    const h = Math.min(this.mapH * factor, maxTex);
+    // The pass first: if its shader fails, nothing else was allocated.
+    const pass = factory(gl);
+    const target = createRenderTarget(gl, w, h);
+    gl.bindTexture(gl.TEXTURE_2D, target.tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      gl.LINEAR_MIPMAP_LINEAR,
+    );
+    const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
+    if (aniso) {
+      gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+    }
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    // Camera.getMatrix's layout with the whole map exactly filling the target.
+    // [2] (unused by the flat camera, which leaves it 0) = 1 / map height
+    // tells the overlay shaders they draw for the globe: they widen names,
+    // icons and sprites by 1/cos(latitude) (globeWiden in their shaders).
+    const cam = new Float32Array([
+      2 / this.mapW,
+      0,
+      1 / this.mapH,
+      0,
+      -2 / this.mapH,
+      0,
+      -1,
+      1,
+      1,
+    ]);
+    this.globe = {
+      pass,
+      target,
+      cam,
+      zoom: w / this.mapW,
+      bounds: { minX: 0, minY: 0, maxX: this.mapW, maxY: this.mapH },
+      frame: 0,
+      detail: {
+        target: null,
+        cam: new Float32Array(9),
+        bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+        zoom: 1,
+        view: null,
+      },
+    };
+  }
+
+  /** The globe to draw this frame, or null for the flat map. */
+  setGlobeState(state: GlobeRenderState | null): void {
+    if (state !== null && this.globeState === null && this.globe !== null) {
+      // Re-render the map texture on the first globe frame.
+      this.globe.frame = 0;
+    }
+    const wasGlobe = this.globeState !== null && this.globe !== null;
+    this.globeState = state;
+    const isGlobe = state !== null && this.globe !== null;
+    if (wasGlobe !== isGlobe) {
+      // On the globe, nukes fly as 3D arcs (drawn by its pass) instead of
+      // sprites on the map. Rebuilt now so a paused game swaps them too.
+      this.unitPass.setHiddenTypes(isGlobe ? GLOBE_ARC_TYPES : null);
+      this.trailPass.setHideNukeTrails(isGlobe);
+      this.unitPass.updateUnits(this.lastUnits, this.lastUnitsTick);
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Data upload
   // ---------------------------------------------------------------------------
@@ -951,6 +1083,8 @@ export class GPURenderer {
 
   updateUnits(units: Map<number, UnitState>, gameTick: number): void {
     this.lastUnits = units;
+    this.lastUnitsTick = gameTick;
+    this.globe?.pass.updateUnits(units, gameTick);
     this.frameTick++;
     this.unitPass.setFrameTick(this.frameTick);
     this.unitPass.updateUnits(units, gameTick);
@@ -982,6 +1116,7 @@ export class GPURenderer {
       }
       this.samRadiusPass.setAllies(friendly);
       this.unitPass.setAllies(friendly);
+      this.globe?.pass.setRelations(this.localPlayerID, friendly);
     }
   }
 
@@ -1121,6 +1256,7 @@ export class GPURenderer {
 
   updateNukeTrajectory(data: NukeTrajectoryData | null): void {
     this.nukeTrajectoryPass.update(data);
+    this.globe?.pass.setNukeTrajectory(data);
   }
 
   updateNukeTelegraphs(data: NukeTelegraphData[]): void {
@@ -1340,6 +1476,10 @@ export class GPURenderer {
   }
 
   private renderFrame(): void {
+    if (this.globe !== null && this.globeState !== null) {
+      this.renderGlobeFrame(this.globe, this.globeState);
+      return;
+    }
     const cam = this.camera.getMatrix();
     const zoom = this.camera.zoom;
     const cw = this.canvas.width;
@@ -1360,6 +1500,164 @@ export class GPURenderer {
     }
 
     this.renderOverlays(cam, zoom);
+  }
+
+  /**
+   * The globe view: the whole map (terrain, territory and the overlays) is
+   * drawn into the globe's texture every few frames and, zoomed in, the
+   * visible area into a sharp canvas-sized one every frame; then the globe
+   * pass wraps them on a sphere across the screen. Lighting is skipped, as
+   * are the passes that draw straight to the screen (bloom, glows, spirals).
+   */
+  private renderGlobeFrame(
+    globe: NonNullable<GPURenderer["globe"]>,
+    state: GlobeRenderState,
+  ): void {
+    const gl = this.gl;
+    const detail = this.prepareGlobeDetail(globe, state);
+    const every =
+      detail === null ? GLOBE_TEXTURE_EVERY : GLOBE_TEXTURE_EVERY_DETAIL;
+    if (globe.frame++ % every === 0) {
+      this.captureForGlobe(globe.target, globe.cam, globe.zoom, globe.bounds);
+    }
+    if (detail !== null && globe.detail.target !== null) {
+      this.captureForGlobe(
+        globe.detail.target,
+        globe.detail.cam,
+        globe.detail.zoom,
+        globe.detail.bounds,
+      );
+    }
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    toScreen(gl, cw, ch, () =>
+      globe.pass.draw(globe.target.tex, state, cw, ch, detail),
+    );
+  }
+
+  /** Draws the map (base layer and overlays) into a globe texture. */
+  private captureForGlobe(
+    target: RenderTarget,
+    cam: Float32Array,
+    zoom: number,
+    bounds: Bounds,
+  ): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+    gl.viewport(0, 0, target.w, target.h);
+    this.globeCapture = bounds;
+    try {
+      this.drawBaseLayer(cam);
+      this.renderOverlays(cam, zoom);
+    } finally {
+      this.globeCapture = null;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, target.tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  /**
+   * Zoomed in, the whole-map texture is too coarse: lays out a canvas-sized
+   * texture over just the visible area (state.detail), or returns null when
+   * it wouldn't be sharper than the whole-map one.
+   */
+  private prepareGlobeDetail(
+    globe: NonNullable<GPURenderer["globe"]>,
+    state: GlobeRenderState,
+  ): GlobeDetail | null {
+    const area = state.detail;
+    if (area === null) return null;
+    const gl = this.gl;
+    const d = globe.detail;
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const tw = Math.max(
+      1,
+      Math.min(cw, GLOBE_DETAIL_MAX_W, maxTex, Math.round((maxTex * cw) / ch)),
+    );
+    const th = Math.max(1, Math.min(maxTex, Math.round((tw * ch) / cw)));
+    // Across the seam the area runs past one edge of the map: keep the
+    // larger side sharp (the other falls back to the whole-map texture).
+    let ax0 = area.x0;
+    let ax1 = area.x1;
+    if (ax0 < 0) {
+      if (-ax0 > ax1) {
+        ax0 += this.mapW;
+        ax1 = this.mapW;
+      } else ax0 = 0;
+    } else if (ax1 > this.mapW) {
+      if (ax1 - this.mapW > this.mapW - ax0) {
+        ax1 -= this.mapW;
+        ax0 = 0;
+      } else ax1 = this.mapW;
+    }
+    // The area, clamped to the map, then grown to the texture's shape.
+    let x0 = Math.max(0, ax0);
+    const x1 = Math.min(this.mapW, ax1);
+    let y0 = Math.max(0, area.y0);
+    const y1 = Math.min(this.mapH, area.y1);
+    let bw = x1 - x0;
+    let bh = y1 - y0;
+    if (bw <= 1 || bh <= 1) return null;
+    // Grown towards the texture's shape, but texels may be up to
+    // GLOBE_DETAIL_ANISO times wider than tall (or taller than wide): by a
+    // pole the view spans every longitude but few rows, and the globe
+    // squeezes those longitudes together anyway.
+    const aspect = tw / th;
+    const ratio = bw / bh;
+    if (ratio < aspect / GLOBE_DETAIL_ANISO) {
+      const nw = (bh * aspect) / GLOBE_DETAIL_ANISO;
+      x0 -= (nw - bw) / 2;
+      bw = nw;
+    } else if (ratio > aspect * GLOBE_DETAIL_ANISO) {
+      const nh = bw / (aspect * GLOBE_DETAIL_ANISO);
+      y0 -= (nh - bh) / 2;
+      bh = nh;
+    }
+    // The finer axis: the other one is squeezed by the globe near a pole.
+    const texelsPerTile = Math.max(tw / bw, th / bh);
+    if (texelsPerTile < globe.zoom * 1.25) return null;
+
+    if (d.target === null || d.target.w !== tw || d.target.h !== th) {
+      if (d.target !== null) {
+        gl.deleteFramebuffer(d.target.fbo);
+        gl.deleteTexture(d.target.tex);
+      }
+      d.target = createRenderTarget(gl, tw, th);
+      gl.bindTexture(gl.TEXTURE_2D, d.target.tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(
+        gl.TEXTURE_2D,
+        gl.TEXTURE_MIN_FILTER,
+        gl.LINEAR_MIPMAP_LINEAR,
+      );
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      d.view = { tex: d.target.tex, rect: new Float32Array(4) };
+    }
+    // Camera.getMatrix's layout with [x0, x0+bw] x [y0, y0+bh] filling it.
+    d.cam.set([
+      2 / bw,
+      0,
+      1 / this.mapH, // the globe flag, see enableGlobe
+      0,
+      -2 / bh,
+      0,
+      -1 - (2 * x0) / bw,
+      1 + (2 * y0) / bh,
+      1,
+    ]);
+    d.zoom = texelsPerTile;
+    d.bounds.minX = x0;
+    d.bounds.minY = y0;
+    d.bounds.maxX = x0 + bw;
+    d.bounds.maxY = y0 + bh;
+    d.view!.rect.set([x0, y0, bw, bh]);
+    return d.view;
   }
 
   private isLightCompositingActive(): boolean {
@@ -1419,16 +1717,21 @@ export class GPURenderer {
     if (pe.borderStamp) this.borderStampPass.draw(cam);
     if (pe.railroad) this.railroadPass.draw(cam, zoom);
     if (pe.unit) this.unitPass.drawGround(cam);
-    if (pe.falloutBloom) this.bloomPass.draw(cam, this.frameTick);
+    // Skipped in the globe's capture: these passes draw to the screen itself.
+    const capture = this.globeCapture !== null;
+    if (pe.falloutBloom && !capture) this.bloomPass.draw(cam, this.frameTick);
     this.samRadiusPass.draw(cam);
     this.rangeCirclePass.draw(cam);
-    this.nukeTrajectoryPass.draw(cam);
+    // On the globe the aimed nuke's path is drawn as a 3D arc instead.
+    if (!capture) this.nukeTrajectoryPass.draw(cam);
     this.crosshairPass.draw(cam);
     if (pe.structure) this.structurePass.draw(cam, zoom);
     if (pe.structure) this.structureLevelPass.draw(cam, zoom);
     // Small-player glow draws after structures so buildings can't hide it.
-    this.smallPlayerGlowPass.draw(cam);
-    this.legendaryGlowPass?.draw(cam, zoom);
+    if (!capture) {
+      this.smallPlayerGlowPass.draw(cam);
+      this.legendaryGlowPass?.draw(cam, zoom);
+    }
     if (pe.bar) this.barPass.draw(cam);
     this.updateSelectionBox();
     this.selectionBoxPass.draw(cam, this.frameTick);
@@ -1437,7 +1740,7 @@ export class GPURenderer {
     if (pe.trail) this.trailPass.draw(cam);
     // Spiral vortexes sit above the plain trails, below the missiles that
     // trail them. Skipped in alt view — the strategic overlay stays effects-free.
-    if (!this.altView) this.spiralRibbonPass.draw(cam);
+    if (!this.altView && !capture) this.spiralRibbonPass.draw(cam);
     if (pe.unit) this.unitPass.drawMissiles(cam);
 
     if (pe.fx) {
@@ -1453,7 +1756,9 @@ export class GPURenderer {
 
     // World text (attack-troop labels, popups, ghost cost) draws on top of
     // player names so attack callouts aren't hidden behind a centered name.
-    const textBounds = this.camera.getWorldBounds(100, this.textBoundsScratch);
+    const textBounds =
+      this.globeCapture ??
+      this.camera.getWorldBounds(100, this.textBoundsScratch);
     this.worldTextPass.tick(zoom, textBounds);
     this.worldTextPass.draw(cam, zoom);
 
@@ -1536,6 +1841,17 @@ export class GPURenderer {
    */
   dispose({ releaseContext = true }: { releaseContext?: boolean } = {}): void {
     this.stopLoop();
+    if (this.globe !== null) {
+      this.globe.pass.dispose();
+      this.gl.deleteFramebuffer(this.globe.target.fbo);
+      this.gl.deleteTexture(this.globe.target.tex);
+      const dt = this.globe.detail.target;
+      if (dt !== null) {
+        this.gl.deleteFramebuffer(dt.fbo);
+        this.gl.deleteTexture(dt.tex);
+      }
+      this.globe = null;
+    }
     for (const p of this.mapLayerPasses.values()) p.dispose();
     this.mapLayerPasses.clear();
     if (this.terrainBytesTex) {

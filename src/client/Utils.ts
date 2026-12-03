@@ -3,6 +3,7 @@ import {
   GameMode,
   GameType,
   HumansVsNations,
+  mapAssetAlias,
   maps,
   MessageType,
   PublicGameModifiers,
@@ -54,7 +55,15 @@ export function normaliseMapKey(mapName: string): string {
 export function presenceMapKey(
   gameMap: string | undefined,
 ): string | undefined {
-  return gameMap === undefined ? undefined : normaliseMapKey(gameMap);
+  // A map that reuses another's files (3D World) shows as that map: Steam
+  // has no token for it.
+  if (gameMap === undefined) return undefined;
+  return mapAssetAlias(gameMap) ?? normaliseMapKey(gameMap);
+}
+
+/** The asset folder holding a map's thumbnail (3D World uses World's). */
+export function mapThumbFolder(gameMap: string): string {
+  return mapAssetAlias(gameMap) ?? normaliseMapKey(gameMap);
 }
 
 export function getMapName(mapName: string | undefined): string | null {

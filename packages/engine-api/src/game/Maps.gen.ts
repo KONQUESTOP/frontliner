@@ -151,6 +151,7 @@ export enum GameMapType {
   YellowSea = "Yellow Sea", // map-generator/assets/maps/yellowsea/info.json
   Yenisei = "Yenisei", // map-generator/assets/maps/yenisei/info.json
   Zealandia = "Zealandia", // map-generator/assets/maps/zealandia/info.json
+  World3D = "3D World", // hand-added: the World map on a 3D globe (reuses resources/maps/world, see mapAssetFolder)
 }
 
 export type GameMapName = keyof typeof GameMapType;
@@ -2666,6 +2667,23 @@ export const maps: readonly MapInfo[] = [
     ],
     author: "evanpelle",
     descriptionKey: "map_description.world",
+  },
+  {
+    // Hand-added (no map-generator info.json): the World map's terrain,
+    // nations and layers on a 3D globe. Its files are World's (mapAssetFolder).
+    id: "World3D",
+    type: GameMapType.World3D,
+    translationKey: "map.world3d",
+    categories: ["featured", "new", "world"],
+    defaultNationCount: 70,
+    featuredRank: 2,
+    forcedModifiers: ["isCrowded:50"],
+    layers: [
+      { id: "w2kland", placement: "land", nukeable: true },
+      { id: "w2kwater", placement: "water" },
+    ],
+    author: "evanpelle",
+    descriptionKey: "map_description.world3d",
   },
   {
     id: "World10000",

@@ -53,7 +53,7 @@ import {
   lobbySettingTagText,
   notableLobbySettings,
 } from "./utilities/LobbySettingsSummary";
-import { normaliseMapKey } from "./Utils";
+import { mapThumbFolder } from "./Utils";
 import { findVersionedShell } from "./VersionedReplay";
 
 @customElement("join-lobby-modal")
@@ -543,7 +543,7 @@ export class JoinLobbyModal extends BaseModal {
     const mapName = c ? (getMapName(c.gameMap) ?? c.gameMap) : "";
     const thumbnailUrl = c
       ? assetUrl(
-          `maps/${encodeURIComponent(normaliseMapKey(c.gameMap))}/thumbnail.webp`,
+          `maps/${encodeURIComponent(mapThumbFolder(c.gameMap))}/thumbnail.webp`,
         )
       : "";
     // Nation count for this map isn't loaded pre-join, so the numeric-nations
@@ -876,9 +876,8 @@ export class JoinLobbyModal extends BaseModal {
 
     const c = this.gameConfig;
     const mapName = getMapName(c.gameMap);
-    const normalizedMap = normaliseMapKey(c.gameMap);
     const thumbnailUrl = assetUrl(
-      `maps/${encodeURIComponent(normalizedMap)}/thumbnail.webp`,
+      `maps/${encodeURIComponent(mapThumbFolder(c.gameMap))}/thumbnail.webp`,
     );
     const modeSubtitle = getGameModeLabel(c);
 
